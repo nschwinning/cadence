@@ -2,9 +2,8 @@
 
 The rest of the app depends only on the :class:`Broker` protocol; concrete
 network access lives in :class:`AlpacaBroker`, and :class:`StubBroker` provides a
-deterministic offline implementation. :func:`get_broker` selects between them
-from :data:`cadence.config.settings`, mirroring how the assets/recommendations
-domains choose a real provider vs. an injectable stub.
+deterministic offline implementation. :func:`cadence.credentials.resolver.broker_for`
+selects between them for a user's (or the platform's) stored Alpaca keys.
 """
 
 from __future__ import annotations
@@ -30,7 +29,6 @@ from cadence.broker.models import (
     Trade,
 )
 from cadence.broker.stub import StubBroker
-from cadence.config import settings
 
 __all__ = [
     "AccountInfo",
@@ -50,17 +48,4 @@ __all__ = [
     "StubBroker",
     "TimeInForce",
     "Trade",
-    "get_broker",
 ]
-
-
-def get_broker() -> Broker:
-    """Provide the broker. Overridden with a fake in tests.
-
-    Returns the offline :class:`StubBroker` when ``ALPACA_STUB`` is set (used by
-    the Docker smoke / local dev); otherwise the real :class:`AlpacaBroker`,
-    which reads its credentials from :data:`settings`.
-    """
-    if settings.ALPACA_STUB:
-        return StubBroker()
-    return AlpacaBroker()

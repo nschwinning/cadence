@@ -33,6 +33,8 @@ from cadence.assets.service import (
 )
 from cadence.broker.base import Broker
 from cadence.config import settings
+from cadence.credentials.context import run_keys
+from cadence.credentials.service import PLATFORM, key_set
 from cadence.dashboard.service import get_universe_composition
 from cadence.recommendations.agent import (
     RecommenderAgent,
@@ -175,7 +177,8 @@ def execute_run(
         run.status = RunPhase.SEARCHING.value
         session.commit()
 
-        with llm_trace(f"recommendation-run-{run.id}"):
+        # Recommendation runs are a shared job: they run on the platform key set.
+        with run_keys(key_set(session, PLATFORM)), llm_trace(f"recommendation-run-{run.id}"):
             result = agent.recommend(
                 categories,
                 ask_for,

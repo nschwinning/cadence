@@ -10,7 +10,8 @@ message builder is pure; :func:`run_orchestrator_daily` does the reads.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+import uuid
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 
@@ -325,12 +326,18 @@ def gather_daily_figures(
 
 
 def run_orchestrator_daily(
-    db: Session, *, notifier: Notifier | None, now: datetime | None = None
+    db: Session,
+    *,
+    notifier: Notifier | None = None,
+    now: datetime | None = None,
+    notifier_for: Callable[[uuid.UUID], Notifier | None] | None = None,
 ) -> int:
     """Snapshot every active orchestrator and send its daily push; return the count.
 
-    The snapshot date matches the bot snapshot job's (the job's ``now`` date). A
-    ``None`` notifier stays silent and a notifier failure never fails the job.
+    The snapshot date matches the bot snapshot job's (the job's ``now`` date). The push
+    goes through ``notifier_for(owner)`` — the orchestrator owner's notifier — when
+    given, else ``notifier``. A ``None`` notifier stays silent and a notifier failure
+    never fails the job.
     """
     moment = now or datetime.now(UTC)
     snapshot_date = moment.date()
@@ -338,13 +345,14 @@ def run_orchestrator_daily(
     for orchestrator in service.active_orchestrators(db):
         snapshot = record_orchestrator_snapshot(db, orchestrator, snapshot_date)
         count += 1
-        if notifier is None:
+        push = notifier_for(orchestrator.owner_user_id) if notifier_for else notifier
+        if push is None:
             continue
         message = orchestrator_daily_message(
             gather_daily_figures(db, orchestrator, snapshot, now=moment)
         )
         try:
-            notifier.send(
+            push.send(
                 message, title=f"Cadence orchestrator: {orchestrator.label} daily P&L"
             )
         except Exception:

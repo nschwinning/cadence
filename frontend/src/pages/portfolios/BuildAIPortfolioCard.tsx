@@ -6,11 +6,8 @@ import {
   useBuildStatus,
 } from '../../api/aiPortfolio';
 import { portfolioKeys } from '../../api/portfolios';
-import {
-  invalidateSessionDependents,
-  useBenchmarks,
-  useModels,
-} from '../../api/paperTrading';
+import { useUsableModels } from '../../api/credentials';
+import { invalidateSessionDependents, useBenchmarks } from '../../api/paperTrading';
 import type { AIEventStatus } from '../../types/api';
 
 /** Default benchmark id preselected in the build form (S&P 500). */
@@ -218,8 +215,14 @@ export function BuildAIPortfolioCard() {
 
   const { data: benchmarks } = useBenchmarks();
   const benchmarkCatalog = Array.isArray(benchmarks) ? benchmarks : null;
-  const { data: models } = useModels();
-  const modelCatalog = Array.isArray(models) ? models : null;
+  // Only models whose provider the user has a key for.
+  const modelCatalog = useUsableModels();
+  useEffect(() => {
+    // Keep the chosen model one the user can run (e.g. only an Anthropic key).
+    if (modelCatalog && modelCatalog.length > 0 && !modelCatalog.some((m) => m.id === model)) {
+      setModel(modelCatalog[0].id);
+    }
+  }, [modelCatalog, model]);
 
   const statusQuery = useBuildStatus(eventId);
   const event = statusQuery.data;
@@ -462,6 +465,11 @@ export function BuildAIPortfolioCard() {
                       ),
                     )}
                   </select>
+                  {modelCatalog?.length === 0 && (
+                    <p className="mt-1 text-xs text-amber-700">
+                      Add an OpenAI or Anthropic key in Settings to choose a model.
+                    </p>
+                  )}
                 </div>
               </div>
 

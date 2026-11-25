@@ -13,7 +13,14 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from cadence.accounts.lookups import session_owner_id
 from cadence.accounts.service import OwnerFilter, owner_name
+from cadence.api.keys import (
+    KeyResolverDep,
+    get_session_broker,
+    get_session_read_broker,
+    read_broker,
+)
 from cadence.api.ownership import ActSession, ReadSession, session_owner
 from cadence.api.schemas import (
     BenchmarkCatalogEntry,
@@ -38,7 +45,6 @@ from cadence.api.schemas import (
     SessionValueSnapshotRead,
 )
 from cadence.broker import ConnectionError as BrokerConnectionError
-from cadence.broker import get_broker
 from cadence.broker.base import Broker
 from cadence.database import get_db
 from cadence.paper_trading import service
@@ -61,13 +67,15 @@ from cadence.paper_trading.models import PaperTradingSession
 router = APIRouter(prefix="/paper-trading", tags=["paper-trading"])
 
 DbSession = Annotated[Session, Depends(get_db)]
-BrokerDep = Annotated[Broker, Depends(get_broker)]
+#: The session owner's broker: strict for actions (409 without keys), degrading for reads.
+SessionBrokerDep = Annotated[Broker, Depends(get_session_broker)]
+SessionReadBrokerDep = Annotated[Broker, Depends(get_session_read_broker)]
 
 
 @router.get("/sessions", response_model=PaperTradingSessionListResponse)
 def list_sessions(
     db: DbSession,
-    broker: BrokerDep,
+    resolver: KeyResolverDep,
     owner_ids: OwnerFilter,
     status_filter: Annotated[
         SessionStatus | None,
@@ -86,7 +94,7 @@ def list_sessions(
     last stored snapshot.
     """
     items = [
-        _session_read(db, broker, row)
+        _session_read(db, read_broker(resolver, session_owner_id(db, row.id)), row)
         for row in service.list_sessions(
             db,
             status=status_filter,
@@ -159,7 +167,7 @@ def _session_read(
     dependencies=[ActSession],
 )
 def archive_session(
-    session_id: uuid.UUID, db: DbSession, broker: BrokerDep
+    session_id: uuid.UUID, db: DbSession, broker: SessionReadBrokerDep
 ) -> PaperTradingSessionRead:
     """Soft-archive a stopped session (409 if it is not stopped)."""
     try:
@@ -180,7 +188,7 @@ def archive_session(
     dependencies=[ActSession],
 )
 def unarchive_session(
-    session_id: uuid.UUID, db: DbSession, broker: BrokerDep
+    session_id: uuid.UUID, db: DbSession, broker: SessionReadBrokerDep
 ) -> PaperTradingSessionRead:
     """Restore an archived session to the default listing."""
     try:
@@ -197,7 +205,7 @@ def unarchive_session(
     dependencies=[ActSession],
 )
 def reconcile_session(
-    session_id: uuid.UUID, db: DbSession, broker: BrokerDep
+    session_id: uuid.UUID, db: DbSession, broker: SessionBrokerDep
 ) -> PaperTradeReconcileRead:
     """Reconcile a session's non-terminal orders against the broker (404 if unknown).
 
@@ -293,7 +301,7 @@ def list_session_positions(
     dependencies=[ReadSession],
 )
 def get_session_kpis(
-    session_id: uuid.UUID, db: DbSession, broker: BrokerDep
+    session_id: uuid.UUID, db: DbSession, broker: SessionReadBrokerDep
 ) -> PaperTradingSessionKpisRead:
     """Return a session's live performance KPIs (404 if unknown).
 
@@ -337,7 +345,7 @@ def get_session_kpis(
     dependencies=[ReadSession],
 )
 def get_session_sector_performance(
-    session_id: uuid.UUID, db: DbSession, broker: BrokerDep
+    session_id: uuid.UUID, db: DbSession, broker: SessionReadBrokerDep
 ) -> SessionSectorPerformanceRead:
     """Return the session's P&L attributed by sector and category (404 if unknown).
 
@@ -405,7 +413,7 @@ def change_session_benchmark(
     session_id: uuid.UUID,
     payload: SessionBenchmarkChangeRequest,
     db: DbSession,
-    broker: BrokerDep,
+    broker: SessionReadBrokerDep,
 ) -> PaperTradingSessionRead:
     """Switch a session's benchmark (404 unknown session, 422 invalid id)."""
     try:
@@ -432,7 +440,7 @@ def change_session_scope(
     session_id: uuid.UUID,
     payload: SessionScopeChangeRequest,
     db: DbSession,
-    broker: BrokerDep,
+    broker: SessionBrokerDep,
 ) -> PaperTradingSessionRead:
     """Change a session's asset scope, liquidating now-out-of-scope holdings.
 
@@ -472,7 +480,7 @@ def increase_session_capital(
     session_id: uuid.UUID,
     payload: SessionCapitalIncreaseRequest,
     db: DbSession,
-    broker: BrokerDep,
+    broker: SessionBrokerDep,
 ) -> PaperTradingSessionRead:
     """Increase a session's capital by a positive amount (increase-only).
 

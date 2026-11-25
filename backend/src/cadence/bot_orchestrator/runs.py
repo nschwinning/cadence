@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -245,12 +246,23 @@ class DueRunsResult:
     already_running: int
 
 
-def queue_due_runs(db: Session, *, now: datetime) -> DueRunsResult:
-    """Queue a scheduled run for every active orchestrator that is due."""
+def queue_due_runs(
+    db: Session,
+    *,
+    now: datetime,
+    ready: Callable[[BotOrchestrator], bool] | None = None,
+) -> DueRunsResult:
+    """Queue a scheduled run for every active orchestrator that is due.
+
+    ``ready`` (e.g. "its owner has the keys") gates queueing: an orchestrator it
+    rejects is left alone, so the skipped period still counts as not yet run.
+    """
     queued: list[BotOrchestratorRun] = []
     not_due = 0
     running = 0
     for orchestrator in service.active_orchestrators(db):
+        if ready is not None and not ready(orchestrator):
+            continue
         if live_run(db, orchestrator) is not None:
             running += 1
         elif not orchestrator_due(db, orchestrator, now):
@@ -303,6 +315,17 @@ def fail_orphaned_runs(db: Session) -> int:
     if orphans:
         db.commit()
     return len(orphans)
+
+
+def fail_queued_run(db: Session, run_id: uuid.UUID, error: str) -> None:
+    """Fail a queued run that cannot start (e.g. its owner lacks keys)."""
+    run = db.get(BotOrchestratorRun, run_id)
+    if run is None or run.status not in [s.value for s in LIVE_RUN_STATUSES]:
+        return
+    run.status = OrchestratorRunStatus.FAILED.value
+    run.error = error
+    run.finished_at = datetime.now(UTC)
+    db.commit()
 
 
 # Execution -------------------------------------------------------------------

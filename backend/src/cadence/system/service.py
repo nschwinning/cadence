@@ -22,13 +22,15 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import TYPE_CHECKING
 
 from cadence.config import settings
 
 if TYPE_CHECKING:
     from cadence.assets.market_data import MarketDataProvider
+    from cadence.credentials.service import KeySet
 
 logger = logging.getLogger(__name__)
 
@@ -99,29 +101,29 @@ def _elapsed_ms(start: float) -> float:
     return round((time.perf_counter() - start) * 1000, 1)
 
 
-def probe_alpaca() -> ProbeResult:
+def probe_alpaca(keys: KeySet | None = None) -> ProbeResult:
     """Probe the Alpaca broker via its clock endpoint (cheapest authenticated call).
 
-    In offline/stub mode, report mode ``stub`` and make no network call. When
-    credentials are absent, report not-configured without probing. Otherwise
-    construct :class:`AlpacaBroker` *inside* this try/except — never via
-    ``Depends(get_broker)`` — so a config/transport failure is contained here and
-    the app-level ``ConnectionError`` → 503 handler never fires.
+    In offline/stub mode, report mode ``stub`` and make no network call. When the
+    key set (``keys``) has no Alpaca keys, report not-configured without probing.
+    Otherwise construct :class:`AlpacaBroker` *inside* this try/except, so a
+    config/transport failure is contained here and the app-level
+    ``ConnectionError`` → 503 handler never fires.
     """
     name = "Alpaca"
     if settings.ALPACA_STUB:
         return ProbeResult(name=name, configured=True, identifier="stub", reachable=None)
 
     identifier = "paper" if settings.ALPACA_PAPER else "live"
-    configured = bool(settings.ALPACA_API_KEY and settings.ALPACA_SECRET_KEY)
-    if not configured:
+    alpaca = keys.alpaca if keys is not None else None
+    if alpaca is None:
         return ProbeResult(name=name, configured=False, identifier=identifier)
 
     start = time.perf_counter()
     try:
         from cadence.broker import AlpacaBroker
 
-        AlpacaBroker().get_clock()
+        AlpacaBroker(api_key=alpaca.key_id, secret_key=alpaca.secret).get_clock()
     except Exception as exc:  # noqa: BLE001 - probe must never raise
         return ProbeResult(
             name=name,
@@ -139,31 +141,25 @@ def probe_alpaca() -> ProbeResult:
     )
 
 
-def probe_web_search() -> ProbeResult:
-    """Probe the active web-search provider with a minimal query.
+def probe_web_search(keys: KeySet | None = None) -> ProbeResult:
+    """Probe the key set's web-search provider with a minimal query.
 
-    ``identifier`` is the configured provider; ``configured`` is whether that
-    provider's key is present. Serper returns ``{"error": ...}`` rather than
-    raising, so a payload carrying ``error`` is treated as unreachable.
+    ``identifier`` is the set's provider; ``configured`` is whether the set holds a
+    web-search key. Serper returns ``{"error": ...}`` rather than raising, so a
+    payload carrying ``error`` is treated as unreachable.
     """
     name = "Web search"
-    provider = settings.WEB_SEARCH_PROVIDER
-    if provider == "serpapi":
-        configured = bool(settings.SERP_API_KEY)
-    elif provider == "serper":
-        configured = bool(settings.SERPER_API_KEY)
-    else:
-        configured = False
-
-    if not configured:
-        return ProbeResult(name=name, configured=False, identifier=provider)
+    entry = keys.web_search if keys is not None else None
+    if entry is None:
+        return ProbeResult(name=name, configured=False)
+    provider = str(entry.provider)
 
     start = time.perf_counter()
     try:
         from cadence.agents.tools import _search_serpapi, _search_serper
 
         search = _search_serpapi if provider == "serpapi" else _search_serper
-        payload = search(_WEB_SEARCH_PROBE_QUERY)
+        payload = search(_WEB_SEARCH_PROBE_QUERY, entry.api_key)
     except Exception as exc:  # noqa: BLE001 - probe must never raise
         return ProbeResult(
             name=name,
@@ -222,29 +218,29 @@ def probe_yfinance(provider: MarketDataProvider | None = None) -> ProbeResult:
     )
 
 
-def _build_openai_client() -> object:
+def _build_openai_client(api_key: str) -> object:
     """Construct an OpenAI client. Indirection seam so tests can monkeypatch it."""
     from openai import OpenAI
 
-    return OpenAI(api_key=settings.OPENAI_API_KEY)
+    return OpenAI(api_key=api_key)
 
 
-def probe_openai() -> ProbeResult:
-    """Probe OpenAI via ``models.retrieve(model)``.
+def probe_openai(keys: KeySet | None = None) -> ProbeResult:
+    """Probe OpenAI via ``models.retrieve(model)`` with the key set's OpenAI key.
 
     This validates both the key and the configured model id without paying for a
-    completion. ``identifier`` is the configured model; when the key is absent the
-    backend is reported not-configured with no reachability result.
+    completion. ``identifier`` is the configured model; when the set has no OpenAI
+    key the backend is reported not-configured with no reachability result.
     """
     name = "OpenAI"
     model = settings.AI_PORTFOLIO_MODEL
-    configured = bool(settings.OPENAI_API_KEY)
-    if not configured:
+    entry = keys.openai if keys is not None else None
+    if entry is None:
         return ProbeResult(name=name, configured=False, identifier=model)
 
     start = time.perf_counter()
     try:
-        client = _build_openai_client()
+        client = _build_openai_client(entry.api_key)
         client.models.retrieve(model)  # type: ignore[attr-defined]
     except Exception as exc:  # noqa: BLE001 - probe must never raise
         return ProbeResult(
@@ -309,19 +305,51 @@ def probe_litellm() -> ProbeResult:
     )
 
 
-#: Ordered probe registry: (stable backend name, probe callable). The name is
-#: reused when building a timeout/error fallback for a probe that never returned.
-_PROBES: tuple[tuple[str, Callable[[], ProbeResult]], ...] = (
-    ("Alpaca", probe_alpaca),
-    ("Web search", probe_web_search),
-    ("yfinance", probe_yfinance),
-    ("OpenAI", probe_openai),
-    ("Model gateway", probe_litellm),
-)
+#: Platform entries are reported under this prefix (admins only).
+PLATFORM_PREFIX = "Platform · "
 
 
-def get_system_status() -> SystemStatus:
+def _probes(
+    keys: KeySet | None, platform: KeySet | None
+) -> list[tuple[str, Callable[[], ProbeResult]]]:
+    """Ordered probes: (stable backend name, probe callable).
+
+    The key-dependent backends are probed with the caller's key set and, when
+    ``platform`` is given (admins), once more with the platform key set. The name is
+    reused when building a timeout/error fallback for a probe that never returned.
+    """
+    probes: list[tuple[str, Callable[[], ProbeResult]]] = [
+        ("Alpaca", lambda: probe_alpaca(keys)),
+        ("Web search", lambda: probe_web_search(keys)),
+        ("yfinance", probe_yfinance),
+        ("OpenAI", lambda: probe_openai(keys)),
+        ("Model gateway", probe_litellm),
+    ]
+    if platform is not None:
+        for name, probe in (
+            ("Alpaca", probe_alpaca),
+            ("Web search", probe_web_search),
+            ("OpenAI", probe_openai),
+        ):
+            probes.append(
+                (PLATFORM_PREFIX + name, partial(_renamed, probe, platform, PLATFORM_PREFIX + name))
+            )
+    return probes
+
+
+def _renamed(
+    probe: Callable[[KeySet | None], ProbeResult], keys: KeySet, name: str
+) -> ProbeResult:
+    return replace(probe(keys), name=name)
+
+
+def get_system_status(
+    keys: KeySet | None = None, platform: KeySet | None = None
+) -> SystemStatus:
     """Run every backend probe concurrently and aggregate the results.
+
+    ``keys`` is the caller's key set; ``platform`` (admins only) adds the platform
+    key set's entries.
 
     Probes run on a thread pool (the stack is sync) and each is bounded by
     ``SYSTEM_STATUS_PROBE_TIMEOUT_SECONDS``. A probe that exceeds the shared
@@ -331,9 +359,10 @@ def get_system_status() -> SystemStatus:
     Results are returned in the registry's stable order.
     """
     timeout = settings.SYSTEM_STATUS_PROBE_TIMEOUT_SECONDS
-    executor = ThreadPoolExecutor(max_workers=len(_PROBES))
+    probes = _probes(keys, platform)
+    executor = ThreadPoolExecutor(max_workers=len(probes))
     try:
-        futures = [(name, executor.submit(fn)) for name, fn in _PROBES]
+        futures = [(name, executor.submit(fn)) for name, fn in probes]
         deadline = time.monotonic() + timeout
         backends: list[ProbeResult] = []
         for name, future in futures:

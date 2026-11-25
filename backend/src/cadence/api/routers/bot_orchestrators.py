@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from cadence.accounts.service import CurrentAccount, OwnerFilter
 from cadence.api.cron_auth import require_valid_cron_token
+from cadence.api.keys import KeyResolverDep
 from cadence.api.ownership import ActOrchestrator, ReadOrchestrator, ReadOrchestratorRun
 from cadence.api.schemas import (
     BotOrchestratorCreateRequest,
@@ -28,6 +29,7 @@ from cadence.api.schemas import (
     OrchestratorRunListResponse,
     OrchestratorRunRead,
     OrchestratorRunSummaryRead,
+    SkippedOwnerRead,
 )
 from cadence.bot_orchestrator import costs, runs, service
 from cadence.bot_orchestrator.background import (
@@ -44,9 +46,12 @@ from cadence.bot_orchestrator.errors import (
     OrchestratorRunNotFoundError,
 )
 from cadence.bot_orchestrator.models import BotOrchestrator, BotOrchestratorRun
+from cadence.config import settings
+from cadence.credentials.constants import Provider as KeyProvider
+from cadence.credentials.constants import provider_for_model
+from cadence.credentials.errors import MissingKeysError
+from cadence.credentials.jobs import OwnerJobs
 from cadence.database import get_db
-from cadence.notify import get_notifier
-from cadence.notify.base import Notifier
 from cadence.strategy_bots import presets
 from cadence.strategy_bots import service as bot_service
 from cadence.strategy_bots.errors import UnknownPresetError
@@ -56,7 +61,6 @@ router = APIRouter(prefix="/bot-orchestrators", tags=["bot-orchestrators"])
 
 DbSession = Annotated[Session, Depends(get_db)]
 RunnerDep = Annotated[OrchestratorJobRunner, Depends(get_orchestrator_job_runner)]
-NotifierDep = Annotated[Notifier, Depends(get_notifier)]
 
 _RUNS_PAGE_DEFAULT = 10
 _RUNS_PAGE_MAX = 100
@@ -227,9 +231,14 @@ def list_orchestrators(
     "", response_model=BotOrchestratorDetailRead, status_code=status.HTTP_201_CREATED
 )
 def create_orchestrator(
-    payload: BotOrchestratorCreateRequest, db: DbSession, account: CurrentAccount
+    payload: BotOrchestratorCreateRequest,
+    db: DbSession,
+    account: CurrentAccount,
+    resolver: KeyResolverDep,
 ) -> BotOrchestratorDetailRead:
     """Deploy an orchestrator (no AI call, no bots yet). 422 on invalid config."""
+    model = payload.model or settings.AI_PORTFOLIO_MODEL
+    resolver.keys(account.user_id).require(KeyProvider.ALPACA, provider_for_model(model))
     try:
         orchestrator = service.create_orchestrator(
             db,
@@ -289,20 +298,38 @@ def archive_orchestrator(
 # Runs --------------------------------------------------------------------------
 @router.post("/run-due", response_model=OrchestratorRunDueResponse)
 def run_due(
+    _token: Annotated[None, Depends(require_valid_cron_token)],
     db: DbSession,
     runner: RunnerDep,
-    notifier: NotifierDep,
-    _token: Annotated[None, Depends(require_valid_cron_token)],
+    resolver: KeyResolverDep,
 ) -> OrchestratorRunDueResponse:
-    """Queue and start a scheduled run for every due orchestrator (cron-guarded)."""
-    result = runs.queue_due_runs(db, now=datetime.now(UTC))
+    """Queue and start a scheduled run for every due orchestrator (cron-guarded).
+
+    Each run uses its owner's keys; an orchestrator whose owner lacks the Alpaca key
+    or its model's AI key is not queued, and the owner is listed in ``skipped_owners``.
+    """
+    jobs = OwnerJobs(resolver)
+
+    def ready(orchestrator: BotOrchestrator) -> bool:
+        clients = jobs.clients(orchestrator.owner_user_id)
+        if clients is None:
+            return False
+        needed = provider_for_model(orchestrator.model)
+        if not clients.keys.has(needed):
+            jobs.skip(orchestrator.owner_user_id, str(MissingKeysError([needed])))
+            return False
+        return True
+
+    result = runs.queue_due_runs(db, now=datetime.now(UTC), ready=ready)
     db.commit()
     for run in result.queued:
-        runner.submit(run.id, notifier)
+        owner = run.orchestrator.owner_user_id
+        runner.submit(run.id, resolver.notifier(owner))
     return OrchestratorRunDueResponse(
         started=len(result.queued),
         not_due=result.not_due,
         already_running=result.already_running,
+        skipped_owners=[SkippedOwnerRead.model_validate(e) for e in jobs.skipped],
     )
 
 
@@ -322,10 +349,13 @@ def get_run(run_id: uuid.UUID, db: DbSession) -> OrchestratorRunRead:
     dependencies=[ActOrchestrator],
 )
 def start_run(
-    orchestrator_id: uuid.UUID, db: DbSession, runner: RunnerDep
+    orchestrator_id: uuid.UUID, db: DbSession, runner: RunnerDep, resolver: KeyResolverDep
 ) -> OrchestratorRunSummaryRead:
-    """Queue a manual run now. 409 if not active or a run is already in progress."""
+    """Queue a manual run now. 409 if not active, a run is in progress, or keys are missing."""
     orchestrator = _load(db, orchestrator_id)
+    resolver.keys(orchestrator.owner_user_id).require(
+        KeyProvider.ALPACA, provider_for_model(orchestrator.model)
+    )
     try:
         run = runs.queue_run(db, orchestrator, OrchestratorTrigger.MANUAL)
     except (OrchestratorNotActiveError, OrchestratorRunInProgressError) as exc:

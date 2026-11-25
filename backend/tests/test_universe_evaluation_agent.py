@@ -8,8 +8,10 @@ domain error.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
 
 import pytest
+from tests.fakes import FakeClients
 
 from cadence.agents import build_agent
 from cadence.assets import universe_agent as agent_module
@@ -21,6 +23,15 @@ from cadence.assets.universe_agent import (
     UniverseSummary,
     build_universe_evaluation_prompt,
 )
+from cadence.credentials.context import run_keys
+
+
+@pytest.fixture(autouse=True)
+def _run_keys() -> Iterator[None]:
+    """Agent runs need a key set (the owner's or the platform's); give them a fake one."""
+    with run_keys(FakeClients().full_keys(None)):
+        yield
+
 
 
 def _summary() -> UniverseSummary:

@@ -14,11 +14,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from cadence.api.app import app
+from cadence.api.keys import get_broker
 from cadence.assets.category import AssetCategory
 from cadence.assets.models import Asset
 from cadence.assets.sector import Sector
 from cadence.broker import ConnectionError as BrokerConnectionError
-from cadence.broker import get_broker
 from cadence.broker.models import AssetClass, Order, OrderSide, OrderStatus, Quote
 from cadence.broker.stub import StubBroker
 from cadence.paper_trading import service

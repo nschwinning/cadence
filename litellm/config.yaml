@@ -3,7 +3,10 @@
 # Each `model_name` is an AIModel catalog alias (see
 # backend/src/cadence/paper_trading/constants.py). The backend sends runs to the
 # proxy by this alias; LiteLLM routes to the provider in `litellm_params.model`.
-# Provider API keys are read from the proxy's environment (never the app).
+# The proxy holds NO provider keys: every request carries the key of the Cadence
+# user (or the platform key set) it runs for, in the request body (`api_key`,
+# allowed per deployment by `configurable_clientside_auth_params`). A request
+# without a key therefore fails instead of being served with anyone else's key.
 #
 # The Claude entries are on LiteLLM's native structured-output path, so the
 # agent factory's mandatory Pydantic output_type contract is served by the
@@ -15,29 +18,29 @@ model_list:
   - model_name: gpt-5-mini
     litellm_params:
       model: openai/gpt-5-mini
-      api_key: os.environ/OPENAI_API_KEY
+      configurable_clientside_auth_params: ["api_key"]
   - model_name: gpt-5.6-luna
     litellm_params:
       model: openai/gpt-5.6-luna
-      api_key: os.environ/OPENAI_API_KEY
+      configurable_clientside_auth_params: ["api_key"]
   - model_name: gpt-6-luna
     litellm_params:
       model: openai/gpt-6-luna
-      api_key: os.environ/OPENAI_API_KEY
+      configurable_clientside_auth_params: ["api_key"]
 
   # --- Anthropic (Claude) ---
   - model_name: claude-sonnet-5-5
     litellm_params:
       model: anthropic/claude-sonnet-5-5
-      api_key: os.environ/ANTHROPIC_API_KEY
+      configurable_clientside_auth_params: ["api_key"]
   - model_name: claude-opus-5-5
     litellm_params:
       model: anthropic/claude-opus-5-5
-      api_key: os.environ/ANTHROPIC_API_KEY
+      configurable_clientside_auth_params: ["api_key"]
   - model_name: claude-haiku-4-5
     litellm_params:
       model: anthropic/claude-haiku-4-5
-      api_key: os.environ/ANTHROPIC_API_KEY
+      configurable_clientside_auth_params: ["api_key"]
 
 general_settings:
   # Proxy master/virtual key the backend presents as LITELLM_API_KEY.

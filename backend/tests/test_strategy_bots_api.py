@@ -12,12 +12,12 @@ from sqlalchemy.orm import Session
 from tests.fakes import FakeBotSummaryAgent, RecordingNotifier
 
 from cadence.api.app import app
+from cadence.api.keys import get_market_data, get_notifier
 from cadence.api.routers.bots import get_bot_summary_agent
 from cadence.assets.models import Asset
 from cadence.broker.models import OrderSide
 from cadence.config import settings
-from cadence.notify import get_notifier
-from cadence.strategy_bots.market_data import StubMarketData, get_market_data
+from cadence.strategy_bots.market_data import StubMarketData
 from cadence.strategy_bots.models import BotTrade, BotValuePoint, BotValueSnapshot
 
 
@@ -707,8 +707,8 @@ def test_tick_flattens_stopped_orchestrator_bot_and_returns_its_cash(
     recording_notifier: RecordingNotifier,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from cadence.api.keys import get_broker
     from cadence.bot_orchestrator import service as orchestrator_service
-    from cadence.broker import get_broker
     from cadence.broker.stub import StubBroker
     from cadence.strategy_bots import service as bot_service
     from cadence.strategy_bots.constants import BotOrigin
@@ -818,7 +818,12 @@ def test_snapshot_daily_rolls_orchestrator_bots_into_one_push(
     )
 
     assert resp.status_code == 200
-    assert resp.json() == {"snapshots": 2, "reconciled": 0, "orchestrator_snapshots": 1}
+    assert resp.json() == {
+        "snapshots": 2,
+        "reconciled": 0,
+        "orchestrator_snapshots": 1,
+        "skipped_owners": [],
+    }
     titles = sorted(title or "" for _, title in recording_notifier.sent)
     assert len(titles) == 2
     assert titles[0].startswith("Cadence bot:")  # the manual bot

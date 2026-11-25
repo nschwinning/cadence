@@ -213,7 +213,12 @@ def test_run_due_starts_only_due_orchestrators(
     resp = client.post(f"{_BASE}/run-due", headers={"X-Cron-Token": "secret"})
 
     assert resp.status_code == 200
-    assert resp.json() == {"started": 1, "not_due": 1, "already_running": 0}
+    assert resp.json() == {
+        "started": 1,
+        "not_due": 1,
+        "already_running": 0,
+        "skipped_owners": [],
+    }
     assert len(runner.submitted) == 1
     queued = db_session.get(BotOrchestratorRun, runner.submitted[0][0])
     assert queued is not None

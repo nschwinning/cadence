@@ -10,7 +10,9 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from tests.test_admin_account import _ai_session
+from tests.test_user_ownership import _SameTransaction
 
+from cadence.accounts.models import LEGACY_OWNER_ID, User
 from cadence.assets.models import Asset
 from cadence.broker.base import BrokerError
 from cadence.broker.models import Order, OrderStatus
@@ -325,3 +327,41 @@ def test_daily_snapshot_runs_when_reconciliation_fails(
 
     assert (result.snapshots, result.reconciled) == (1, 0)
     assert len(bot_service.list_bot_snapshots(db_session, bot)) == 1
+
+
+# --- one pass per brokerage account -----------------------------------------------
+def test_each_account_is_reconciled_with_its_own_broker(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Bob exists only in the test's transaction, which the journal's own session can't see.
+    monkeypatch.setattr(journal, "session_factory", lambda: _SameTransaction(db_session))
+    bob = User(keycloak_sub=f"sub-bob-{uuid.uuid4()}", username="bob")
+    db_session.add(bob)
+    db_session.flush()
+    alice_bot = _bot(db_session, "AAPL")
+    bob_bot = _bot(db_session, "MSFT")
+    bob_bot.owner_user_id = bob.id
+    db_session.flush()
+    alice_broker, bob_broker = StubBroker(), StubBroker()
+    OrderGateway(
+        alice_broker,
+        owner_kind=OrderOwnerKind.BOT,
+        owner_id=alice_bot.id,
+        account_user_id=LEGACY_OWNER_ID,
+    ).buy("AAPL", 1, purpose="entry", context={"asset_id": alice_bot.symbols[0].asset_id})
+    bob_order = OrderGateway(
+        bob_broker, owner_kind=OrderOwnerKind.BOT, owner_id=bob_bot.id, account_user_id=bob.id
+    ).buy("MSFT", 2, purpose="entry", context={"asset_id": bob_bot.symbols[0].asset_id})
+
+    # Alice's pass sees only her account's order; Bob's is not looked up at her broker
+    # (where it would wrongly read as never submitted).
+    alice = reconcile_orders(
+        db_session, alice_broker, account_user_id=LEGACY_OWNER_ID, now=_LATER
+    )
+    assert (alice.booked, alice.closed) == (1, 0)
+    assert _row(db_session, bob_order.client_order_id or "").booked_at is None
+
+    bob_pass = reconcile_orders(db_session, bob_broker, account_user_id=bob.id, now=_LATER)
+    assert bob_pass.booked == 1
+    db_session.refresh(bob_bot)
+    assert [p.quantity for p in bob_bot.positions] == [2]

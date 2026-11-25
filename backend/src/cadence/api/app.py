@@ -20,8 +20,10 @@ from cadence.api.routers import (
     bots_router,
     dashboard_router,
     health_router,
+    me_credentials_router,
     me_router,
     paper_trading_router,
+    platform_credentials_router,
     portfolios_router,
     price_ml_router,
     recommendations_router,
@@ -33,6 +35,13 @@ from cadence.bot_orchestrator.background import (
     cleanup_orphaned_runs_on_startup as cleanup_orphaned_orchestrator_runs_on_startup,
 )
 from cadence.config import settings
+from cadence.credentials.errors import (
+    InvalidKeyPayloadError,
+    KeyChangeBlockedError,
+    KeyRejectedError,
+    MissingKeysError,
+)
+from cadence.credentials.startup import prepare_credentials
 from cadence.recommendations.background import cleanup_orphaned_runs_on_startup
 from cadence.technical_indicators.background import (
     cleanup_orphaned_runs_on_startup as cleanup_orphaned_indicator_runs_on_startup,
@@ -54,6 +63,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             "AUTH_ENABLED is false: the API is open to anyone who can reach it. "
             "Use this only for local development."
         )
+    # Refuses to start when stored keys exist but CADENCE_SECRETS_KEY cannot read them.
+    prepare_credentials()
     cleanup_orphaned_runs_on_startup()
     cleanup_orphaned_events_on_startup()
     cleanup_orphaned_indicator_runs_on_startup()
@@ -102,6 +113,38 @@ def create_app() -> FastAPI:
             content={"detail": str(exc) or "Brokerage is unavailable"},
         )
 
+    @app.exception_handler(MissingKeysError)
+    async def _missing_keys(request: Request, exc: MissingKeysError) -> JSONResponse:
+        """Map work that lacks provider keys to 409 ``missing_keys``.
+
+        Raised before anything is written — including while FastAPI resolves a client
+        dependency — so the web app can prompt the user to add the named keys.
+        """
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={
+                "code": "missing_keys",
+                "missing": [provider.value for provider in exc.providers],
+                "platform": exc.platform,
+                "detail": (
+                    f"{exc}. An admin must add them on the Admin page."
+                    if exc.platform
+                    else f"{exc}. Add your keys in Settings."
+                ),
+            },
+        )
+
+    @app.exception_handler(KeyChangeBlockedError)
+    async def _key_change_blocked(request: Request, exc: KeyChangeBlockedError) -> JSONResponse:
+        return JSONResponse(status_code=status.HTTP_409_CONFLICT, content={"detail": str(exc)})
+
+    @app.exception_handler(KeyRejectedError)
+    @app.exception_handler(InvalidKeyPayloadError)
+    async def _key_invalid(request: Request, exc: Exception) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, content={"detail": str(exc)}
+        )
+
     # Health is unprefixed; resource routers mount under /api/v1.
     app.include_router(health_router)
     app.include_router(assets_router, prefix="/api/v1")
@@ -116,7 +159,9 @@ def create_app() -> FastAPI:
     app.include_router(price_ml_router, prefix="/api/v1")
     app.include_router(system_router, prefix="/api/v1")
     app.include_router(me_router, prefix="/api/v1")
+    app.include_router(me_credentials_router, prefix="/api/v1")
     app.include_router(admin_router, prefix="/api/v1")
+    app.include_router(platform_credentials_router, prefix="/api/v1")
 
     return app
 

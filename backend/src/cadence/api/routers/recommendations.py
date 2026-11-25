@@ -12,13 +12,14 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from cadence.api.keys import get_platform_broker
 from cadence.api.schemas import RecommendationRunCreate, RecommendationRunRead
 from cadence.assets.fundamentals import (
     FundamentalsProvider,
     SecEdgarFundamentalsProvider,
 )
 from cadence.assets.market_data import MarketDataProvider, YFinanceMarketDataProvider
-from cadence.broker import Broker, get_broker
+from cadence.broker import Broker
 from cadence.config import settings
 from cadence.database import get_db
 from cadence.recommendations import service
@@ -66,7 +67,7 @@ DbSession = Annotated[Session, Depends(get_db)]
 Agent = Annotated[RecommenderAgent, Depends(get_recommender_agent)]
 Provider = Annotated[MarketDataProvider, Depends(get_market_data_provider)]
 Fundamentals = Annotated[FundamentalsProvider, Depends(get_fundamentals_provider)]
-BrokerDep = Annotated[Broker, Depends(get_broker)]
+BrokerDep = Annotated[Broker, Depends(get_platform_broker)]
 JobRunner = Annotated[RecommendationJobRunner, Depends(get_job_runner)]
 
 

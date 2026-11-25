@@ -96,13 +96,3 @@ otherwise.
 
 - **WHEN** another user signs in before the legacy owner
 - **THEN** that user SHALL get their own empty account and SHALL not see the legacy data
-
-### Requirement: Shared brokerage notice
-
-Until users bring their own brokerage keys, every user's portfolios and bots SHALL trade on the
-one server-wide Alpaca account; the Admin area SHALL state this.
-
-#### Scenario: Notice on the Admin page
-
-- **WHEN** an admin opens the Admin area
-- **THEN** it SHALL state that all users currently share the configured Alpaca account

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from tests.fakes import FakeOrchestratorAgent
+from tests.fakes import FakeClients, FakeOrchestratorAgent
 
 from cadence.agents.tools import web_search
 from cadence.bot_orchestrator import agent as agent_module
@@ -20,6 +21,15 @@ from cadence.bot_orchestrator.agent import (
     usage_from_sdk,
 )
 from cadence.bot_orchestrator.errors import OrchestratorUnavailableError
+from cadence.credentials.context import run_keys
+
+
+@pytest.fixture(autouse=True)
+def _run_keys() -> Iterator[None]:
+    """Agent runs need a key set (the owner's or the platform's); give them a fake one."""
+    with run_keys(FakeClients().full_keys(None)):
+        yield
+
 
 
 def _briefing() -> dict[str, Any]:

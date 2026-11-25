@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useCreateOrchestrator } from '../../api/orchestrators';
-import { useBenchmarks, useModels } from '../../api/paperTrading';
+import { useOwnKeyProviders, useUsableModels } from '../../api/credentials';
+import { useBenchmarks } from '../../api/paperTrading';
 import type { BotOrchestratorCreateRequest } from '../../types/api';
 import { CADENCE_LABELS } from './orchestratorUi';
 
@@ -72,8 +73,11 @@ function inRange(value: number, min: number, max: number): boolean {
  */
 export function DeployOrchestratorCard() {
   const create = useCreateOrchestrator();
-  const { data: models } = useModels();
-  const modelCatalog = Array.isArray(models) ? models : [];
+  // Only models whose provider the user has a key for; the server's default model
+  // is an OpenAI one, so it is offered only with an OpenAI key.
+  const modelCatalog = useUsableModels() ?? [];
+  const providers = useOwnKeyProviders();
+  const offerDefault = providers === null || providers.has('openai');
   const { data: benchmarks } = useBenchmarks();
   const benchmarkCatalog = Array.isArray(benchmarks)
     ? benchmarks
@@ -87,6 +91,10 @@ export function DeployOrchestratorCard() {
   const [cadence, setCadence] = useState('daily');
   const [model, setModel] = useState('');
   const [benchmark, setBenchmark] = useState('SP500');
+  useEffect(() => {
+    // Without an OpenAI key the default model can't run: preselect a usable one.
+    if (!offerDefault && model === '' && modelCatalog.length > 0) setModel(modelCatalog[0].id);
+  }, [offerDefault, model, modelCatalog]);
 
   const capitalValue = Number.parseFloat(capital);
   const capitalValid =
@@ -223,7 +231,7 @@ export function DeployOrchestratorCard() {
             onChange={(e) => setModel(e.target.value)}
             className={`${FIELD_CLASS} ${OK_BORDER}`}
           >
-            <option value="">Default model</option>
+            {offerDefault && <option value="">Default model</option>}
             {modelCatalog.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.name}

@@ -19,20 +19,30 @@ from sqlalchemy.orm import Session
 
 # Import every model module so ``Base.metadata`` is fully populated before we
 # create the schema on the test database.
-from tests.fakes import FakeFundamentalsProvider
+from tests.fakes import FakeClients, FakeFundamentalsProvider
 
 from cadence import environment
 from cadence.ai_portfolio import models as _ai_portfolio_models  # noqa: F401
+from cadence.api import app as app_module
 from cadence.api.app import app
+from cadence.api.keys import (
+    get_broker,
+    get_key_resolver,
+    get_market_data,
+    get_notifier,
+    get_platform_broker,
+)
 from cadence.api.routers.assets import get_fundamentals_provider
 from cadence.assets import models as _assets_models  # noqa: F401
 from cadence.assets.fundamentals import FundamentalsProvider
 from cadence.bot_orchestrator import models as _bot_orchestrator_models  # noqa: F401
-from cadence.broker import Broker, get_broker
+from cadence.broker import Broker
 from cadence.broker.stub import StubBroker
 from cadence.config import settings
+from cadence.credentials import models as _credentials_models  # noqa: F401
 from cadence.database import Base, SessionLocal, get_db
 from cadence.news_sentiment import news as news_module
+from cadence.notify.null import NullNotifier
 from cadence.orders import journal as order_journal
 from cadence.orders import models as _orders_models  # noqa: F401
 from cadence.paper_trading import models as _paper_trading_models  # noqa: F401
@@ -40,6 +50,7 @@ from cadence.portfolios import models as _portfolios_models  # noqa: F401
 from cadence.price_ml import models as _price_ml_models  # noqa: F401
 from cadence.recommendations import models as _recommendations_models  # noqa: F401
 from cadence.strategy_bots import models as _strategy_bots_models  # noqa: F401
+from cadence.strategy_bots.market_data import StubMarketData
 from cadence.technical_indicators import models as _technical_indicator_models  # noqa: F401
 
 
@@ -184,6 +195,15 @@ def _auth_disabled_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_startup_key_import(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The app's startup key check/import commits outside the test's transaction: skip it.
+
+    It is tested directly (``tests/test_credentials_import.py``).
+    """
+    monkeypatch.setattr(app_module, "prepare_credentials", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def _fresh_environment_cache() -> Iterator[None]:
     """Forget cached account-mode probes so no test sees another's result."""
     environment.reset_cache()
@@ -254,8 +274,26 @@ def client(db_session: Session) -> Iterator[TestClient]:
         # Offline by default: add-time stock fundamentals never hit SEC EDGAR.
         return FakeFundamentalsProvider()
 
+    # Every owner (and the platform) has a full fake key set and a stub broker, unless
+    # a test says otherwise through ``fake_clients``. A test that overrides
+    # ``get_broker`` / ``get_market_data`` / ``get_notifier`` swaps that client for
+    # every owner.
+    clients = FakeClients()
+    clients.default_broker = lambda: app.dependency_overrides.get(
+        get_broker, override_get_broker
+    )()
+    clients.default_market_data = lambda: app.dependency_overrides.get(
+        get_market_data, StubMarketData
+    )()
+    clients.default_notifier = lambda: app.dependency_overrides.get(
+        get_notifier, NullNotifier
+    )()
+    _current_clients[0] = clients
+
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_broker] = override_get_broker
+    app.dependency_overrides[get_platform_broker] = override_get_broker
+    app.dependency_overrides[get_key_resolver] = lambda: clients.resolver(db_session)
     app.dependency_overrides[get_fundamentals_provider] = (
         override_get_fundamentals_provider
     )
@@ -264,3 +302,20 @@ def client(db_session: Session) -> Iterator[TestClient]:
             yield test_client
     finally:
         app.dependency_overrides.clear()
+
+
+_current_clients: list[FakeClients] = [FakeClients()]
+
+
+@pytest.fixture
+def fake_clients(client: TestClient) -> FakeClients:
+    """The per-owner fakes behind every provider client (see :class:`FakeClients`).
+
+    Drops the blanket stub-broker overrides so the caller's and the platform's brokers
+    also resolve through the fakes (per owner).
+    """
+    clients = _current_clients[0]
+    app.dependency_overrides.pop(get_broker, None)
+    app.dependency_overrides.pop(get_platform_broker, None)
+    clients.default_broker = StubBroker
+    return clients

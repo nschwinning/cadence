@@ -7,11 +7,14 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
 import pytest
+from agents.models.openai_provider import OpenAIProvider
+from tests.fakes import FakeClients
 
 from cadence.agents import gateway as gateway_module
 from cadence.agents import tools as tools_module
@@ -33,6 +36,17 @@ from cadence.ai_portfolio.agent import (
     rebalance_ai_portfolio,
 )
 from cadence.config import settings
+from cadence.credentials import context
+from cadence.credentials.context import run_keys
+from cadence.credentials.service import KeySet, WebSearchKey
+
+
+@pytest.fixture(autouse=True)
+def _run_keys() -> Iterator[None]:
+    """Agent runs need a key set (the owner's or the platform's); give them a fake one."""
+    with run_keys(FakeClients().full_keys(None)):
+        yield
+
 
 # --------------------------------------------------------------------------- #
 # Output model contracts
@@ -455,8 +469,11 @@ def test_rebalance_ai_portfolio_returns_final_output(
     assert captured["max_turns"] == settings.AI_PORTFOLIO_MAX_TURNS
     # The versioned input template is rendered and handed to the Runner.
     assert captured["prompt"] == 'rebalance balanced: [\n  {\n    "ticker": "NVDA"\n  }\n]'
-    # With no gateway configured, no run_config (trace) is attached.
-    assert captured["run_config"] is None
+    # With no gateway configured, the run calls OpenAI directly with the run's key
+    # (a per-run provider) and carries no spend-log metadata.
+    run_config = captured["run_config"]
+    assert isinstance(run_config.model_provider, OpenAIProvider)
+    assert run_config.model_settings is None
 
 
 def test_rebalance_attaches_trace_id_when_gateway_enabled(
@@ -486,8 +503,11 @@ def test_rebalance_attaches_trace_id_when_gateway_enabled(
     headers = run_config.model_settings.extra_headers
     assert headers is not None
     assert json.loads(headers["x-litellm-spend-logs-metadata"]) == {
-        "cadence_trace_id": "event-42"
+        "cadence_trace_id": "event-42",
+        "cadence_account": "platform",
     }
+    # The provider key of the run's key set travels in the request body.
+    assert run_config.model_settings.extra_body == {"api_key": "sk-openai-platform"}
 
 
 # --------------------------------------------------------------------------- #
@@ -499,6 +519,13 @@ class _FakeSerpResults:
     @staticmethod
     def as_dict() -> dict[str, Any]:
         return {"organic_results": []}
+
+
+def _use_search(provider: str, api_key: str) -> None:
+    """Make the run's key set hold one web-search key (reset by the ``_run_keys`` fixture)."""
+    context._run_keys.set(
+        KeySet(owner=None, web_search=WebSearchKey(provider=provider, api_key=api_key))  # type: ignore[arg-type]
+    )
 
 
 class _CountingSerpClient:
@@ -518,8 +545,7 @@ def test_web_search_budget_stops_calling_serpapi_once_exhausted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _CountingSerpClient.calls = 0
-    monkeypatch.setattr(settings, "WEB_SEARCH_PROVIDER", "serpapi")
-    monkeypatch.setattr(settings, "SERP_API_KEY", "test-key")
+    _use_search("serpapi", "test-key")
     monkeypatch.setattr(tools_module.serpapi, "Client", _CountingSerpClient)
 
     async def _drive() -> list[dict[str, Any]]:
@@ -542,8 +568,7 @@ def test_web_search_without_budget_is_unbounded(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _CountingSerpClient.calls = 0
-    monkeypatch.setattr(settings, "WEB_SEARCH_PROVIDER", "serpapi")
-    monkeypatch.setattr(settings, "SERP_API_KEY", "test-key")
+    _use_search("serpapi", "test-key")
     monkeypatch.setattr(tools_module.serpapi, "Client", _CountingSerpClient)
 
     async def _drive() -> None:
@@ -573,8 +598,7 @@ class _FakeSerperResponse:
 def test_serper_provider_is_used_and_normalises_results(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(settings, "WEB_SEARCH_PROVIDER", "serper")
-    monkeypatch.setattr(settings, "SERPER_API_KEY", "serper-key")
+    _use_search("serper", "serper-key")
 
     captured: dict[str, Any] = {}
 
@@ -613,21 +637,19 @@ def test_serper_provider_is_used_and_normalises_results(
     assert result["answer_box"] == {"answer": "42"}
 
 
-def test_serper_missing_key_raises_provider_named_error(
+def test_missing_web_search_key_raises_a_clear_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(settings, "WEB_SEARCH_PROVIDER", "serper")
-    monkeypatch.setattr(settings, "SERPER_API_KEY", "")
+    context._run_keys.set(KeySet(owner=None))
 
-    with pytest.raises(ValueError, match="SERPER_API_KEY is not set"):
+    with pytest.raises(ValueError, match="No web-search key is set"):
         asyncio.run(_run_web_search("q"))
 
 
 def test_serper_non_200_surfaces_error_not_exception(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(settings, "WEB_SEARCH_PROVIDER", "serper")
-    monkeypatch.setattr(settings, "SERPER_API_KEY", "serper-key")
+    _use_search("serper", "serper-key")
 
     def _fake_post(url: str, **kwargs: Any) -> _FakeSerperResponse:
         return _FakeSerperResponse({}, status_code=401)
@@ -640,7 +662,7 @@ def test_serper_non_200_surfaces_error_not_exception(
 
 
 def test_unrecognised_provider_raises(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "WEB_SEARCH_PROVIDER", "bing")
+    _use_search("bing", "key")
 
     with pytest.raises(ValueError, match="unrecognised value"):
         asyncio.run(_run_web_search("q"))
@@ -649,8 +671,7 @@ def test_unrecognised_provider_raises(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_serper_budget_short_circuits_before_provider(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(settings, "WEB_SEARCH_PROVIDER", "serper")
-    monkeypatch.setattr(settings, "SERPER_API_KEY", "serper-key")
+    _use_search("serper", "serper-key")
 
     calls = {"n": 0}
 

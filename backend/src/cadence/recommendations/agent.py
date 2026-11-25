@@ -17,7 +17,7 @@ from agents.items import ToolCallItem
 from agents.run import Runner
 from pydantic import BaseModel, Field
 
-from cadence.agents import build_agent, run_config_for_trace
+from cadence.agents import build_agent, run_config_for
 from cadence.agents.tools import web_search
 from cadence.assets import constants as asset_constants
 from cadence.config import settings
@@ -362,7 +362,7 @@ class OpenAIRecommenderAgent:
                     agent,
                     prompt,
                     max_turns=settings.RECOMMENDER_MAX_TURNS,
-                    run_config=run_config_for_trace(),
+                    run_config=run_config_for(str(agent.model)),
                 ),
                 timeout=timeout,
             )

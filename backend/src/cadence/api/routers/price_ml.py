@@ -29,8 +29,8 @@ DbSession = Annotated[Session, Depends(get_db)]
 
 @router.post("/refresh", response_model=PriceMlRefreshRead)
 def refresh_price_ml(
-    db: DbSession,
     _token: Annotated[None, Depends(require_valid_cron_token)],
+    db: DbSession,
 ) -> PriceMlRefreshRead:
     """Train-or-reuse the pooled model and store one signal row per eligible asset.
 

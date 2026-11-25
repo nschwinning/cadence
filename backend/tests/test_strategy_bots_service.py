@@ -2109,8 +2109,7 @@ def test_flatten_refuses_to_sell_shares_the_account_no_longer_holds(
 
 def test_tick_endpoint_reports_failed_bots(client, db_session: Session) -> None:  # type: ignore[no-untyped-def]
     from cadence.api.app import app
-    from cadence.broker import get_broker
-    from cadence.strategy_bots.market_data import get_market_data
+    from cadence.api.keys import get_broker, get_market_data
 
     broker = _RejectingBuyBroker(reject="NVDA")
     _add_asset(db_session, "NVDA")

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from cadence.broker import Broker, StubBroker, get_broker
+from cadence.broker import Broker, StubBroker
 from cadence.broker.base import OrderError
 from cadence.broker.models import AssetClass, OrderStatus
 
@@ -120,11 +120,13 @@ def test_buy_beyond_buying_power_raises() -> None:
         broker.buy("AAPL", 1_000)
 
 
-def test_get_broker_returns_stub_when_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_broker_for_returns_stub_when_configured(monkeypatch: pytest.MonkeyPatch) -> None:
     from cadence import config
+    from cadence.credentials.resolver import broker_for
+    from cadence.credentials.service import KeySet
 
     monkeypatch.setattr(config.settings, "ALPACA_STUB", True)
-    assert isinstance(get_broker(), StubBroker)
+    assert isinstance(broker_for(KeySet(owner=None)), StubBroker)
 
 
 def test_stub_every_day_is_a_trading_day() -> None:

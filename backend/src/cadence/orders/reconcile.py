@@ -54,9 +54,16 @@ def reconcile_orders(
     *,
     owner_kind: OrderOwnerKind | None = None,
     owner_id: uuid.UUID | None = None,
+    account_user_id: uuid.UUID | None = None,
     now: datetime | None = None,
 ) -> ReconcileResult:
-    """Resolve every unbooked journal row whose lease has expired (optionally one owner's)."""
+    """Resolve every unbooked journal row whose lease has expired.
+
+    Optionally only one owner's (``owner_kind`` / ``owner_id``) or one brokerage
+    account's (``account_user_id``) rows. ``broker`` must be the broker of the
+    account the rows were placed on, so a pass over several accounts runs once per
+    account with that account's broker.
+    """
     now = now or datetime.now(UTC)
     stmt = (
         select(BrokerOrder.id)
@@ -69,6 +76,8 @@ def reconcile_orders(
         stmt = stmt.where(BrokerOrder.owner_kind == owner_kind.value)
     if owner_id is not None:
         stmt = stmt.where(BrokerOrder.owner_id == owner_id)
+    if account_user_id is not None:
+        stmt = stmt.where(BrokerOrder.account_user_id == account_user_id)
     ids = list(db.execute(stmt).scalars())
 
     booked = closed = remaining = 0

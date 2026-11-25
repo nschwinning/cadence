@@ -84,14 +84,26 @@ def reset_cache() -> None:
         _cache.clear()
 
 
-def resolve_environment(broker: Broker | None) -> EnvironmentStatus:
-    """This deployment's identity, verified account mode and trading permission."""
+#: Why a user without Alpaca keys cannot trade.
+MISSING_KEYS_REASON = "missing Alpaca keys"
+
+
+def resolve_environment(
+    broker: Broker | None, *, missing_keys: bool = False
+) -> EnvironmentStatus:
+    """This deployment's identity, a brokerage account's verified mode and trading permission.
+
+    ``broker`` is the account's broker (a user's); ``missing_keys`` marks a user who
+    has no Alpaca keys at all, who is reported ``unknown`` with trading disabled.
+    """
     configured = configured_mode()
     verified = account_mode(broker)
     # A mocked account never mismatches: it cannot trade real money.
     mismatch = verified not in ("unknown", "mock") and verified != configured
     reason: str | None = None
-    if mismatch:
+    if missing_keys:
+        reason = MISSING_KEYS_REASON
+    elif mismatch:
         reason = (
             f"The credentials belong to a {verified} account but ALPACA_PAPER is set for "
             f"{configured}; fix the configuration before trading."

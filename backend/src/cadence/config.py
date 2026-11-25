@@ -39,13 +39,14 @@ class Settings(BaseSettings):
         default_factory=lambda: ["http://localhost:5174"]
     )
 
-    # AI asset recommender. Keys are optional so the app boots without them;
-    # a recommendation run fails cleanly when a required key is missing.
+    # Provider keys (OpenAI, Anthropic, web search, Alpaca, Pushover) are only read
+    # ONCE, by the first start after bring-your-own-keys: they are imported into the
+    # legacy owner's and the platform's stored key sets (see credentials.importer) and
+    # then ignored. Afterwards they can be removed from .env.
     OPENAI_API_KEY: str = ""
-    # Web-search backend for the agents' ``web_search`` tool. ``serpapi`` uses the
-    # SerpAPI SDK + ``SERP_API_KEY``; ``serper`` POSTs to serper.dev with
-    # ``SERPER_API_KEY``. Defaults to ``serpapi`` so existing deployments are
-    # unaffected; switching to Serper requires setting both this and SERPER_API_KEY.
+    ANTHROPIC_API_KEY: str = ""
+    # Which of the two web-search keys below the one-time import takes (``serpapi`` or
+    # ``serper``); afterwards each key set stores its own provider.
     WEB_SEARCH_PROVIDER: str = "serpapi"
     SERP_API_KEY: str = ""
     SERPER_API_KEY: str = ""
@@ -114,6 +115,10 @@ class Settings(BaseSettings):
     # Keycloak username that receives all data created before user accounts existed:
     # its first sign-in links the legacy owner to that account (once).
     CADENCE_LEGACY_OWNER: str = ""
+    # Encrypts the stored provider keys (Alpaca, OpenAI, …): one or more comma-separated
+    # Fernet keys; the first encrypts, all decrypt (rotation). Required once keys are
+    # stored. Back it up: without it the stored keys cannot be read.
+    CADENCE_SECRETS_KEY: str = ""
     # Explicit opt-in to submit orders on a verified live account (PRD deployments only).
     ALPACA_ALLOW_LIVE: bool = False
     # This deployment's name, shown in the UI header (e.g. "QA", "PRD").

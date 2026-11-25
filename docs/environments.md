@@ -14,7 +14,7 @@ environment: a new name means a new, empty database volume.
 | Header badge | `DEV · Mock` (blue) | `QA · Paper` (grey) | `PRD · Live` (red) |
 | AI keys | separate low-budget key | normal key | separate key with its own budget |
 | Daily AI jobs | parked (manual runs only) | on | on |
-| Version | `main` | head of the current `release/YYYY.MM` branch | a tag `vYYYY.MM.N` on that branch |
+| Version | `main` | head of the current `release/2026.N` branch | a tag `v2026.N.P` on that branch |
 | Host | the Pi, next to QA; stop it when idle | the Pi | own host preferred; never next to a running DEV |
 | Data | disposable | kept | kept and backed up |
 | Directory | `~/apps/cadence-dev` | `~/apps/cadence` | `~/apps/cadence-prd` |
@@ -29,12 +29,14 @@ account, or a live account without `ALPACA_ALLOW_LIVE=true`, blocks every order.
 ## Branching and promotion
 
 1. Everything merges to `main`; DEV runs `main`.
-2. When `main` is good on DEV, cut `release/YYYY.MM` from it; QA switches to that branch.
+2. When `main` is good on DEV, cut `release/2026.N` from it; QA switches to that branch.
+   `N` is a running number, one higher than the previous release branch (`2026.12`, `2026.13`,
+   …); it is not a month. The `2026.` prefix stays fixed so branches and tags sort in order.
 3. Fixes found on QA are committed on the release branch (QA picks them up) and merged back to
    `main`. No new features on a release branch.
 4. Production release: tag the exact release-branch commit QA has been running
-   (`git tag -a vYYYY.MM.N`). Tags are immutable; PRD checks out tags only.
-5. Hotfix: fix on the release branch → QA → next tag `vYYYY.MM.N+1` → PRD.
+   (`git tag -a v2026.N.P`). Tags are immutable; PRD checks out tags only.
+5. Hotfix: fix on the release branch → QA → next tag `v2026.N.P+1` → PRD.
 6. Next cycle: cut a new release branch from `main`; QA moves to it; the old branch ends once PRD
    has moved on.
 
@@ -80,8 +82,7 @@ own Keycloak and users.
 **Data ownership.** Every portfolio, paper-trading session, AI run, bot and orchestrator
 belongs to one user. Users see and change only their own; admins can also view everyone's (the
 "All users" switch on the lists) but cannot change other users' objects. The asset universe and
-watchlist are shared. All users still trade on the one Alpaca account configured in `.env` until
-per-user keys arrive (the Admin page says so).
+watchlist are shared. Each user trades and runs the AI on their own keys (see *API keys* below).
 
 Data created before accounts existed belongs to a *legacy owner*. Set `CADENCE_LEGACY_OWNER` to
 your Keycloak username **before** deploying the release that introduces ownership; the migration
@@ -89,6 +90,39 @@ assigns all existing data to the legacy owner, and your first login links it to 
 order: set `CADENCE_LEGACY_OWNER` in `.env` → deploy (migrations run) → log in as that user first.
 Anyone else logging in first just gets a new, empty account. Without auth (`AUTH_ENABLED=false`)
 every request acts as the legacy owner.
+
+**API keys (bring your own keys).** Every user enters their own provider keys under **Settings**:
+Alpaca (needed to trade), OpenAI and/or Anthropic (each model needs its provider's key), Serper or
+SerpAPI (AI web research) and optionally Pushover. Without keys a user can browse but not trade or
+run the AI; actions answer "Add your keys in Settings". Their portfolios, bots, orchestrators and
+scheduled jobs use only their own keys. Admins also edit the **platform keys** on the Admin page,
+which only the shared jobs use (universe evaluation, asset recommendations, asset lookups, bot
+summaries, the market clock). The deployment's paper/live mode (`ALPACA_PAPER`,
+`ALPACA_ALLOW_LIVE`) stays in `.env`; a user's Alpaca keys must match it. Alpaca keys can't be
+changed while the user still has an open portfolio, an active bot or orchestrator.
+
+Stored keys are encrypted with `CADENCE_SECRETS_KEY`:
+
+- Generate it once per environment and put it in `.env` **before** deploying the release:
+  `python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
+  (or `docker compose run --rm backend python -c …` on the Pi).
+- **Back it up** with the database backup, but stored separately. Without it the stored keys
+  can't be read: the backend refuses to start, and the keys must be entered again.
+- Rotation: set `CADENCE_SECRETS_KEY=<new>,<old>`, restart, re-save the keys (Settings / Admin),
+  then remove the old key.
+
+Upgrading an environment that still has keys in `.env`:
+
+1. Back up the database; add `CADENCE_SECRETS_KEY` to `.env`.
+2. Deploy. On its first start the backend copies the provider keys from `.env` once into the
+   legacy owner's key set (Pushover included) and the platform key set, so existing portfolios
+   and bots keep trading on the same Alpaca account. The log says so; it never runs again.
+3. Check Settings (as the legacy owner) and the Admin page's platform keys, then remove
+   `ALPACA_API_KEY`/`ALPACA_SECRET_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
+   `SERP_API_KEY`/`SERPER_API_KEY` and `PUSHOVER_*` from `.env`. LiteLLM no longer holds any
+   provider key: every AI request carries its user's key.
+4. Rollback: the previous release still reads the `.env` keys, so roll back before step 3 (the
+   migration's downgrade drops the stored keys).
 
 **Existing database volume** (QA): create Keycloak's database once before the first start with
 it — `docker compose exec db createdb -U cadence keycloak`. A fresh volume (new DEV) gets it
@@ -129,7 +163,7 @@ changes nothing). QA follows the current release branch:
 
 ```sh
 cd ~/apps/cadence
-git fetch && git switch release/YYYY.MM && git pull --ff-only
+git fetch && git switch release/2026.N && git pull --ff-only
 docker compose up -d --build --wait
 ```
 
@@ -138,7 +172,7 @@ Moving QA to the next release is a deliberate change of the branch name. Never d
 
 ## PRD (not set up yet)
 
-Same as QA in `~/apps/cadence-prd`, checking out a tag (`git checkout vYYYY.MM.N`) with
+Same as QA in `~/apps/cadence-prd`, checking out a tag (`git checkout v2026.N.P`) with
 `ALPACA_PAPER=false`, the live keys and `ALPACA_ALLOW_LIVE=true`. Before PRD may trade real
 money:
 

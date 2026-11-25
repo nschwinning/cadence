@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from cadence.api.cron_auth import require_valid_cron_token
+from cadence.api.keys import get_platform_broker
 from cadence.api.schemas import (
     AssetCreate,
     AssetDetailHistoryPoint,
@@ -44,7 +45,8 @@ from cadence.assets.universe_agent import (
     OpenAIUniverseEvaluationAgent,
     UniverseEvaluationAgent,
 )
-from cadence.broker import Broker, get_broker
+from cadence.broker import Broker
+from cadence.credentials.errors import MissingKeysError
 from cadence.database import get_db
 
 router = APIRouter(prefix="/assets", tags=["assets"])
@@ -67,7 +69,7 @@ def get_fundamentals_provider() -> FundamentalsProvider:
 
 DbSession = Annotated[Session, Depends(get_db)]
 Provider = Annotated[MarketDataProvider, Depends(get_market_data_provider)]
-BrokerDep = Annotated[Broker, Depends(get_broker)]
+BrokerDep = Annotated[Broker, Depends(get_platform_broker)]
 FundamentalsDep = Annotated[
     FundamentalsProvider, Depends(get_fundamentals_provider)
 ]
@@ -115,9 +117,9 @@ def create_asset(
 
 @router.post("/fundamentals/refresh", response_model=FundamentalsRefreshRead)
 def refresh_fundamentals(
+    _token: Annotated[None, Depends(require_valid_cron_token)],
     db: DbSession,
     fundamentals: FundamentalsDep,
-    _token: Annotated[None, Depends(require_valid_cron_token)],
 ) -> FundamentalsRefreshRead:
     """Re-fetch SEC EDGAR fundamentals for every stock asset (quarterly cron).
 
@@ -281,6 +283,9 @@ def get_universe_evaluation(
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
             ) from exc
+        except MissingKeysError:
+            # No platform AI key yet: a read shows no evaluation rather than failing.
+            return _evaluation_response(None, outdated=False)
         # Freshly generated against the current universe, so never outdated.
         return _evaluation_response(evaluation, outdated=False)
 

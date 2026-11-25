@@ -16,8 +16,11 @@ from fastapi import APIRouter, Depends
 
 from cadence import environment
 from cadence.accounts.service import CurrentAccount
+from cadence.api.keys import KeyResolverDep
 from cadence.api.schemas import EnvironmentRead, MeRead, SystemStatusRead
-from cadence.broker import Broker, BrokerError, get_broker
+from cadence.broker import Broker, BrokerError
+from cadence.credentials.constants import Provider as KeyProvider
+from cadence.credentials.errors import MissingKeysError
 from cadence.system import service
 
 logger = logging.getLogger(__name__)
@@ -28,34 +31,44 @@ me_router = APIRouter(tags=["account"])
 
 
 @router.get("/status", response_model=SystemStatusRead)
-def get_system_status() -> SystemStatusRead:
+def get_system_status(resolver: KeyResolverDep, account: CurrentAccount) -> SystemStatusRead:
     """Return the live status of every connected external backend.
 
     Each backend is probed concurrently under a bounded per-probe timeout and
     reported as configured/reachable with its latency and a non-secret identifier
-    (broker mode, provider name, model id). Always 200.
+    (broker mode, provider name, model id). The broker, web search and AI model are
+    probed with the caller's own keys; admins also get the platform key set's
+    entries. Always 200.
     """
-    return SystemStatusRead.model_validate(service.get_system_status())
+    keys = resolver.keys(account.user_id)
+    platform = resolver.platform() if account.is_admin else None
+    return SystemStatusRead.model_validate(service.get_system_status(keys, platform))
 
 
-def optional_broker() -> Broker | None:
-    """The configured broker, or ``None`` when it cannot be built (e.g. missing keys)."""
+def optional_broker(resolver: KeyResolverDep, account: CurrentAccount) -> Broker | None:
+    """The signed-in user's broker, or ``None`` when it cannot be built (no keys)."""
     try:
-        return get_broker()
-    except BrokerError:
+        return resolver.broker(account.user_id)
+    except (BrokerError, MissingKeysError):
         return None
 
 
 @router.get("/environment", response_model=EnvironmentRead)
 def get_environment(
     broker: Annotated[Broker | None, Depends(optional_broker)],
+    resolver: KeyResolverDep,
+    account: CurrentAccount,
 ) -> EnvironmentRead:
-    """Return this deployment's name, verified account mode and whether it may trade.
+    """Return this deployment's name and the signed-in user's account mode and trading state.
 
-    The account mode comes from a read-only, cached broker probe; no key or account
-    number is included. Always 200 (an unreachable broker reports ``unknown``).
+    The account mode comes from a read-only, cached probe of the user's own keys; no
+    key or account number is included. Always 200 (an unreachable broker reports
+    ``unknown``; a user without Alpaca keys reports trading disabled).
     """
-    return EnvironmentRead.model_validate(environment.resolve_environment(broker))
+    missing = not resolver.keys(account.user_id).has(KeyProvider.ALPACA)
+    return EnvironmentRead.model_validate(
+        environment.resolve_environment(broker, missing_keys=missing)
+    )
 
 
 @me_router.get("/me", response_model=MeRead)

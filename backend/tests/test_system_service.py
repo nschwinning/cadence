@@ -14,9 +14,22 @@ import pytest
 
 from cadence.assets.market_data import AssetInfo
 from cadence.config import settings
+from cadence.credentials.constants import SearchProvider
+from cadence.credentials.service import ApiKey, KeySet, WebSearchKey
 from cadence.system import service
 
 # --- Alpaca ------------------------------------------------------------------
+
+
+def _search_keys(provider: str) -> KeySet:
+    return KeySet(
+        owner=None,
+        web_search=WebSearchKey(provider=SearchProvider(provider), api_key="test-key"),
+    )
+
+
+def _openai_keys() -> KeySet:
+    return KeySet(owner=None, openai=ApiKey(api_key="sk-test"))
 
 
 def test_alpaca_stub_mode_makes_no_network_call(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -40,11 +53,9 @@ def test_alpaca_blank_creds_report_not_configured(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(settings, "ALPACA_STUB", False)
-    monkeypatch.setattr(settings, "ALPACA_API_KEY", "")
-    monkeypatch.setattr(settings, "ALPACA_SECRET_KEY", "")
     monkeypatch.setattr(settings, "ALPACA_PAPER", True)
 
-    result = service.probe_alpaca()
+    result = service.probe_alpaca(KeySet(owner=None))
 
     assert result.configured is False
     assert result.identifier == "paper"
@@ -55,14 +66,12 @@ def test_alpaca_blank_creds_report_not_configured(
 
 
 def test_web_search_reachable_on_success(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "WEB_SEARCH_PROVIDER", "serpapi")
-    monkeypatch.setattr(settings, "SERP_API_KEY", "test-key")
     monkeypatch.setattr(
         "cadence.agents.tools._search_serpapi",
-        lambda query: {"organic_results": [{"title": "ok"}]},
+        lambda query, api_key: {"organic_results": [{"title": "ok"}]},
     )
 
-    result = service.probe_web_search()
+    result = service.probe_web_search(_search_keys("serpapi"))
 
     assert result.configured is True
     assert result.identifier == "serpapi"
@@ -73,14 +82,12 @@ def test_web_search_reachable_on_success(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_web_search_unreachable_on_error_payload(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(settings, "WEB_SEARCH_PROVIDER", "serper")
-    monkeypatch.setattr(settings, "SERPER_API_KEY", "serper-key")
     monkeypatch.setattr(
         "cadence.agents.tools._search_serper",
-        lambda query: {"error": "Serper returned HTTP 500"},
+        lambda query, api_key: {"error": "Serper returned HTTP 500"},
     )
 
-    result = service.probe_web_search()
+    result = service.probe_web_search(_search_keys("serper"))
 
     assert result.reachable is False
     assert result.detail == "error"
@@ -89,10 +96,7 @@ def test_web_search_unreachable_on_error_payload(
 def test_web_search_unconfigured_is_not_probed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(settings, "WEB_SEARCH_PROVIDER", "serpapi")
-    monkeypatch.setattr(settings, "SERP_API_KEY", "")
-
-    result = service.probe_web_search()
+    result = service.probe_web_search(KeySet(owner=None))
 
     assert result.configured is False
     assert result.reachable is None
@@ -157,10 +161,9 @@ class _FakeOpenAIClient:
 
 
 def test_openai_reachable_on_success(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "OPENAI_API_KEY", "sk-test")
-    monkeypatch.setattr(service, "_build_openai_client", lambda: _FakeOpenAIClient())
+    monkeypatch.setattr(service, "_build_openai_client", lambda api_key: _FakeOpenAIClient())
 
-    result = service.probe_openai()
+    result = service.probe_openai(_openai_keys())
 
     assert result.configured is True
     assert result.identifier == settings.AI_PORTFOLIO_MODEL
@@ -169,27 +172,23 @@ def test_openai_reachable_on_success(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_openai_unreachable_with_auth_detail(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "OPENAI_API_KEY", "sk-bad")
-
     class AuthenticationError(Exception):
         pass
 
     monkeypatch.setattr(
         service,
         "_build_openai_client",
-        lambda: _FakeOpenAIClient(raise_exc=AuthenticationError("invalid api key")),
+        lambda api_key: _FakeOpenAIClient(raise_exc=AuthenticationError("invalid api key")),
     )
 
-    result = service.probe_openai()
+    result = service.probe_openai(_openai_keys())
 
     assert result.reachable is False
     assert result.detail == "unauthorized"
 
 
 def test_openai_unconfigured_is_not_probed(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "OPENAI_API_KEY", "")
-
-    result = service.probe_openai()
+    result = service.probe_openai(KeySet(owner=None))
 
     assert result.configured is False
     assert result.reachable is None
@@ -252,9 +251,7 @@ def test_get_system_status_bounds_a_slow_probe(
         )
 
     monkeypatch.setattr(
-        service,
-        "_PROBES",
-        (("Alpaca", _slow), ("yfinance", _fast)),
+        service, "_probes", lambda keys, platform: [("Alpaca", _slow), ("yfinance", _fast)]
     )
 
     start = time.perf_counter()
@@ -281,9 +278,7 @@ def test_get_system_status_isolates_a_raising_probe(
         return service.ProbeResult(name="yfinance", configured=True, reachable=True)
 
     monkeypatch.setattr(
-        service,
-        "_PROBES",
-        (("Alpaca", _raises), ("yfinance", _ok)),
+        service, "_probes", lambda keys, platform: [("Alpaca", _raises), ("yfinance", _ok)]
     )
 
     status = service.get_system_status()
@@ -291,3 +286,30 @@ def test_get_system_status_isolates_a_raising_probe(
     by_name = {b.name: b for b in status.backends}
     assert by_name["Alpaca"].reachable is False
     assert by_name["yfinance"].reachable is True
+
+
+# --- Key sets: the caller's, plus the platform's for admins -------------------------
+
+
+def test_status_probes_with_the_callers_keys_and_platform_for_admins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[tuple[str, str | None]] = []
+
+    def _fake_openai(api_key: str) -> object:
+        seen.append(("openai", api_key))
+        return _FakeOpenAIClient()
+
+    monkeypatch.setattr(service, "_build_openai_client", _fake_openai)
+    monkeypatch.setattr(service, "probe_yfinance", lambda: service.ProbeResult("yfinance", True))
+    monkeypatch.setattr(service, "probe_litellm", lambda: service.ProbeResult("Model gateway", False))
+    user = KeySet(owner=None, openai=ApiKey(api_key="sk-user"))
+    platform = KeySet(owner=None, openai=ApiKey(api_key="sk-platform"))
+
+    status = service.get_system_status(user, platform)
+
+    names = [b.name for b in status.backends]
+    assert "Platform · OpenAI" in names and "Platform · Alpaca" in names
+    assert sorted(key for _, key in seen) == ["sk-platform", "sk-user"]
+    plain = service.get_system_status(user)
+    assert not any(b.name.startswith("Platform") for b in plain.backends)

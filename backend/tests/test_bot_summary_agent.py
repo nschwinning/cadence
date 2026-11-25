@@ -8,12 +8,14 @@ domain error, and check the in-memory fake returns a canned recap.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
 from datetime import UTC, datetime
 
 import pytest
-from tests.fakes import FakeBotSummaryAgent
+from tests.fakes import FakeBotSummaryAgent, FakeClients
 
 from cadence.agents import build_agent
+from cadence.credentials.context import run_keys
 from cadence.strategy_bots import summary_agent as agent_module
 from cadence.strategy_bots.errors import BotSummaryUnavailableError
 from cadence.strategy_bots.service import SessionSummaryStats, TradeExtreme
@@ -22,6 +24,14 @@ from cadence.strategy_bots.summary_agent import (
     OpenAIBotSessionSummaryAgent,
     build_bot_summary_prompt,
 )
+
+
+@pytest.fixture(autouse=True)
+def _run_keys() -> Iterator[None]:
+    """Agent runs need a key set (the owner's or the platform's); give them a fake one."""
+    with run_keys(FakeClients().full_keys(None)):
+        yield
+
 
 
 def _trade(ticker: str, pnl: float) -> TradeExtreme:

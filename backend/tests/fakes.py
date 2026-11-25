@@ -693,3 +693,77 @@ class FakeOrchestratorAgent:
                 "The orchestrator decision timed out after 300s."
             )
         return OrchestratorAgentResult(decision=self._decision, usage=self.USAGE)
+
+
+# Per-owner provider clients -----------------------------------------------------------
+class FakeClients:
+    """Per-owner fakes behind the key resolver (see the ``fake_clients`` fixture).
+
+    Every owner has a full key set unless ``keys`` says otherwise; brokers come from
+    ``brokers`` (per owner) or ``default_broker``. ``broker_calls`` records which owner
+    each broker was built for, so tests can prove owners never share a broker.
+    """
+
+    def __init__(self) -> None:
+        from cadence.broker.stub import StubBroker
+        from cadence.notify.null import NullNotifier
+        from cadence.strategy_bots.market_data import StubMarketData
+
+        self.brokers: dict[Any, Any] = {}
+        self.market_data: dict[Any, Any] = {}
+        self.notifiers: dict[Any, Any] = {}
+        self.keys: dict[Any, Any] = {}
+        self.default_broker: Callable[[], Any] = StubBroker
+        self.default_market_data: Callable[[], Any] = StubMarketData
+        self.default_notifier: Callable[[], Any] = NullNotifier
+        self.broker_calls: list[Any] = []
+
+    def full_keys(self, owner: Any) -> Any:
+        from cadence.credentials.constants import SearchProvider
+        from cadence.credentials.service import (
+            AlpacaKeys,
+            ApiKey,
+            KeySet,
+            WebSearchKey,
+        )
+
+        tag = "platform" if owner is None else str(owner)[:8]
+        return KeySet(
+            owner=owner,
+            alpaca=AlpacaKeys(key_id=f"PK-{tag}", secret=f"secret-{tag}"),
+            openai=ApiKey(api_key=f"sk-openai-{tag}"),
+            anthropic=ApiKey(api_key=f"sk-ant-{tag}"),
+            web_search=WebSearchKey(provider=SearchProvider.SERPER, api_key=f"serper-{tag}"),
+        )
+
+    def resolver(self, db: Any) -> Any:
+        from cadence.credentials.resolver import KeyResolver
+
+        clients = self
+
+        class _Resolver(KeyResolver):
+            def keys(self, owner: Any) -> Any:
+                return clients.keys.get(owner) or clients.full_keys(owner)
+
+        def broker(keys: Any) -> Any:
+            from cadence.credentials.constants import Provider
+
+            keys.require(Provider.ALPACA)
+            clients.broker_calls.append(keys.owner)
+            return clients.brokers.get(keys.owner) or clients.default_broker()
+
+        def market_data(keys: Any) -> Any:
+            from cadence.credentials.constants import Provider
+
+            keys.require(Provider.ALPACA)
+            return clients.market_data.get(keys.owner) or clients.default_market_data()
+
+        def notifier(keys: Any) -> Any:
+            return clients.notifiers.get(keys.owner) or clients.default_notifier()
+
+        return _Resolver(
+            db,
+            broker_factory=broker,
+            market_data_factory=market_data,
+            notifier_factory=notifier,
+        )

@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
 
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
 from cadence.assets.category import AssetCategory
@@ -40,6 +40,7 @@ from cadence.orders.models import OrderOwnerKind
 from cadence.orders.reconcile import ReconcileResult, reconcile_orders
 from cadence.paper_trading.constants import SessionStatus
 from cadence.paper_trading.models import PaperTradingSession, SessionPosition
+from cadence.portfolios.models import Portfolio
 from cadence.strategy_bots.constants import BotSessionStatus
 from cadence.strategy_bots.models import BotPosition, BotSession
 from cadence.strategy_bots.service import bot_display_name
@@ -166,8 +167,26 @@ class FlattenOutcome:
 
 
 # Cadence's books -------------------------------------------------------------
-def _cadence_quantities(db: Session) -> dict[str, tuple[str, float, AssetClass]]:
+def _owned_sessions(owner: uuid.UUID) -> Select[tuple[uuid.UUID]]:
+    """Ids of the paper-trading sessions whose portfolio ``owner`` owns."""
+    return (
+        select(PaperTradingSession.id)
+        .join(Portfolio, Portfolio.id == PaperTradingSession.portfolio_id)
+        .where(Portfolio.owner_user_id == owner)
+    )
+
+
+def _owned_bots(owner: uuid.UUID) -> Select[tuple[uuid.UUID]]:
+    return select(BotSession.id).where(BotSession.owner_user_id == owner)
+
+
+def _cadence_quantities(
+    db: Session, owner: uuid.UUID | None = None
+) -> dict[str, tuple[str, float, AssetClass]]:
     """Σ quantity per symbol key over every AI ledger and every bot (any status).
+
+    ``owner`` limits the books to one user's sessions and bots — the holdings that live
+    in that user's brokerage account.
 
     Inactive owners count too: a stopped bot not yet flattened still owns its shares,
     so nothing any Cadence record claims is ever called an orphan. Values are
@@ -181,9 +200,14 @@ def _cadence_quantities(db: Session) -> dict[str, tuple[str, float, AssetClass]]
         ).scalars()
     )
     totals: dict[str, tuple[str, float, AssetClass]] = {}
+    ledger = select(SessionPosition.ticker, SessionPosition.quantity)
+    bot_positions = select(BotPosition.ticker, BotPosition.quantity)
+    if owner is not None:
+        ledger = ledger.where(SessionPosition.session_id.in_(_owned_sessions(owner)))
+        bot_positions = bot_positions.where(BotPosition.bot_session_id.in_(_owned_bots(owner)))
     rows: Iterable[tuple[str, float]] = [
-        *db.execute(select(SessionPosition.ticker, SessionPosition.quantity)).tuples(),
-        *db.execute(select(BotPosition.ticker, BotPosition.quantity)).tuples(),
+        *db.execute(ledger).tuples(),
+        *db.execute(bot_positions).tuples(),
     ]
     for ticker, quantity in rows:
         key = symbol_key(ticker)
@@ -195,23 +219,33 @@ def _cadence_quantities(db: Session) -> dict[str, tuple[str, float, AssetClass]]
     return totals
 
 
-def committed_cash(db: Session, account_cash: float, *, short_proceeds: float = 0.0) -> CashCheck:
+def committed_cash(
+    db: Session,
+    account_cash: float,
+    *,
+    short_proceeds: float = 0.0,
+    owner: uuid.UUID | None = None,
+) -> CashCheck:
     """Cash Cadence considers spoken for, itemised, against the account's free cash.
 
     ``account_cash`` is the cash the broker reports; ``short_proceeds`` (the absolute
     market value of short positions) is subtracted from it, because the proceeds of a
-    short sale sit in the reported cash but are owed back.
+    short sale sit in the reported cash but are owed back. ``owner`` limits the
+    contributors to one user's sessions, bots and orchestrators (their account).
     """
     reported_cash = account_cash
     account_cash = reported_cash - short_proceeds
     contributors: list[CashContributor] = []
 
-    sessions = db.execute(
+    session_stmt = (
         select(PaperTradingSession)
         .where(PaperTradingSession.status != SessionStatus.STOPPED.value)
         .where(PaperTradingSession.archived_at.is_(None))
         .order_by(PaperTradingSession.created_at)
-    ).scalars()
+    )
+    if owner is not None:
+        session_stmt = session_stmt.where(PaperTradingSession.id.in_(_owned_sessions(owner)))
+    sessions = db.execute(session_stmt).scalars()
     for row in sessions:
         cost = sum(p.quantity * p.avg_cost for p in row.positions)
         contributors.append(
@@ -223,7 +257,10 @@ def committed_cash(db: Session, account_cash: float, *, short_proceeds: float = 
             )
         )
 
-    bots = db.execute(select(BotSession).order_by(BotSession.created_at)).scalars()
+    bot_stmt = select(BotSession).order_by(BotSession.created_at)
+    if owner is not None:
+        bot_stmt = bot_stmt.where(BotSession.owner_user_id == owner)
+    bots = db.execute(bot_stmt).scalars()
     for bot in bots:
         if bot.status == BotSessionStatus.ACTIVE.value:
             kind: ContributorKind = "bot"
@@ -236,11 +273,14 @@ def committed_cash(db: Session, account_cash: float, *, short_proceeds: float = 
             CashContributor(kind=kind, id=str(bot.id), label=bot_display_name(bot), amount=bot.cash)
         )
 
-    orchestrators = db.execute(
+    orchestrator_stmt = (
         select(BotOrchestrator)
         .where(BotOrchestrator.status == OrchestratorStatus.ACTIVE.value)
         .order_by(BotOrchestrator.created_at)
-    ).scalars()
+    )
+    if owner is not None:
+        orchestrator_stmt = orchestrator_stmt.where(BotOrchestrator.owner_user_id == owner)
+    orchestrators = db.execute(orchestrator_stmt).scalars()
     for orchestrator in orchestrators:
         contributors.append(
             CashContributor(
@@ -340,11 +380,14 @@ def _open_order(order: Order) -> OpenOrder:
 
 
 # Overview --------------------------------------------------------------------
-def account_overview(db: Session, broker: Broker) -> AccountOverview:
+def account_overview(
+    db: Session, broker: Broker, *, owner: uuid.UUID | None = None
+) -> AccountOverview:
     """Live account figures, cash check, open orders and positions comparison.
 
     A broker failure yields ``broker_available=False`` with a non-secret reason and no
-    figures, rather than an error or stale data.
+    figures, rather than an error or stale data. ``owner`` is the account holder:
+    Cadence's side of the comparison is that user's own sessions and bots.
     """
     try:
         info = broker.get_account_info()
@@ -368,16 +411,25 @@ def account_overview(db: Session, broker: Broker) -> AccountOverview:
             currency=info.currency,
             cash_buying_power=info.cash_buying_power,
         ),
-        cash_check=committed_cash(db, info.cash_balance, short_proceeds=short_proceeds),
+        cash_check=committed_cash(
+            db, info.cash_balance, short_proceeds=short_proceeds, owner=owner
+        ),
         open_orders=[_open_order(o) for o in orders],
-        positions=compare_positions(positions, _cadence_quantities(db), orders),
-        unresolved_orders=unresolved_orders(db),
+        positions=compare_positions(positions, _cadence_quantities(db, owner), orders),
+        unresolved_orders=unresolved_orders(db, owner),
     )
 
 
-def unresolved_orders(db: Session) -> list[UnresolvedOrder]:
-    """Journaled orders not yet booked or closed out, with a readable owner name."""
-    rows = journal.list_unresolved(db)
+def unresolved_orders(db: Session, owner: uuid.UUID | None = None) -> list[UnresolvedOrder]:
+    """Journaled orders not yet booked or closed out, with a readable owner name.
+
+    ``owner`` limits the list to the orders placed on that user's account.
+    """
+    rows = [
+        row
+        for row in journal.list_unresolved(db)
+        if owner is None or row.account_user_id == owner
+    ]
     labels: dict[object, str] = {}
     for row in rows:
         if row.owner_id is None or row.owner_id in labels:
@@ -407,9 +459,14 @@ def unresolved_orders(db: Session) -> list[UnresolvedOrder]:
     ]
 
 
-def reconcile_now(db: Session, broker: Broker) -> ReconcileResult:
-    """Run order reconciliation for every owner (the Admin "Reconcile now" action)."""
-    return reconcile_orders(db, broker)
+def reconcile_now(
+    db: Session, broker: Broker, *, owner: uuid.UUID | None = None
+) -> ReconcileResult:
+    """Run order reconciliation (the Admin "Reconcile now" action).
+
+    ``owner`` limits it to the orders on that user's account, the one ``broker`` reads.
+    """
+    return reconcile_orders(db, broker, account_user_id=owner)
 
 
 # Flattening and restoring ------------------------------------------------------
@@ -463,7 +520,8 @@ def _adjust(
 ) -> list[FlattenOutcome]:
     positions = broker.get_positions()
     orders = broker.get_open_orders()
-    cadence = _cadence_quantities(db)
+    # The account is the acting admin's: compare it with their own books only.
+    cadence = _cadence_quantities(db, account_user_id)
     rows = compare_positions(positions, cadence, orders)
     by_key = {symbol_key(p.symbol): p for p in positions}
     eligible_statuses = ("shortfall", "short") if restore else ("orphan",)
@@ -655,7 +713,11 @@ def _notional(broker: Broker, held: Position | None, broker_symbol: str, quantit
 
 # Write-off ---------------------------------------------------------------------------
 def write_off_positions(
-    db: Session, broker: Broker, *, symbol: str | None = None
+    db: Session,
+    broker: Broker,
+    *,
+    symbol: str | None = None,
+    owner: uuid.UUID | None = None,
 ) -> list[FlattenOutcome]:
     """Lower AI-portfolio crypto ledgers to the account's holding where only fee residue differs.
 
@@ -667,7 +729,7 @@ def write_off_positions(
     """
     positions = broker.get_positions()
     orders = broker.get_open_orders()
-    rows = compare_positions(positions, _cadence_quantities(db), orders)
+    rows = compare_positions(positions, _cadence_quantities(db, owner), orders)
     if symbol is None:
         targets = [r for r in rows if r.write_off_eligible]
     else:
@@ -682,9 +744,10 @@ def write_off_positions(
             outcomes.append(_skipped(row.symbol, "not_eligible"))
             continue
         key = symbol_key(row.symbol)
-        ledgers = [
-            p for p in db.execute(select(SessionPosition)).scalars() if symbol_key(p.ticker) == key
-        ]
+        ledger_stmt = select(SessionPosition)
+        if owner is not None:
+            ledger_stmt = ledger_stmt.where(SessionPosition.session_id.in_(_owned_sessions(owner)))
+        ledgers = [p for p in db.execute(ledger_stmt).scalars() if symbol_key(p.ticker) == key]
         total = sum(p.quantity for p in ledgers)
         remaining = row.write_off_quantity
         for index, ledger in enumerate(ledgers):

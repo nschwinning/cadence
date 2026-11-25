@@ -505,11 +505,22 @@ class PaperTradeReconcileRead(BaseModel):
     trades: list[PaperTradeRead]
 
 
+class SkippedOwnerRead(BaseModel):
+    """An owner whose part of a scheduled job was not run, and why."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    owner_id: uuid.UUID
+    reason: str
+
+
 class AIDailyReconcileResponse(BaseModel):
     """Aggregate result of the scheduled cross-session reconciliation."""
 
     sessions_reconciled: int
     trades_reconciled: int
+    #: Owners whose part of the job was not run (e.g. missing keys), with the reason.
+    skipped_owners: list[SkippedOwnerRead] = Field(default_factory=list)
 
 
 class SessionRunRead(BaseModel):
@@ -712,6 +723,8 @@ class AIDailySnapshotResponse(BaseModel):
 
     sessions_snapshotted: int
     session_ids: list[uuid.UUID] = Field(default_factory=list)
+    #: Owners whose part of the job was not run (e.g. missing keys), with the reason.
+    skipped_owners: list[SkippedOwnerRead] = Field(default_factory=list)
 
 
 class AIDailyRunSnapshotResponse(BaseModel):
@@ -730,6 +743,8 @@ class AIStopLossScanResponse(BaseModel):
 
     positions_stopped: int
     session_ids: list[uuid.UUID] = Field(default_factory=list)
+    #: Owners whose part of the job was not run (e.g. missing keys), with the reason.
+    skipped_owners: list[SkippedOwnerRead] = Field(default_factory=list)
 
 
 class TechnicalIndicatorRunResponse(BaseModel):
@@ -1183,6 +1198,8 @@ class AIDailyRebalanceResponse(BaseModel):
     #: week / calendar month has not rolled over since the last rebalance); picked
     #: up by a later trigger once their period boundary is crossed.
     skipped_not_due: list[uuid.UUID] = Field(default_factory=list)
+    #: Owners whose part of the job was not run (e.g. missing keys), with the reason.
+    skipped_owners: list[SkippedOwnerRead] = Field(default_factory=list)
 
 
 class AIDailyCryptoRebalanceResponse(AIDailyRebalanceResponse):
@@ -2075,6 +2092,8 @@ class BotTickResponse(BaseModel):
     failed: int = 0
     #: Previously unrecorded orders booked by the tick's reconciliation pass.
     reconciled: int = 0
+    #: Owners whose part of the job was not run (e.g. missing keys), with the reason.
+    skipped_owners: list[SkippedOwnerRead] = Field(default_factory=list)
 
 
 class BotSnapshotResponse(BaseModel):
@@ -2085,6 +2104,8 @@ class BotSnapshotResponse(BaseModel):
     reconciled: int = 0
     #: Active orchestrators snapshotted (and sent their daily push) after the bots.
     orchestrator_snapshots: int = 0
+    #: Owners whose part of the job was not run (e.g. missing keys), with the reason.
+    skipped_owners: list[SkippedOwnerRead] = Field(default_factory=list)
 
 
 # --- Bot orchestrator --------------------------------------------------------------
@@ -2213,3 +2234,43 @@ class OrchestratorRunDueResponse(BaseModel):
     started: int
     not_due: int
     already_running: int
+    #: Owners whose part of the job was not run (e.g. missing keys), with the reason.
+    skipped_owners: list[SkippedOwnerRead] = Field(default_factory=list)
+
+
+# --- Stored provider keys -----------------------------------------------------------
+
+
+class CredentialEntryRead(BaseModel):
+    """What may be shown about one provider's stored keys: never a key itself."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    provider: str
+    is_set: bool
+    #: Last four characters of the main key (key id, API key or Pushover user key).
+    hint: str | None = None
+    #: Web search only: ``serper`` or ``serpapi``.
+    search_provider: str | None = None
+    #: ``verified`` (the provider accepted it when saved) or ``unverified`` (no free check).
+    verify_status: str | None = None
+    verified_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class CredentialSaveRequest(BaseModel):
+    """The fields of one provider's keys; which ones are needed depends on the provider.
+
+    Alpaca: ``key_id`` + ``secret``; OpenAI / Anthropic: ``api_key``; web search:
+    ``search_provider`` + ``api_key``; Pushover: ``user`` + ``token``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    key_id: str | None = None
+    secret: str | None = None
+    api_key: str | None = None
+    search_provider: str | None = None
+    user: str | None = None
+    token: str | None = None
+

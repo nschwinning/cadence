@@ -19,6 +19,7 @@ from typing import Any, Protocol, runtime_checkable
 import httpx
 
 from cadence.config import settings
+from cadence.credentials.context import current_run_keys
 from cadence.news_sentiment.constants import MARKET_TZ
 from cadence.news_sentiment.models import NewsItem
 
@@ -61,9 +62,13 @@ class AlpacaNewsSource:
         self._base_url = (
             base_url if base_url is not None else settings.ALPACA_NEWS_BASE_URL
         ).rstrip("/")
-        self._api_key = api_key if api_key is not None else settings.ALPACA_API_KEY
+        # Default: the Alpaca keys of the surrounding keyed run (the session or
+        # orchestrator owner's); never the deployment settings.
+        run = current_run_keys()
+        alpaca = run.alpaca if run is not None else None
+        self._api_key = api_key if api_key is not None else (alpaca.key_id if alpaca else "")
         self._secret_key = (
-            secret_key if secret_key is not None else settings.ALPACA_SECRET_KEY
+            secret_key if secret_key is not None else (alpaca.secret if alpaca else "")
         )
         self._timeout = (
             timeout

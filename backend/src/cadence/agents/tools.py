@@ -2,11 +2,11 @@
 
 Follows the trading-bot ``agent/tools.py`` pattern: the search is a blocking
 call pushed onto a thread and awaited under a timeout. The backend search
-provider is chosen by ``settings.WEB_SEARCH_PROVIDER`` — ``serpapi`` (the SerpAPI
-SDK, keyed by ``SERP_API_KEY``) or ``serper`` (an HTTP POST to serper.dev, keyed
-by ``SERPER_API_KEY``). Each provider raises a clear error when its own key is
-missing so a run fails cleanly rather than silently returning nothing; an
-unrecognised provider value also raises.
+provider and its key come from the run's key set (the owner's, or the platform's
+for shared jobs) — ``serpapi`` (the SerpAPI SDK) or ``serper`` (an HTTP POST to
+serper.dev). A set without a web-search key raises a clear error so a run fails
+cleanly rather than silently returning nothing; an unrecognised provider value also
+raises.
 
 Both providers normalise their raw response to the SAME trimmed shape so the
 persisted research transcript and the UI that renders it are unaffected by the
@@ -29,7 +29,7 @@ import httpx
 import serpapi
 from agents.tool import function_tool
 
-from cadence.config import settings
+from cadence.credentials.context import current_run_keys
 
 SEARCH_TIMEOUT_SECONDS = 30
 
@@ -223,18 +223,9 @@ def _trim_serper_payload(raw: dict[str, Any]) -> dict[str, Any]:
     return trimmed
 
 
-def _search_serpapi(query: str) -> dict[str, Any]:
-    """Run a blocking SerpAPI Google search and return the trimmed payload.
-
-    Raises ``ValueError`` when ``SERP_API_KEY`` is unset so a run fails cleanly.
-    """
-    serp_api_key = settings.SERP_API_KEY
-    if not serp_api_key:
-        raise ValueError(
-            "SERP_API_KEY is not set. Add it to your environment or .env file."
-        )
-
-    client = serpapi.Client(api_key=serp_api_key)
+def _search_serpapi(query: str, api_key: str) -> dict[str, Any]:
+    """Run a blocking SerpAPI Google search with ``api_key``; return the trimmed payload."""
+    client = serpapi.Client(api_key=api_key)
     results = client.search(
         {
             "engine": "google",
@@ -249,24 +240,17 @@ def _search_serpapi(query: str) -> dict[str, Any]:
     return _trim_serp_payload(raw)
 
 
-def _search_serper(query: str) -> dict[str, Any]:
-    """Run a blocking Serper (serper.dev) Google search and return the trimmed payload.
+def _search_serper(query: str, api_key: str) -> dict[str, Any]:
+    """Run a blocking Serper (serper.dev) Google search with ``api_key``.
 
-    Raises ``ValueError`` when ``SERPER_API_KEY`` is unset so a run fails cleanly.
-    A non-200 response or transport error is converted to an ``{"error": ...}``
+    Returns the trimmed payload. A non-200 response or transport error is converted to an ``{"error": ...}``
     result — mirroring how a SerpAPI error surfaces — so the agent sees a uniform
     error field rather than an exception.
     """
-    serper_api_key = settings.SERPER_API_KEY
-    if not serper_api_key:
-        raise ValueError(
-            "SERPER_API_KEY is not set. Add it to your environment or .env file."
-        )
-
     try:
         response = httpx.post(
             SERPER_SEARCH_URL,
-            headers={"X-API-KEY": serper_api_key},
+            headers={"X-API-KEY": api_key},
             json={"q": query, "num": MAX_ORGANIC_RESULTS, "gl": "us", "hl": "en"},
             timeout=SEARCH_TIMEOUT_SECONDS,
         )
@@ -288,10 +272,11 @@ async def _run_web_search(query: str) -> dict[str, Any]:
     provider, so a run cannot exceed its configured search cap. When a budget is
     set and has remaining capacity it is decremented before the search proceeds.
 
-    Dispatches on :data:`settings.WEB_SEARCH_PROVIDER` to the SerpAPI or Serper
-    backend; an unrecognised value raises ``ValueError``. Both providers are run
-    on a worker thread under the shared timeout and normalise to the same trimmed
-    shape before being recorded in the research log.
+    Dispatches on the run key set's web-search provider (the owner's, or the
+    platform's for shared jobs) to the SerpAPI or Serper backend; a set without a
+    web-search key, or with an unrecognised provider, raises ``ValueError``. Both
+    providers run on a worker thread under the shared timeout and normalise to the
+    same trimmed shape before being recorded in the research log.
     """
     remaining = _web_search_budget.get()
     if remaining is not None:
@@ -300,20 +285,26 @@ async def _run_web_search(query: str) -> dict[str, Any]:
             return {"error": BUDGET_EXHAUSTED_MESSAGE}
         _web_search_budget.set(remaining - 1)
 
-    provider = settings.WEB_SEARCH_PROVIDER
+    # Read the key here: the search runs on a worker thread, which does not see the
+    # run's context variables.
+    keys = current_run_keys()
+    entry = keys.web_search if keys is not None else None
+    if entry is None:
+        raise ValueError("No web-search key is set. Add a Serper or SerpAPI key in Settings.")
+    provider = str(entry.provider)
     if provider == "serpapi":
         search = _search_serpapi
     elif provider == "serper":
         search = _search_serper
     else:
         raise ValueError(
-            f"WEB_SEARCH_PROVIDER has an unrecognised value {provider!r}; "
+            f"The web-search provider has an unrecognised value {provider!r}; "
             "expected 'serpapi' or 'serper'."
         )
 
     loop = asyncio.get_event_loop()
     trimmed = await asyncio.wait_for(
-        loop.run_in_executor(None, search, query),
+        loop.run_in_executor(None, search, query, entry.api_key),
         timeout=SEARCH_TIMEOUT_SECONDS,
     )
     note_web_search(query, trimmed, error=trimmed.get("error"))

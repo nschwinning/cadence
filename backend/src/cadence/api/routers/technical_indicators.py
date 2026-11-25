@@ -106,9 +106,9 @@ def get_asset_indicators(ticker: str, db: DbSession) -> AssetIndicatorResponse:
     status_code=status.HTTP_202_ACCEPTED,
 )
 def trigger_indicator_run(
+    _token: Annotated[None, Depends(require_valid_cron_token)],
     db: DbSession,
     runner: JobRunner,
-    _token: Annotated[None, Depends(require_valid_cron_token)],
 ) -> TechnicalIndicatorRunResponse:
     """Start the technical-indicator precompute over the whole universe.
 

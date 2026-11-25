@@ -7,11 +7,14 @@ constructed with the Pydantic ``output_type``.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
 
 import pytest
+from tests.fakes import FakeClients
 
 from cadence.agents import build_agent
 from cadence.agents.tools import web_search
+from cadence.credentials.context import run_keys
 from cadence.recommendations import agent as agent_module
 from cadence.recommendations.agent import (
     EligibilityCriteria,
@@ -25,6 +28,14 @@ from cadence.recommendations.composition import (
     UniverseComposition,
 )
 from cadence.recommendations.errors import RecommendationAgentError
+
+
+@pytest.fixture(autouse=True)
+def _run_keys() -> Iterator[None]:
+    """Agent runs need a key set (the owner's or the platform's); give them a fake one."""
+    with run_keys(FakeClients().full_keys(None)):
+        yield
+
 
 
 def _criteria() -> EligibilityCriteria:

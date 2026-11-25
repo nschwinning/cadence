@@ -11,6 +11,7 @@ from cadence.agents.gateway import (
     configure_model_gateway,
     gateway_enabled,
     llm_trace,
+    run_config_for,
     run_config_for_trace,
 )
 
@@ -19,5 +20,6 @@ __all__ = [
     "configure_model_gateway",
     "gateway_enabled",
     "llm_trace",
+    "run_config_for",
     "run_config_for_trace",
 ]

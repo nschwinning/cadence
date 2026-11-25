@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from cadence.accounts.service import CurrentAccount
 from cadence.admin import service
+from cadence.api.keys import get_broker, get_caller_read_broker
 from cadence.api.schemas import (
     AdminAccountRead,
     AdminFlattenOutcomeRead,
@@ -24,20 +25,29 @@ from cadence.api.schemas import (
     AdminFlattenResponse,
     AdminReconcileResponse,
 )
-from cadence.broker import get_broker
 from cadence.broker.base import Broker, BrokerError
 from cadence.database import get_db
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
 DbSession = Annotated[Session, Depends(get_db)]
+#: The admin's own broker: strict for actions (409 without keys), degrading for the overview.
 BrokerDep = Annotated[Broker, Depends(get_broker)]
+ReadBrokerDep = Annotated[Broker, Depends(get_caller_read_broker)]
 
 
 @router.get("/account", response_model=AdminAccountRead)
-def get_account(db: DbSession, broker: BrokerDep) -> AdminAccountRead:
-    """Live account figures, committed-cash check, open orders and positions comparison."""
-    return AdminAccountRead.model_validate(service.account_overview(db, broker))
+def get_account(
+    db: DbSession, broker: ReadBrokerDep, account: CurrentAccount
+) -> AdminAccountRead:
+    """The admin's own account: live figures, cash check, open orders, positions comparison.
+
+    Compared with the admin's own sessions and bots. Without Alpaca keys the broker is
+    reported unavailable ("missing Alpaca keys").
+    """
+    return AdminAccountRead.model_validate(
+        service.account_overview(db, broker, owner=account.user_id)
+    )
 
 
 @router.post("/flatten-orphans", response_model=AdminFlattenResponse)
@@ -80,11 +90,13 @@ def restore_positions(
 
 @router.post("/write-off-positions", response_model=AdminFlattenResponse)
 def write_off_positions(
-    payload: AdminFlattenRequest, db: DbSession, broker: BrokerDep
+    payload: AdminFlattenRequest, db: DbSession, broker: BrokerDep, account: CurrentAccount
 ) -> AdminFlattenResponse:
-    """Lower crypto ledgers to the account's holding where only fee residue differs."""
+    """Lower the admin's own crypto ledgers to the account's holding (fee residue only)."""
     try:
-        outcomes = service.write_off_positions(db, broker, symbol=payload.symbol)
+        outcomes = service.write_off_positions(
+            db, broker, symbol=payload.symbol, owner=account.user_id
+        )
     except BrokerError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -96,6 +108,10 @@ def write_off_positions(
 
 
 @router.post("/reconcile-orders", response_model=AdminReconcileResponse)
-def reconcile_orders(db: DbSession, broker: BrokerDep) -> AdminReconcileResponse:
-    """Resolve unbooked journaled orders now and report what happened."""
-    return AdminReconcileResponse.model_validate(service.reconcile_now(db, broker))
+def reconcile_orders(
+    db: DbSession, broker: BrokerDep, account: CurrentAccount
+) -> AdminReconcileResponse:
+    """Resolve the unbooked journaled orders on the admin's account now; report the outcome."""
+    return AdminReconcileResponse.model_validate(
+        service.reconcile_now(db, broker, owner=account.user_id)
+    )

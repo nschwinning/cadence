@@ -104,9 +104,10 @@ describe('AdminPage', () => {
     expect(screen.getByText('$12,500.00')).toBeInTheDocument();
     expect(screen.getByTestId('cash-difference')).toHaveTextContent('$7,500.00');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(screen.getByTestId('shared-account-notice')).toHaveTextContent(
-      'configured Alpaca account',
-    );
+    // The shared-account notice is gone: each user trades on their own account, and
+    // the page edits the platform keys shared jobs run on.
+    expect(screen.queryByText(/configured Alpaca account/)).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Platform keys' })).toBeInTheDocument();
   });
 
   it('warns on a cash shortfall', async () => {

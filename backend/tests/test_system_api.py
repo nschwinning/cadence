@@ -53,7 +53,9 @@ def _no_network_probes() -> tuple[tuple[str, object], ...]:
 def test_status_returns_200_with_entry_per_backend_when_a_probe_fails(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(service, "_PROBES", _no_network_probes())
+    monkeypatch.setattr(
+        service, "_probes", lambda keys, platform: list(_no_network_probes())
+    )
 
     response = client.get("/api/v1/system/status")
 
@@ -75,7 +77,9 @@ def test_status_never_exposes_secret_values(
         monkeypatch.setattr(settings, attr, value)
     # Keep the broker offline (stub) and avoid real network from any probe.
     monkeypatch.setattr(settings, "ALPACA_STUB", True)
-    monkeypatch.setattr(service, "_PROBES", _no_network_probes())
+    monkeypatch.setattr(
+        service, "_probes", lambda keys, platform: list(_no_network_probes())
+    )
 
     response = client.get("/api/v1/system/status")
 

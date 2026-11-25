@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from cadence.accounts.service import CurrentAccount
+from cadence.api.keys import get_caller_read_broker
 from cadence.api.schemas import (
     DashboardAiCostsRead,
     DashboardMetrics,
@@ -20,7 +21,7 @@ from cadence.api.schemas import (
     DashboardOverview,
     DashboardPortfolioAiCostRead,
 )
-from cadence.broker import Broker, get_broker
+from cadence.broker import Broker
 from cadence.dashboard.constants import DashboardRange
 from cadence.dashboard.service import (
     get_dashboard_ai_costs,
@@ -32,7 +33,8 @@ from cadence.database import get_db
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
 DbSession = Annotated[Session, Depends(get_db)]
-BrokerDep = Annotated[Broker, Depends(get_broker)]
+# The caller's broker for best-effort live figures (degrades without keys).
+BrokerDep = Annotated[Broker, Depends(get_caller_read_broker)]
 
 
 @router.get("/metrics", response_model=DashboardMetrics)

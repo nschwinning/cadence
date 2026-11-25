@@ -5,7 +5,7 @@ randomness: quotes are a stable function of the symbol, market orders fill
 immediately at the quote price, and fills update cash and positions. It satisfies
 the :class:`~cadence.broker.base.Broker` protocol, so the executor / rebalancer
 can drive it exactly like the real Alpaca client. Selected by
-:func:`~cadence.broker.get_broker` when ``ALPACA_STUB`` is set.
+:func:`~cadence.credentials.resolver.broker_for` when ``ALPACA_STUB`` is set.
 """
 
 from __future__ import annotations

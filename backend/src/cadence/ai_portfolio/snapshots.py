@@ -95,6 +95,7 @@ def snapshot_all_sessions(
     broker: Broker,
     notifier: Notifier,
     as_of: date | None = None,
+    owner_ids: set[uuid.UUID] | None = None,
 ) -> list[uuid.UUID]:
     """Record an end-of-day value snapshot for every active AI session and report.
 
@@ -115,13 +116,16 @@ def snapshot_all_sessions(
     configured to allow crypto but currently holding none is skipped just like a
     stocks-only one. Sessions that currently hold crypto still snapshot and report on
     weekends, and weekdays are unchanged (all active AI sessions).
+
+    ``owner_ids`` limits the job to those owners' sessions (``broker`` and
+    ``notifier`` must be theirs).
     """
     if as_of is None:
         as_of = _today()
     is_weekend = as_of.weekday() >= 5  # Sat=5, Sun=6
 
     sessions = paper_service.list_sessions(
-        session, status=SessionStatus.ACTIVE, limit=500
+        session, status=SessionStatus.ACTIVE, limit=500, owner_ids=owner_ids
     )
     targets = [s for s in sessions if s.strategy_key == AI_STRATEGY_KEY]
 

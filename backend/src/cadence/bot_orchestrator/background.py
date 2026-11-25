@@ -16,12 +16,17 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager, contextmanager
 from typing import Protocol, cast
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from cadence.bot_orchestrator import runs
 from cadence.bot_orchestrator.agent import OpenAIOrchestratorAgent, OrchestratorAgent
-from cadence.broker import get_broker
+from cadence.bot_orchestrator.models import BotOrchestrator, BotOrchestratorRun
 from cadence.broker.base import Broker
+from cadence.credentials.constants import Provider, provider_for_model
+from cadence.credentials.context import run_keys
+from cadence.credentials.errors import MissingKeysError
+from cadence.credentials.resolver import KeyResolver
 from cadence.database import SessionLocal
 from cadence.notify.base import Notifier
 
@@ -40,6 +45,11 @@ class _Executor(Protocol):
     def submit(self, fn: Callable[..., object], /, *args: object) -> Future[None]: ...
 
 
+def _owner_broker(session: Session, owner: uuid.UUID) -> Broker:
+    """The broker of the orchestrator's owner (``MissingKeysError`` without keys)."""
+    return KeyResolver(session).broker(owner)
+
+
 class OrchestratorJobRunner:
     """Owns the single worker that executes queued decision runs."""
 
@@ -47,12 +57,12 @@ class OrchestratorJobRunner:
         self,
         session_factory: SessionFactory = _open_session,
         agent_factory: Callable[[], OrchestratorAgent] = OpenAIOrchestratorAgent,
-        broker_factory: Callable[[], Broker] = get_broker,
+        broker_factory: Callable[[Session, uuid.UUID], Broker] | None = None,
         executor: _Executor | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._agent_factory = agent_factory
-        self._broker_factory = broker_factory
+        self._broker_factory = broker_factory or _owner_broker
         self._executor: _Executor = executor or cast(
             "_Executor",
             ThreadPoolExecutor(max_workers=1, thread_name_prefix="cadence-orchestrator"),
@@ -65,13 +75,30 @@ class OrchestratorJobRunner:
     def _job(self, run_id: uuid.UUID, notifier: Notifier | None) -> None:
         try:
             with self._session_factory() as session:
-                runs.execute_run(
-                    session,
-                    run_id,
-                    agent=self._agent_factory(),
-                    broker=self._broker_factory(),
-                    notifier=notifier,
-                )
+                owner, model = session.execute(
+                    select(BotOrchestrator.owner_user_id, BotOrchestrator.model)
+                    .join(
+                        BotOrchestratorRun,
+                        BotOrchestratorRun.orchestrator_id == BotOrchestrator.id,
+                    )
+                    .where(BotOrchestratorRun.id == run_id)
+                ).one()
+                # The run trades and calls the AI on its owner's keys only.
+                keys = KeyResolver(session).keys(owner)
+                try:
+                    keys.require(Provider.ALPACA, provider_for_model(model))
+                    broker = self._broker_factory(session, owner)
+                except MissingKeysError as exc:
+                    runs.fail_queued_run(session, run_id, str(exc))
+                    return
+                with run_keys(keys):
+                    runs.execute_run(
+                        session,
+                        run_id,
+                        agent=self._agent_factory(),
+                        broker=broker,
+                        notifier=notifier,
+                    )
         except Exception:  # pragma: no cover - execute_run records its own failures
             logger.exception("orchestrator job for run %s crashed", run_id)
 

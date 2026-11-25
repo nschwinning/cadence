@@ -78,6 +78,7 @@ def scan_stop_losses(
     *,
     broker: Broker,
     notifier: Notifier | None = None,
+    owner_ids: set[uuid.UUID] | None = None,
 ) -> list[StopLossOutcome]:
     """Scan all active opted-in sessions and stop out breached positions.
 
@@ -91,9 +92,12 @@ def scan_stop_losses(
     transaction cost, a ``stop_loss`` session run, a cooldown quarantine, and a
     best-effort notification. Per-session and per-position work is wrapped so one
     failure never aborts the rest of the scan. Returns the stop-outs recorded.
+
+    ``owner_ids`` limits the scan to those owners' sessions (``broker`` must be their
+    account's broker).
     """
     sessions = paper_service.list_sessions(
-        session, status=SessionStatus.ACTIVE, limit=500
+        session, status=SessionStatus.ACTIVE, limit=500, owner_ids=owner_ids
     )
     targets = [
         s

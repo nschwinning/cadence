@@ -6,6 +6,7 @@ import {
   useRestorePositions,
   useWriteOffPositions,
 } from '../../api/admin';
+import { KeySetCard } from '../../components/KeySetCard';
 import { Modal } from '../../components/Modal';
 import { formatCurrency, formatQuantity } from '../../lib/format';
 import type {
@@ -613,7 +614,8 @@ export function AdminPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Admin</h1>
           <p className="mt-1 text-sm text-slate-500">
-            The broker account shared by every portfolio, bot and orchestrator.
+            Your own Alpaca account, compared with your own portfolios, bots and
+            orchestrators — plus the platform keys shared jobs run on.
           </p>
         </div>
         <button
@@ -626,13 +628,13 @@ export function AdminPage() {
         </button>
       </div>
 
-      <p
-        data-testid="shared-account-notice"
-        className="rounded border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900"
-      >
-        All users currently trade on the configured Alpaca account. Per-user brokerage keys
-        come with bring-your-own-keys; until then this page shows positions of every user.
-      </p>
+      <KeySetCard
+        scope="platform"
+        title="Platform keys"
+        description="Shared jobs run on these keys: the universe evaluation, asset recommendations, asset lookups, bot summaries and the market clock for scheduled jobs. Users' portfolios and bots never use them."
+        canEdit
+        providers={['openai', 'anthropic', 'web_search', 'alpaca']}
+      />
 
       {isPending && (
         <p role="status" aria-live="polite" className="text-slate-500">

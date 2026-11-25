@@ -16,6 +16,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+from cadence.accounts.lookups import session_owner_id
 from cadence.accounts.service import CurrentAccount, OwnerFilter
 from cadence.ai_portfolio.agent import AIPortfolioAgent, OpenAIAIPortfolioAgent
 from cadence.ai_portfolio.background import (
@@ -34,6 +35,7 @@ from cadence.ai_portfolio.errors import (
 )
 from cadence.ai_portfolio.service import AIBuildParams
 from cadence.api.cron_auth import require_valid_cron_token
+from cadence.api.keys import KeyResolverDep, get_session_broker
 from cadence.api.ownership import ActSession, ReadEvent, ReadSession
 from cadence.api.routers.assets import get_market_data_provider
 from cadence.api.schemas import (
@@ -53,14 +55,16 @@ from cadence.api.schemas import (
     AIStopLossScanResponse,
     ClosedPositionRead,
     PaperTradeRead,
+    SkippedOwnerRead,
 )
 from cadence.assets.market_data import MarketDataProvider
-from cadence.broker import get_broker
 from cadence.broker.base import Broker
 from cadence.config import settings
+from cadence.credentials.constants import Provider as KeyProvider
+from cadence.credentials.constants import provider_for_model
+from cadence.credentials.errors import MissingKeysError
+from cadence.credentials.jobs import OwnerClients, OwnerJobs
 from cadence.database import get_db
-from cadence.notify import get_notifier
-from cadence.notify.base import Notifier
 from cadence.paper_trading import service as paper_service
 from cadence.paper_trading.constants import (
     REBALANCING_SCHEDULE_MODES,
@@ -88,9 +92,8 @@ def get_ai_job_runner() -> AIPortfolioJobRunner:
 DbSession = Annotated[Session, Depends(get_db)]
 Agent = Annotated[AIPortfolioAgent, Depends(get_ai_portfolio_agent)]
 JobRunner = Annotated[AIPortfolioJobRunner, Depends(get_ai_job_runner)]
-BrokerDep = Annotated[Broker, Depends(get_broker)]
+SessionBrokerDep = Annotated[Broker, Depends(get_session_broker)]
 Provider = Annotated[MarketDataProvider, Depends(get_market_data_provider)]
-NotifierDep = Annotated[Notifier, Depends(get_notifier)]
 
 
 @router.post(
@@ -102,7 +105,7 @@ def build_ai_portfolio_endpoint(
     payload: AIPortfolioBuildRequest,
     db: DbSession,
     agent: Agent,
-    broker: BrokerDep,
+    resolver: KeyResolverDep,
     provider: Provider,
     job_runner: JobRunner,
     account: CurrentAccount,
@@ -138,9 +141,13 @@ def build_ai_portfolio_endpoint(
         include_watchlist=payload.include_watchlist,
         rebalance_cadence=payload.rebalance_cadence.value,
     )
+    # Refuse before anything is written when the caller lacks the keys the build needs.
+    keys = resolver.keys(account.user_id)
+    keys.require(KeyProvider.ALPACA, provider_for_model(params.model))
+    broker = resolver.broker(account.user_id)
     try:
         event = job_runner.start_build(
-            db, params, agent, broker, provider, owner_user_id=account.user_id
+            db, params, agent, broker, provider, owner_user_id=account.user_id, keys=keys
         )
     except AIPortfolioValidationError as exc:
         raise HTTPException(
@@ -173,7 +180,7 @@ def rebalance_session(
     session_id: uuid.UUID,
     db: DbSession,
     agent: Agent,
-    broker: BrokerDep,
+    resolver: KeyResolverDep,
     provider: Provider,
     job_runner: JobRunner,
 ) -> AIRebalanceResponse:
@@ -193,8 +200,12 @@ def rebalance_session(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
 
+    owner = session_owner_id(db, session_id)
+    keys = resolver.keys(owner)
+    model = paper_service.get_session(db, session_id).model
+    keys.require(KeyProvider.ALPACA, provider_for_model(model))
     event, started = job_runner.start_rebalance(
-        db, session_id, agent, broker, provider
+        db, session_id, agent, resolver.broker(owner), provider, keys=keys
     )
     return AIRebalanceResponse(event_id=event.id, status=event.status, started=started)
 
@@ -206,7 +217,7 @@ def rebalance_session(
 def close_session_endpoint(
     session_id: uuid.UUID,
     db: DbSession,
-    broker: BrokerDep,
+    broker: SessionBrokerDep,
 ) -> AIPortfolioRunDetail:
     """Close a session: liquidate all its open positions and stop it.
 
@@ -237,15 +248,39 @@ def close_session_endpoint(
     )
 
 
+def _session_clients(
+    db: Session, jobs: OwnerJobs, session_row: PaperTradingSession
+) -> OwnerClients | None:
+    """The session owner's clients when they hold every key its rebalance needs."""
+    owner = session_owner_id(db, session_row.id)
+    clients = jobs.clients(owner)
+    if clients is None:
+        return None
+    needed = provider_for_model(session_row.model)
+    if not clients.keys.has(needed):
+        jobs.skip(owner, str(MissingKeysError([needed])))
+        return None
+    return clients
+
+
+def _active_session_owners(db: Session) -> list[uuid.UUID]:
+    """The owners of the active sessions, in a stable order."""
+    sessions = paper_service.list_sessions(db, status=SessionStatus.ACTIVE, limit=500)
+    return sorted({session_owner_id(db, s.id) for s in sessions}, key=str)
+
+
+def _skipped(jobs: OwnerJobs) -> list[SkippedOwnerRead]:
+    return [SkippedOwnerRead.model_validate(entry) for entry in jobs.skipped]
+
+
 @router.post("/rebalance-daily", response_model=AIDailyRebalanceResponse)
 def rebalance_daily(
+    _token: Annotated[None, Depends(require_valid_cron_token)],
     db: DbSession,
     agent: Agent,
-    broker: BrokerDep,
+    resolver: KeyResolverDep,
     provider: Provider,
     job_runner: JobRunner,
-    notifier: NotifierDep,
-    _token: Annotated[None, Depends(require_valid_cron_token)],
 ) -> AIDailyRebalanceResponse:
     """Rebalance every active session enrolled in rebalancing that is due today.
 
@@ -263,6 +298,9 @@ def rebalance_daily(
     skipped only because its cadence is not yet due is reported distinctly. A
     ``notifier`` is threaded to each job so executed rebalances (and failures) are
     pushed — this is what distinguishes the daily path from the silent manual trigger.
+
+    Each session runs on its owner's keys (broker, AI, web search, notifications); an
+    owner without the keys a session needs is skipped and listed in ``skipped_owners``.
     """
     from cadence.ai_portfolio import events as ai_events
     from cadence.ai_portfolio import service as ai_service
@@ -281,8 +319,12 @@ def rebalance_daily(
     skipped: list[uuid.UUID] = []
     deferred: list[uuid.UUID] = []
     not_due: list[uuid.UUID] = []
+    jobs = OwnerJobs(resolver)
     for session_row in targets:
-        if not ai_service.build_orders_settled(db, broker, session_row):
+        clients = _session_clients(db, jobs, session_row)
+        if clients is None:
+            continue
+        if not ai_service.build_orders_settled(db, clients.broker, session_row):
             deferred.append(session_row.id)
             continue
         last_rebalanced_at = ai_events.get_last_rebalanced_at(db, session_row.id)
@@ -290,7 +332,13 @@ def rebalance_daily(
             not_due.append(session_row.id)
             continue
         _event, started = job_runner.start_rebalance(
-            db, session_row.id, agent, broker, provider, notifier=notifier
+            db,
+            session_row.id,
+            agent,
+            clients.broker,
+            provider,
+            notifier=clients.notifier,
+            keys=clients.keys,
         )
         if started:
             triggered.append(session_row.id)
@@ -316,6 +364,7 @@ def rebalance_daily(
         skipped_already_running=skipped,
         skipped_awaiting_build_fill=deferred,
         skipped_not_due=not_due,
+        skipped_owners=_skipped(jobs),
     )
 
 
@@ -323,13 +372,12 @@ def rebalance_daily(
     "/rebalance-crypto-daily", response_model=AIDailyCryptoRebalanceResponse
 )
 def rebalance_crypto_daily(
+    _token: Annotated[None, Depends(require_valid_cron_token)],
     db: DbSession,
     agent: Agent,
-    broker: BrokerDep,
+    resolver: KeyResolverDep,
     provider: Provider,
     job_runner: JobRunner,
-    notifier: NotifierDep,
-    _token: Annotated[None, Depends(require_valid_cron_token)],
 ) -> AIDailyCryptoRebalanceResponse:
     """Rebalance only the crypto sleeve of every active daily-rebalancing session.
 
@@ -362,8 +410,12 @@ def rebalance_crypto_daily(
     skipped: list[uuid.UUID] = []
     deferred: list[uuid.UUID] = []
     skipped_not_crypto_scope: list[uuid.UUID] = []
+    jobs = OwnerJobs(resolver)
     for session_row in targets:
-        if not ai_service.build_orders_settled(db, broker, session_row):
+        clients = _session_clients(db, jobs, session_row)
+        if clients is None:
+            continue
+        if not ai_service.build_orders_settled(db, clients.broker, session_row):
             deferred.append(session_row.id)
             continue
         if not ai_service.session_allows_crypto(session_row):
@@ -373,10 +425,11 @@ def rebalance_crypto_daily(
             db,
             session_row.id,
             agent,
-            broker,
+            clients.broker,
             provider,
-            notifier=notifier,
+            notifier=clients.notifier,
             crypto_only=True,
+            keys=clients.keys,
         )
         if started:
             triggered.append(session_row.id)
@@ -389,14 +442,15 @@ def rebalance_crypto_daily(
         skipped_already_running=skipped,
         skipped_awaiting_build_fill=deferred,
         skipped_not_crypto_scope=skipped_not_crypto_scope,
+        skipped_owners=_skipped(jobs),
     )
 
 
 @router.post("/reconcile-daily", response_model=AIDailyReconcileResponse)
 def reconcile_daily(
-    db: DbSession,
-    broker: BrokerDep,
     _token: Annotated[None, Depends(require_valid_cron_token)],
+    db: DbSession,
+    resolver: KeyResolverDep,
 ) -> AIDailyReconcileResponse:
     """Reconcile non-terminal orders across every session against the broker.
 
@@ -409,10 +463,14 @@ def reconcile_daily(
 
     sessions_reconciled = 0
     trades_reconciled = 0
+    jobs = OwnerJobs(resolver)
     for session_row in sessions:
+        clients = jobs.clients(session_owner_id(db, session_row.id))
+        if clients is None:  # the owner's orders wait for a later pass
+            continue
         try:
             result = paper_service.reconcile_session_orders(
-                db, broker, session_row.id
+                db, clients.broker, session_row.id
             )
         except Exception:  # one bad session can't abort the batch
             logger.warning(
@@ -425,15 +483,15 @@ def reconcile_daily(
     return AIDailyReconcileResponse(
         sessions_reconciled=sessions_reconciled,
         trades_reconciled=trades_reconciled,
+        skipped_owners=_skipped(jobs),
     )
 
 
 @router.post("/snapshot-daily", response_model=AIDailySnapshotResponse)
 def snapshot_daily(
-    db: DbSession,
-    broker: BrokerDep,
-    notifier: NotifierDep,
     _token: Annotated[None, Depends(require_valid_cron_token)],
+    db: DbSession,
+    resolver: KeyResolverDep,
 ) -> AIDailySnapshotResponse:
     """Record an end-of-day value snapshot for every active AI session.
 
@@ -444,18 +502,26 @@ def snapshot_daily(
     """
     from cadence.ai_portfolio import service as ai_service
 
-    session_ids = ai_service.snapshot_all_sessions(
-        db, broker=broker, notifier=notifier
-    )
+    jobs = OwnerJobs(resolver)
+    session_ids: list[uuid.UUID] = []
+    for owner in _active_session_owners(db):
+        clients = jobs.clients(owner)
+        if clients is None:
+            continue
+        session_ids += ai_service.snapshot_all_sessions(
+            db, broker=clients.broker, notifier=clients.notifier, owner_ids={owner}
+        )
     return AIDailySnapshotResponse(
-        sessions_snapshotted=len(session_ids), session_ids=session_ids
+        sessions_snapshotted=len(session_ids),
+        session_ids=session_ids,
+        skipped_owners=_skipped(jobs),
     )
 
 
 @router.post("/daily-run-snapshot", response_model=AIDailyRunSnapshotResponse)
 def daily_run_snapshot(
-    db: DbSession,
     _token: Annotated[None, Depends(require_valid_cron_token)],
+    db: DbSession,
 ) -> AIDailyRunSnapshotResponse:
     """Assemble the backend-only consolidated daily-run learning snapshots.
 
@@ -478,10 +544,9 @@ def daily_run_snapshot(
 
 @router.post("/scan-stop-losses", response_model=AIStopLossScanResponse)
 def scan_stop_losses_endpoint(
-    db: DbSession,
-    broker: BrokerDep,
-    notifier: NotifierDep,
     _token: Annotated[None, Depends(require_valid_cron_token)],
+    db: DbSession,
+    resolver: KeyResolverDep,
 ) -> AIStopLossScanResponse:
     """Scan all active opted-in sessions and stop out breached positions.
 
@@ -494,18 +559,27 @@ def scan_stop_losses_endpoint(
     """
     from cadence.ai_portfolio import service as ai_service
 
-    outcomes = ai_service.scan_stop_losses(db, broker=broker, notifier=notifier)
+    jobs = OwnerJobs(resolver)
+    outcomes = []
+    for owner in _active_session_owners(db):
+        clients = jobs.clients(owner)
+        if clients is None:
+            continue
+        outcomes += ai_service.scan_stop_losses(
+            db, broker=clients.broker, notifier=clients.notifier, owner_ids={owner}
+        )
     return AIStopLossScanResponse(
         positions_stopped=len(outcomes),
         session_ids=sorted({o.session_id for o in outcomes}),
+        skipped_owners=_skipped(jobs),
     )
 
 
 @router.post("/fetch-benchmarks", response_model=AIBenchmarkIngestResponse)
 def fetch_benchmarks(
+    _token: Annotated[None, Depends(require_valid_cron_token)],
     db: DbSession,
     provider: Provider,
-    _token: Annotated[None, Depends(require_valid_cron_token)],
 ) -> AIBenchmarkIngestResponse:
     """Fetch and store the daily close of every catalog benchmark index.
 

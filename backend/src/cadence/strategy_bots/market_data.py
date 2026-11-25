@@ -91,17 +91,15 @@ class RestMarketData:
     def __init__(
         self,
         *,
-        api_key: str | None = None,
-        secret_key: str | None = None,
+        api_key: str,
+        secret_key: str,
         feed: str | None = None,
         freshness_minutes: int | None = None,
         session: _Session | None = None,
         base_url: str = DATA_BASE_URL,
     ) -> None:
-        self._api_key = api_key if api_key is not None else settings.ALPACA_API_KEY
-        self._secret_key = (
-            secret_key if secret_key is not None else settings.ALPACA_SECRET_KEY
-        )
+        self._api_key = api_key
+        self._secret_key = secret_key
         # Default to the configured feed; never leave it unset (that trips the
         # free-tier SIP restriction).
         self._feed = feed if feed is not None else settings.BOT_MARKET_DATA_FEED
@@ -181,14 +179,3 @@ class StubMarketData:
         ]
         as_of = bars[-1].timestamp if bars else None
         return BarsResult(bars=bars, as_of=as_of, fresh=True)
-
-
-def get_market_data() -> MarketData:
-    """Provide the market-data source. Overridden with a fake in tests.
-
-    Returns :class:`StubMarketData` when ``ALPACA_STUB`` is set (offline/dev);
-    otherwise the real :class:`RestMarketData` reading its feed from settings.
-    """
-    if settings.ALPACA_STUB:
-        return StubMarketData()
-    return RestMarketData()

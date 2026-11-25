@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from tests.fakes import FakeBroker, FakeFundamentalsProvider, FakeMarketDataProvider
 
 from cadence.api.app import app
+from cadence.api.keys import get_platform_broker
 from cadence.api.routers.assets import (
     get_fundamentals_provider,
     get_market_data_provider,
@@ -29,7 +30,6 @@ from cadence.assets.fundamentals import (
 )
 from cadence.assets.market_data import AssetDetailData, AssetInfo, HistoryBar
 from cadence.assets.models import Asset, AssetFundamentals
-from cadence.broker import get_broker
 from cadence.broker.stub import StubBroker
 from cadence.config import settings
 
@@ -420,12 +420,12 @@ def test_create_asset_unconfigured_broker_returns_503(client: TestClient) -> Non
     def _unconfigured_broker() -> object:
         raise ConnectionError("Alpaca credentials are not configured")
 
-    app.dependency_overrides[get_broker] = _unconfigured_broker
+    app.dependency_overrides[get_platform_broker] = _unconfigured_broker
     try:
         response = client.post("/api/v1/assets", json={"ticker": "AAPL"})
     finally:
         # Restore the stub broker installed by the client fixture.
-        app.dependency_overrides[get_broker] = lambda: StubBroker()
+        app.dependency_overrides[get_platform_broker] = lambda: StubBroker()
 
     assert response.status_code == 503
 

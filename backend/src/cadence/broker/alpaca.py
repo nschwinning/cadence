@@ -96,27 +96,20 @@ class AlpacaBroker:
     def __init__(
         self,
         *,
-        api_key: str | None = None,
-        secret_key: str | None = None,
+        api_key: str,
+        secret_key: str,
         paper: bool | None = None,
         session: _Session | None = None,
     ) -> None:
-        self._api_key = api_key if api_key is not None else settings.ALPACA_API_KEY
-        self._secret_key = (
-            secret_key if secret_key is not None else settings.ALPACA_SECRET_KEY
-        )
+        self._api_key = api_key
+        self._secret_key = secret_key
         self._paper = paper if paper is not None else settings.ALPACA_PAPER
         self._session: _Session = session or cast("_Session", requests)
 
         if not self._api_key or not self._api_key.strip():
-            raise ConnectionError(
-                "Alpaca API credentials required: ALPACA_API_KEY is missing or blank."
-            )
+            raise ConnectionError("Alpaca API credentials required: the key id is blank.")
         if not self._secret_key or not self._secret_key.strip():
-            raise ConnectionError(
-                "Alpaca API credentials required: ALPACA_SECRET_KEY is missing or "
-                "blank."
-            )
+            raise ConnectionError("Alpaca API credentials required: the secret is blank.")
 
         self._base_url = PAPER_BASE_URL if self._paper else LIVE_BASE_URL
 

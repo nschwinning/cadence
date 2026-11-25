@@ -26,6 +26,7 @@ from cadence.ai_portfolio.agent import (
 )
 from cadence.ai_portfolio.background import AIPortfolioJobRunner
 from cadence.api.app import app
+from cadence.api.keys import get_broker
 from cadence.api.routers.ai_portfolio import (
     get_ai_job_runner,
     get_ai_portfolio_agent,
@@ -33,7 +34,6 @@ from cadence.api.routers.ai_portfolio import (
 from cadence.api.routers.assets import get_market_data_provider
 from cadence.assets import service as assets_service
 from cadence.assets.market_data import AssetInfo, HistoryBar
-from cadence.broker import get_broker
 from cadence.broker.models import AssetClass, Order, OrderSide, OrderStatus, Quote
 from cadence.broker.stub import StubBroker
 from cadence.config import settings

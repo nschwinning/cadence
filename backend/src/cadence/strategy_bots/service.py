@@ -36,6 +36,9 @@ from cadence.assets.models import Asset
 from cadence.broker.base import Broker, BrokerError
 from cadence.broker.models import AssetClass, OrderSide
 from cadence.config import settings
+from cadence.credentials.context import run_keys
+from cadence.credentials.errors import MissingKeysError
+from cadence.credentials.service import PLATFORM, key_set
 from cadence.dashboard.constants import DashboardRange, resolve_range_start
 from cadence.dashboard.service import (
     SessionContribution,
@@ -604,14 +607,29 @@ def list_bot_sessions(
     return list(session.execute(stmt).scalars())
 
 
-def active_bot_sessions(session: Session) -> list[BotSession]:
-    """Every active bot session (the tick/snapshot working set)."""
+def active_bot_sessions(session: Session, owner: uuid.UUID | None = None) -> list[BotSession]:
+    """Every active bot session (the tick/snapshot working set), optionally one owner's."""
     stmt = (
         select(BotSession)
         .where(BotSession.status == BotSessionStatus.ACTIVE.value)
         .order_by(BotSession.created_at)
     )
+    if owner is not None:
+        stmt = stmt.where(BotSession.owner_user_id == owner)
     return list(session.execute(stmt).scalars())
+
+
+def bot_owners(session: Session) -> list[uuid.UUID]:
+    """Owners with an active bot or a stopped one still holding positions (stable order)."""
+    stmt = (
+        select(BotSession.owner_user_id)
+        .where(
+            (BotSession.status == BotSessionStatus.ACTIVE.value)
+            | BotSession.positions.any()
+        )
+        .distinct()
+    )
+    return sorted(session.execute(stmt).scalars(), key=str)
 
 
 def stop_bot_session(
@@ -635,7 +653,7 @@ def stop_bot_session(
     return bot
 
 
-def sessions_to_flatten(session: Session) -> list[BotSession]:
+def sessions_to_flatten(session: Session, owner: uuid.UUID | None = None) -> list[BotSession]:
     """Non-active (stopped or archived) sessions that still hold open positions."""
     stmt = (
         select(BotSession)
@@ -643,6 +661,8 @@ def sessions_to_flatten(session: Session) -> list[BotSession]:
         .where(BotSession.positions.any())
         .order_by(BotSession.created_at)
     )
+    if owner is not None:
+        stmt = stmt.where(BotSession.owner_user_id == owner)
     return list(session.execute(stmt).scalars())
 
 
@@ -848,6 +868,7 @@ def run_tick(
     market_data: MarketData,
     now: datetime | None = None,
     notifier: Notifier | None = None,
+    owner: uuid.UUID | None = None,
 ) -> TickResult:
     """Flatten stopped sessions, then advance every active bot session once.
 
@@ -863,18 +884,23 @@ def run_tick(
     Unrecorded bot orders from earlier ticks are reconciled first. Each session is then
     processed and committed on its own: a session that raises (including a broker
     rejection) is rolled back alone, counted as failed, and the tick carries on.
+
+    ``owner`` limits the tick to one owner's bots and orders; ``broker``,
+    ``market_data`` and ``notifier`` must then be that owner's.
     """
     if not broker.is_market_open():
         return TickResult(market_open=False)
 
     tick_now = now or datetime.now(UTC)
     # Book any order an earlier tick sent but never recorded before deciding anything.
-    reconciled = reconcile_orders(session, broker, owner_kind=OrderOwnerKind.BOT)
+    reconciled = reconcile_orders(
+        session, broker, owner_kind=OrderOwnerKind.BOT, account_user_id=owner
+    )
     engine = ExecutionEngine(session, broker)
 
     flattened = 0
     failed = 0
-    for stopped in sessions_to_flatten(session):
+    for stopped in sessions_to_flatten(session, owner):
         bot_id = stopped.id
         try:
             flattened += _flatten_session(stopped, engine=engine, tick_now=tick_now)
@@ -890,7 +916,7 @@ def run_tick(
 
     processed = 0
     skipped = 0
-    for bot in active_bot_sessions(session):
+    for bot in active_bot_sessions(session, owner):
         bot_id = bot.id
         try:
             ticked = _tick_session(
@@ -1152,6 +1178,7 @@ def run_bot_snapshots(
     broker: Broker,
     now: datetime | None = None,
     notifier: Notifier | None = None,
+    owner: uuid.UUID | None = None,
 ) -> SnapshotResult:
     """Record a daily value snapshot for every active session.
 
@@ -1167,18 +1194,21 @@ def run_bot_snapshots(
     Sharpe, a benchmark comparison, the best/worst open position, and the number of
     trades executed that day. A ``None`` notifier stays silent and a notifier failure
     never fails the snapshot job.
+
+    ``owner`` limits the run to one owner's bots and orders (``broker`` and
+    ``notifier`` must be theirs).
     """
     when = (now or datetime.now(UTC)).date()
     try:
         reconciled = reconcile_orders(
-            session, broker, owner_kind=OrderOwnerKind.BOT, now=now
+            session, broker, owner_kind=OrderOwnerKind.BOT, account_user_id=owner, now=now
         ).booked
     except Exception:  # the snapshots must still run
         session.rollback()
         _logger.warning("snapshot: reconciling bot orders failed", exc_info=True)
         reconciled = 0
     count = 0
-    for bot in active_bot_sessions(session):
+    for bot in active_bot_sessions(session, owner):
         marks = _mark_positions(bot, broker)
         snapshot = record_bot_snapshot(
             session, bot, marks=marks, snapshot_date=when
@@ -1243,10 +1273,14 @@ def _prune_tick_runs(session: Session, *, now: datetime) -> None:
 
 # Tick outcomes -------------------------------------------------------------
 def record_tick_run(
-    session: Session, *, ran_at: datetime, result: TickResult
+    session: Session, *, ran_at: datetime, result: TickResult, error: str | None = None
 ) -> BotTickRun:
-    """Record a completed tick's outcome in the caller's unit of work."""
+    """Record a completed tick's outcome in the caller's unit of work.
+
+    ``error`` notes an owner whose part of the tick crashed while the others ran.
+    """
     run = BotTickRun(
+        error=error[:_FAILURE_MESSAGE_MAX] if error else None,
         ran_at=ran_at,
         market_open=result.market_open,
         processed=result.processed,
@@ -1780,9 +1814,10 @@ def bot_session_summary(
         )
 
     try:
-        with llm_trace(f"bot-summary-{fingerprint}"):
+        # Summaries are a shared job: they run on the platform key set.
+        with run_keys(key_set(session, PLATFORM)), llm_trace(f"bot-summary-{fingerprint}"):
             output = agent.summarize(stats)
-    except BotSummaryUnavailableError:
+    except (BotSummaryUnavailableError, MissingKeysError):
         # Leave any prior cached narrative untouched; serve stats without a fresh one.
         return BotSessionSummary(
             stats=stats, narrative=None, model=None, generated_at=None

@@ -9,14 +9,17 @@ import requests
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from tests.fakes import FakeClients
 
 from cadence import environment
+from cadence.accounts.models import LEGACY_OWNER_ID
 from cadence.api.app import app
 from cadence.api.routers.system import optional_broker
 from cadence.broker.alpaca import LIVE_BASE_URL, PAPER_BASE_URL, AlpacaBroker
 from cadence.broker.models import AccountMode
 from cadence.broker.stub import StubBroker
 from cadence.config import Settings, settings
+from cadence.credentials.service import KeySet
 from cadence.environment import TradingDisabledError
 from cadence.orders.gateway import OrderGateway
 from cadence.orders.models import BrokerOrder, OrderOwnerKind
@@ -230,17 +233,17 @@ def test_environment_endpoint(client: TestClient, monkeypatch: pytest.MonkeyPatc
 
 
 def test_environment_endpoint_without_credentials(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, fake_clients: FakeClients
 ) -> None:
     monkeypatch.setattr(settings, "ALPACA_STUB", False)
-    monkeypatch.setattr(settings, "ALPACA_API_KEY", "")
+    fake_clients.keys[LEGACY_OWNER_ID] = KeySet(owner=LEGACY_OWNER_ID)
 
     resp = client.get("/api/v1/system/environment")
 
     assert resp.status_code == 200
     body = resp.json()
     assert body["account_mode"] == "unknown"
-    assert "key" not in str(body).lower()
+    assert (body["trading_enabled"], body["reason"]) == (False, "missing Alpaca keys")
 
 
 def test_mocked_dev_deployment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -283,3 +286,18 @@ def test_environment_endpoint_reports_mock(
         "mock",
     )
 
+
+
+def test_one_users_live_keys_do_not_block_another(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "ALPACA_PAPER", True)
+    monkeypatch.setattr(settings, "ALPACA_STUB", False)
+    bob = AlpacaBroker(
+        api_key="bob", secret_key="s", session=_ProbeSession(paper=401, live=200)
+    )
+    alice = AlpacaBroker(
+        api_key="alice", secret_key="s", session=_ProbeSession(paper=200, live=401)
+    )
+
+    with pytest.raises(TradingDisabledError, match="live account"):
+        environment.ensure_trading_allowed(bob)
+    environment.ensure_trading_allowed(alice)  # paper keys on a paper deployment

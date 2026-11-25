@@ -16,6 +16,7 @@ import { RunsPage } from './pages/runs/RunsPage';
 import { RunDetailPage } from './pages/runs/RunDetailPage';
 import { TechnicalIndicatorsPage } from './pages/technical-indicators/TechnicalIndicatorsPage';
 import { SystemStatusPage } from './pages/system/SystemStatusPage';
+import { SettingsPage } from './pages/settings/SettingsPage';
 import { AdminPage } from './pages/admin/AdminPage';
 import { RequireRole } from './auth/RequireRole';
 
@@ -62,6 +63,7 @@ export function App() {
           element={<TechnicalIndicatorsPage />}
         />
         <Route path="system" element={<SystemStatusPage />} />
+        <Route path="settings" element={<SettingsPage />} />
         <Route
           path="admin"
           element={

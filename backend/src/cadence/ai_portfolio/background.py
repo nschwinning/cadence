@@ -17,7 +17,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from threading import Lock
 from typing import Protocol, cast
 
@@ -32,6 +32,8 @@ from cadence.ai_portfolio.models import AIPortfolioEvent
 from cadence.ai_portfolio.service import AIBuildParams
 from cadence.assets.market_data import MarketDataProvider
 from cadence.broker.base import Broker
+from cadence.credentials.context import run_keys
+from cadence.credentials.service import KeySet
 from cadence.database import SessionLocal
 from cadence.notify.base import Notifier
 
@@ -51,6 +53,11 @@ class _Executor(Protocol):
     """Minimal executor seam so tests can defer or inline job execution."""
 
     def submit(self, fn: Callable[..., object], /, *args: object) -> Future[None]: ...
+
+
+def _keyed(keys: KeySet | None) -> AbstractContextManager[object]:
+    """Run inside the owner's key set (no-op when none is given, e.g. in tests)."""
+    return run_keys(keys) if keys is not None else nullcontext()
 
 
 class AIPortfolioJobRunner:
@@ -83,12 +90,16 @@ class AIPortfolioJobRunner:
         provider: MarketDataProvider,
         *,
         owner_user_id: uuid.UUID = LEGACY_OWNER_ID,
+        keys: KeySet | None = None,
     ) -> AIPortfolioEvent:
-        """Create and submit a build event; return it (validation errors propagate)."""
+        """Create and submit a build event; return it (validation errors propagate).
+
+        ``keys`` is the owner's key set: the run's AI calls, web searches and news use it.
+        """
         with self._lock:
             event = service.create_build_event(session, params, owner_user_id=owner_user_id)
             future = self._executor.submit(
-                self._job_build, event.id, agent, broker, provider
+                self._job_build, event.id, agent, broker, provider, keys
             )
             self._active[event.id] = future
         return event
@@ -103,6 +114,7 @@ class AIPortfolioJobRunner:
         provider: MarketDataProvider,
         notifier: Notifier | None = None,
         crypto_only: bool = False,
+        keys: KeySet | None = None,
     ) -> tuple[AIPortfolioEvent, bool]:
         """Create and submit a rebalance event, or return the in-flight one.
 
@@ -118,6 +130,9 @@ class AIPortfolioJobRunner:
         ``crypto_only`` runs the weekend crypto-only mode (the crypto cron
         endpoint sets it): only the crypto sleeve is rebalanced within its budget
         and equities are never traded.
+
+        ``keys`` is the session owner's key set, used by the run's AI calls, web
+        searches and news.
         """
         with self._lock:
             self._prune_locked()
@@ -134,6 +149,7 @@ class AIPortfolioJobRunner:
                 provider,
                 notifier,
                 crypto_only,
+                keys,
             )
             self._active[event.id] = future
         return event, True
@@ -167,8 +183,9 @@ class AIPortfolioJobRunner:
         agent: AIPortfolioAgent,
         broker: Broker,
         provider: MarketDataProvider,
+        keys: KeySet | None = None,
     ) -> None:
-        with self._session_factory() as session:
+        with self._session_factory() as session, _keyed(keys):
             service.run_build_event(session, event_id, agent, broker, provider)
 
     def _job_rebalance(
@@ -179,8 +196,9 @@ class AIPortfolioJobRunner:
         provider: MarketDataProvider,
         notifier: Notifier | None = None,
         crypto_only: bool = False,
+        keys: KeySet | None = None,
     ) -> None:
-        with self._session_factory() as session:
+        with self._session_factory() as session, _keyed(keys):
             service.run_rebalance_event(
                 session,
                 event_id,

@@ -1,7 +1,7 @@
 """Pushover-backed :class:`~cadence.notify.base.Notifier`.
 
-Posts to the Pushover messages API using ``requests``. Credentials come from
-:data:`cadence.config.settings` (``PUSHOVER_USER`` / ``PUSHOVER_TOKEN``). Delivery
+Posts to the Pushover messages API using ``requests``. The user key and app token are
+passed in (a user's or the platform's stored Pushover keys). Delivery
 is best-effort: missing credentials, a transport error, or a non-2xx response are
 logged and reported as ``False`` — never raised — so a notification can never break
 the caller (e.g. a daily rebalance).
@@ -12,8 +12,6 @@ from __future__ import annotations
 import logging
 
 import requests
-
-from cadence.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -26,15 +24,17 @@ _TIMEOUT_SECONDS = 10
 
 
 class PushoverNotifier:
-    """Sends notifications via Pushover, reading credentials from settings."""
+    """Sends notifications via Pushover with one user's (or the platform's) keys."""
+
+    def __init__(self, *, user: str, token: str) -> None:
+        self._user = user
+        self._token = token
 
     def send(self, message: str, *, title: str | None = None) -> bool:
-        user = settings.PUSHOVER_USER
-        token = settings.PUSHOVER_TOKEN
+        user = self._user
+        token = self._token
         if not user or not token:
-            logger.warning(
-                "Pushover notification skipped: PUSHOVER_USER/PUSHOVER_TOKEN not set"
-            )
+            logger.warning("Pushover notification skipped: no Pushover keys")
             return False
 
         payload = {"user": user, "token": token, "message": message}

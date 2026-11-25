@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Outlet } from 'react-router-dom';
+import { KeysNeededBanner, MissingKeysBanner } from '../../auth/MissingKeysBanner';
 import { PermissionBanner } from '../../auth/PermissionBanner';
 import { Header } from './Header';
 import { Sidebar } from './Sidebar';
@@ -20,6 +21,8 @@ export function Layout() {
 
       <main className="min-h-[calc(100vh-60px)] bg-[#f5f7fa] p-4 xl:ml-[270px]">
         <PermissionBanner />
+        <MissingKeysBanner />
+        <KeysNeededBanner />
         <Outlet />
       </main>
     </div>

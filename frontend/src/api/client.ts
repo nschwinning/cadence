@@ -1,6 +1,11 @@
 import axios from 'axios';
-import { currentAccessToken, reportForbidden, reportUnauthorized } from '../auth/session';
-import type { HealthResponse } from '../types/api';
+import {
+  currentAccessToken,
+  reportForbidden,
+  reportMissingKeys,
+  reportUnauthorized,
+} from '../auth/session';
+import type { HealthResponse, MissingKeysError } from '../types/api';
 
 /**
  * Single shared axios instance for all backend calls.
@@ -22,12 +27,20 @@ apiClient.interceptors.request.use((config) => {
 });
 
 // 401: the session is gone or expired — log in again. 403: show a permission notice.
+// 409 `missing_keys`: prompt to add the missing keys in Settings (or the Admin page).
 apiClient.interceptors.response.use(undefined, (error: unknown) => {
   if (axios.isAxiosError(error)) {
     if (error.response?.status === 401) reportUnauthorized();
     if (error.response?.status === 403) {
       const detail = (error.response.data as { detail?: unknown } | undefined)?.detail;
       reportForbidden(typeof detail === 'string' ? detail : undefined);
+    }
+    const body = error.response?.data as Partial<MissingKeysError> | undefined;
+    if (error.response?.status === 409 && body?.code === 'missing_keys') {
+      reportMissingKeys({
+        detail: typeof body.detail === 'string' ? body.detail : 'Add your keys in Settings.',
+        platform: body.platform === true,
+      });
     }
   }
   return Promise.reject(error);

@@ -9,6 +9,7 @@ daily value ``/snapshot-daily`` — both guarded by the shared ``X-Cron-Token`` 
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated
@@ -18,7 +19,8 @@ from sqlalchemy.orm import Session
 
 from cadence.accounts.service import CurrentAccount, OwnerFilter
 from cadence.api.cron_auth import require_valid_cron_token
-from cadence.api.ownership import ActBot, ReadBot
+from cadence.api.keys import KeyResolverDep
+from cadence.api.ownership import ActBot, ReadBot, bot_owner
 from cadence.api.schemas import (
     BotKpisRead,
     BotPresetRead,
@@ -33,15 +35,16 @@ from cadence.api.schemas import (
     BotTradeRead,
     BotValueHistoryResponse,
     BotValuePointRead,
+    SkippedOwnerRead,
 )
 from cadence.bot_orchestrator import daily as orchestrator_daily
 from cadence.bot_orchestrator import service as orchestrator_service
 from cadence.bot_orchestrator.models import BotOrchestrator
-from cadence.broker import get_broker
-from cadence.broker.base import Broker
+from cadence.credentials.constants import Provider as KeyProvider
+from cadence.credentials.jobs import OwnerJobs
+from cadence.credentials.resolver import KeyResolver
+from cadence.credentials.service import PLATFORM
 from cadence.database import get_db
-from cadence.notify import get_notifier
-from cadence.notify.base import Notifier
 from cadence.strategy_bots import presets, registry, service
 from cadence.strategy_bots.constants import BotValueResolution
 from cadence.strategy_bots.errors import (
@@ -55,12 +58,13 @@ from cadence.strategy_bots.errors import (
     UnknownPresetError,
     UnknownStrategyError,
 )
-from cadence.strategy_bots.market_data import MarketData, get_market_data
 from cadence.strategy_bots.models import BotSession
 from cadence.strategy_bots.summary_agent import (
     BotSessionSummaryAgent,
     OpenAIBotSessionSummaryAgent,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/bots", tags=["bots"])
 
@@ -71,9 +75,6 @@ def get_bot_summary_agent() -> BotSessionSummaryAgent:
 
 
 DbSession = Annotated[Session, Depends(get_db)]
-BrokerDep = Annotated[Broker, Depends(get_broker)]
-MarketDataDep = Annotated[MarketData, Depends(get_market_data)]
-NotifierDep = Annotated[Notifier, Depends(get_notifier)]
 SummaryAgentDep = Annotated[
     BotSessionSummaryAgent, Depends(get_bot_summary_agent)
 ]
@@ -132,7 +133,10 @@ def list_presets() -> list[BotPresetRead]:
     status_code=status.HTTP_201_CREATED,
 )
 def create_bot_session(
-    payload: BotSessionCreateRequest, db: DbSession, account: CurrentAccount
+    payload: BotSessionCreateRequest,
+    db: DbSession,
+    account: CurrentAccount,
+    resolver: KeyResolverDep,
 ) -> BotSessionRead:
     """Create an active bot session over a set of eligible universe equities.
 
@@ -141,6 +145,8 @@ def create_bot_session(
     set, or an unknown sizing method. Preset-overridable fields absent from the request
     are passed as ``UNSET`` so the preset's value applies; an explicit ``null`` is kept.
     """
+    # Deploying needs the caller's Alpaca keys; refuse before anything is written.
+    resolver.keys(account.user_id).require(KeyProvider.ALPACA)
     supplied = payload.model_fields_set
     try:
         row = service.create_bot_session(
@@ -224,8 +230,16 @@ def get_bot_session(session_id: uuid.UUID, db: DbSession) -> BotSessionRead:
 
 
 @router.post("/sessions/{session_id}/stop", response_model=BotSessionRead, dependencies=[ActBot])
-def stop_bot_session(session_id: uuid.UUID, db: DbSession) -> BotSessionRead:
-    """Stop an active session so it is no longer ticked (404 if unknown)."""
+def stop_bot_session(
+    session_id: uuid.UUID, db: DbSession, resolver: KeyResolverDep
+) -> BotSessionRead:
+    """Stop an active session so it is no longer ticked (404 if unknown).
+
+    Needs the owner's Alpaca keys: the next tick flattens the bot on that account.
+    """
+    owner = bot_owner(db, session_id)
+    if owner is not None:
+        resolver.keys(owner).require(KeyProvider.ALPACA)
     try:
         row = service.stop_bot_session(db, session_id)
     except BotSessionNotFoundError as exc:
@@ -346,24 +360,67 @@ def list_bot_trades(
     return BotTradeListResponse(items=items, total=total)
 
 
+def _add_ticks(a: service.TickResult, b: service.TickResult) -> service.TickResult:
+    """Combine two owners' tick results (the market is open if either saw it open)."""
+    return service.TickResult(
+        market_open=a.market_open or b.market_open,
+        processed=a.processed + b.processed,
+        skipped=a.skipped + b.skipped,
+        flattened=a.flattened + b.flattened,
+        failed=a.failed + b.failed,
+        reconciled=a.reconciled + b.reconciled,
+    )
+
+
+def _market_open(resolver: KeyResolver) -> bool:
+    """The market clock read with the platform broker (closed when it has no keys)."""
+    try:
+        return bool(resolver.broker(PLATFORM).is_market_open())
+    except Exception:  # noqa: BLE001 - only reported, never acted on
+        return False
+
+
 @router.post("/tick", response_model=BotTickResponse)
 def run_tick(
-    db: DbSession,
-    broker: BrokerDep,
-    market_data: MarketDataDep,
-    notifier: NotifierDep,
     _token: Annotated[None, Depends(require_valid_cron_token)],
+    db: DbSession,
+    resolver: KeyResolverDep,
 ) -> BotTickResponse:
     """Flatten stopped sessions and advance every active bot session once.
 
     Cron-guarded and market-hours gated. Every call records its outcome (including
-    market-closed no-ops and crashes) for the dashboard's tick health.
+    market-closed no-ops and crashes) for the dashboard's tick health. Each owner's
+    bots run on that owner's keys; an owner without Alpaca keys is skipped and listed
+    in ``skipped_owners``, and one owner's failure never stops the others.
     """
     ran_at = datetime.now(UTC)
+    jobs = OwnerJobs(resolver)
     try:
-        result = service.run_tick(
-            db, broker=broker, market_data=market_data, notifier=notifier, now=ran_at
-        )
+        owners = service.bot_owners(db)
+        # With no bots at all, still report whether the market is open.
+        result = service.TickResult(market_open=False if owners else _market_open(resolver))
+        errors: list[str] = []
+        for owner in owners:
+            clients = jobs.clients(owner)
+            if clients is None:
+                continue
+            try:
+                owner_result = service.run_tick(
+                    db,
+                    broker=clients.broker,
+                    market_data=clients.market_data(),
+                    notifier=clients.notifier,
+                    now=ran_at,
+                    owner=owner,
+                )
+            except Exception as exc:  # one owner's crash must not stop the others
+                db.rollback()
+                logger.warning("tick: owner %s failed", owner, exc_info=True)
+                message = str(exc) or type(exc).__name__
+                jobs.skip(owner, f"tick failed: {message}")
+                errors.append(message)
+                continue
+            result = _add_ticks(result, owner_result)
         # Bots the tick just finished flattening hand their cash back to the orchestrator
         # that deployed them (composed here so strategy_bots stays orchestrator-agnostic).
         orchestrator_service.settle_all_returned_capital(db)
@@ -375,7 +432,9 @@ def run_tick(
             ran_at=ran_at, error=str(exc) or type(exc).__name__, market_open=True
         )
         raise
-    service.record_tick_run(db, ran_at=ran_at, result=result)
+    service.record_tick_run(
+        db, ran_at=ran_at, result=result, error="; ".join(errors) or None
+    )
     return BotTickResponse(
         market_open=result.market_open,
         processed=result.processed,
@@ -383,15 +442,15 @@ def run_tick(
         flattened=result.flattened,
         failed=result.failed,
         reconciled=result.reconciled,
+        skipped_owners=[SkippedOwnerRead.model_validate(e) for e in jobs.skipped],
     )
 
 
 @router.post("/snapshot-daily", response_model=BotSnapshotResponse)
 def run_snapshot_daily(
-    db: DbSession,
-    broker: BrokerDep,
-    notifier: NotifierDep,
     _token: Annotated[None, Depends(require_valid_cron_token)],
+    db: DbSession,
+    resolver: KeyResolverDep,
 ) -> BotSnapshotResponse:
     """Reconcile bot orders, snapshot every active bot, then every orchestrator (cron-guarded).
 
@@ -400,14 +459,29 @@ def run_snapshot_daily(
     Bots first, so each orchestrator's daily push can rank its bots by today's P&L. Both
     steps share one ``now`` so their snapshot dates match. Orchestrator-deployed bots
     send no push of their own; their orchestrator's daily push covers them.
+
+    Each owner's bots are snapshotted with that owner's keys and pushes go through the
+    owner's Pushover keys; an owner without Alpaca keys is skipped and listed in
+    ``skipped_owners``.
     """
     now = datetime.now(UTC)
-    result = service.run_bot_snapshots(db, broker=broker, notifier=notifier, now=now)
+    jobs = OwnerJobs(resolver)
+    snapshots = reconciled = 0
+    for owner in service.bot_owners(db):
+        clients = jobs.clients(owner)
+        if clients is None:
+            continue
+        result = service.run_bot_snapshots(
+            db, broker=clients.broker, notifier=clients.notifier, now=now, owner=owner
+        )
+        snapshots += result.snapshots
+        reconciled += result.reconciled
     orchestrator_count = orchestrator_daily.run_orchestrator_daily(
-        db, notifier=notifier, now=now
+        db, now=now, notifier_for=resolver.notifier
     )
     return BotSnapshotResponse(
-        snapshots=result.snapshots,
-        reconciled=result.reconciled,
+        snapshots=snapshots,
+        reconciled=reconciled,
         orchestrator_snapshots=orchestrator_count,
+        skipped_owners=[SkippedOwnerRead.model_validate(e) for e in jobs.skipped],
     )

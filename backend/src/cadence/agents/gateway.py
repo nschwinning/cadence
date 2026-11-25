@@ -20,11 +20,18 @@ import contextlib
 import contextvars
 import json
 from collections.abc import Iterator, Mapping
+from typing import TYPE_CHECKING
 
 from agents import ModelSettings, RunConfig, set_default_openai_client, set_tracing_disabled
+from agents.models.openai_provider import OpenAIProvider
 from openai import AsyncOpenAI
 
 from cadence.config import settings
+from cadence.credentials.constants import Provider, provider_for_model
+from cadence.credentials.context import current_run_keys
+
+if TYPE_CHECKING:
+    from cadence.credentials.service import KeySet
 
 # Per-run spend-log metadata, set by the caller that knows the Cadence run and
 # (for portfolio-scoped runs) the session/portfolio it belongs to, and read at
@@ -48,6 +55,8 @@ _TRACE_METADATA_KEY = "cadence_trace_id"
 # Keys that attribute a portfolio-scoped run's spend to its session/portfolio.
 _SESSION_METADATA_KEY = "cadence_session_id"
 _PORTFOLIO_METADATA_KEY = "cadence_portfolio_id"
+# The account the spend belongs to: the owning user's id, or ``platform``.
+_ACCOUNT_METADATA_KEY = "cadence_account"
 
 
 def gateway_enabled() -> bool:
@@ -62,6 +71,9 @@ def configure_model_gateway() -> bool:
     (the proxy is now in the path for every agent run), False when it is
     disabled and the SDK keeps its implicit OpenAI client.
     """
+    # SDK tracing would export to the OpenAI platform with a server-wide key; there is
+    # none any more (every run uses its owner's key), so tracing is always off.
+    set_tracing_disabled(True)
     if not gateway_enabled():
         return False
     client = AsyncOpenAI(
@@ -72,7 +84,6 @@ def configure_model_gateway() -> bool:
         api_key=settings.LITELLM_API_KEY or "sk-litellm-proxy",
     )
     set_default_openai_client(client)
-    set_tracing_disabled(True)
     return True
 
 
@@ -126,3 +137,45 @@ def run_config_for_trace() -> RunConfig | None:
             },
         )
     )
+
+
+class ModelProxyRequiredError(RuntimeError):
+    """A Claude model was requested while the model proxy is disabled."""
+
+
+def _provider_key(keys: KeySet, provider: Provider) -> str:
+    entry = keys.openai if provider is Provider.OPENAI else keys.anthropic
+    assert entry is not None  # checked by keys.require
+    return entry.api_key
+
+
+def run_config_for(model: str) -> RunConfig:
+    """The ``RunConfig`` for one agent run on ``model``, authenticated with its key set.
+
+    The key set comes from the surrounding :func:`~cadence.credentials.context.run_keys`
+    block (the owner's, or the platform's for shared jobs); a run outside one is a bug
+    and raises. A set without the model's provider key raises ``MissingKeysError``
+    before any request. Through the proxy, the provider key travels in the request
+    body (the proxy holds none) and the spend log records the account; without the
+    proxy, the run calls OpenAI directly with the key, and Claude models are refused.
+    """
+    keys = current_run_keys()
+    if keys is None:
+        raise RuntimeError("AI run started without a key set (wrap it in run_keys)")
+    provider = provider_for_model(model)
+    keys.require(provider)
+    api_key = _provider_key(keys, provider)
+    if gateway_enabled():
+        metadata = dict(_trace_metadata.get() or {})
+        metadata[_ACCOUNT_METADATA_KEY] = keys.account
+        return RunConfig(
+            model_settings=ModelSettings(
+                extra_headers={_SPEND_LOG_METADATA_HEADER: json.dumps(metadata)},
+                extra_body={"api_key": api_key},
+            )
+        )
+    if provider is Provider.ANTHROPIC:
+        raise ModelProxyRequiredError(
+            f"{model} needs the model proxy (LITELLM_BASE_URL); only OpenAI models run without it"
+        )
+    return RunConfig(model_provider=OpenAIProvider(api_key=api_key))

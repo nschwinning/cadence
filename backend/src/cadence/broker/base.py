@@ -4,7 +4,7 @@ External brokerage I/O lives behind the :class:`Broker` protocol so the rest of
 the domain (the executor / rebalancer) depends only on this interface — never on
 Alpaca or ``requests`` directly. A real :class:`~cadence.broker.alpaca.AlpacaBroker`
 and an injectable :class:`~cadence.broker.stub.StubBroker` both satisfy it, and
-:func:`get_broker` selects between them from configuration. This mirrors how the
+:func:`cadence.credentials.resolver.broker_for` selects between them. This mirrors how the
 assets domain hides market-data access behind ``MarketDataProvider``.
 """
 

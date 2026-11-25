@@ -5,6 +5,10 @@ from cadence.api.routers.ai_portfolio import router as ai_portfolio_router
 from cadence.api.routers.assets import router as assets_router
 from cadence.api.routers.bot_orchestrators import router as bot_orchestrators_router
 from cadence.api.routers.bots import router as bots_router
+from cadence.api.routers.credentials import (
+    me_credentials_router,
+    platform_credentials_router,
+)
 from cadence.api.routers.dashboard import router as dashboard_router
 from cadence.api.routers.health import router as health_router
 from cadence.api.routers.paper_trading import router as paper_trading_router
@@ -25,8 +29,10 @@ __all__ = [
     "bots_router",
     "dashboard_router",
     "health_router",
+    "me_credentials_router",
     "me_router",
     "paper_trading_router",
+    "platform_credentials_router",
     "portfolios_router",
     "price_ml_router",
     "recommendations_router",

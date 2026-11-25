@@ -1874,3 +1874,39 @@ export interface Me {
   is_admin: boolean;
 }
 
+
+/** A provider whose keys a key set stores (one entry per provider). */
+export type CredentialProvider = 'alpaca' | 'openai' | 'anthropic' | 'web_search' | 'pushover';
+
+/** What may be shown about one provider's stored keys — never a key itself. */
+export interface CredentialEntry {
+  provider: CredentialProvider;
+  is_set: boolean;
+  /** Last four characters of the main key. */
+  hint: string | null;
+  /** Web search only: `serper` or `serpapi`. */
+  search_provider: string | null;
+  /** `verified` (accepted when saved) or `unverified` (no free check, or imported). */
+  verify_status: string | null;
+  verified_at: string | null;
+  updated_at: string | null;
+}
+
+/** The fields of one provider's keys; which are needed depends on the provider. */
+export interface CredentialSaveRequest {
+  key_id?: string;
+  secret?: string;
+  api_key?: string;
+  search_provider?: string;
+  user?: string;
+  token?: string;
+}
+
+/** Body of a 409 refusing work whose keys are missing. */
+export interface MissingKeysError {
+  code: 'missing_keys';
+  missing: CredentialProvider[];
+  /** True when the missing keys are the platform's (an admin must add them). */
+  platform: boolean;
+  detail: string;
+}

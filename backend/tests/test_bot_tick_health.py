@@ -18,13 +18,12 @@ from tests.test_strategy_bots_service import (
 )
 
 from cadence.api.app import app
-from cadence.broker import get_broker
+from cadence.api.keys import get_broker, get_market_data
 from cadence.broker.stub import StubBroker
 from cadence.config import settings
 from cadence.dashboard import service as dashboard_service
 from cadence.dashboard.constants import DashboardRange
 from cadence.strategy_bots import service
-from cadence.strategy_bots.market_data import get_market_data
 from cadence.strategy_bots.models import BotSession, BotTickRun
 
 _NOW = datetime(2026, 11, 11, 15, 0, tzinfo=UTC)
@@ -91,19 +90,24 @@ def test_market_closed_tick_is_recorded(
     assert (run.market_open, run.processed) == (False, 0)
 
 
-def test_crashed_tick_is_recorded_and_still_fails(
+def test_crashed_owner_tick_is_recorded_and_isolated(
     client: TestClient, db_session: Session, cron_token: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def _boom(*_args: object, **_kwargs: object) -> None:
         raise RuntimeError("reconciliation exploded")
 
+    _add_asset(db_session, "AAPL")
+    _create(db_session, tickers=["AAPL"])
     monkeypatch.setattr(service, "run_tick", _boom)
     app.dependency_overrides[get_broker] = lambda: _OpenableBroker()
     app.dependency_overrides[get_market_data] = lambda: _PerSymbolMarketData({})
 
-    with pytest.raises(RuntimeError):
-        _tick(client, cron_token)
+    # One owner's crashed tick is isolated: recorded and reported, not a failed request.
+    response = _tick(client, cron_token)
 
+    assert response.status_code == 200  # type: ignore[attr-defined]
+    [skipped] = response.json()["skipped_owners"]  # type: ignore[attr-defined]
+    assert skipped["reason"] == "tick failed: reconciliation exploded"
     [run] = _runs(db_session)
     assert run.error == "reconciliation exploded"
 

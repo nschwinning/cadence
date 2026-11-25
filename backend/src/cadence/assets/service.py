@@ -55,6 +55,8 @@ from cadence.assets.universe_agent import (
 )
 from cadence.broker.base import Broker
 from cadence.broker.models import AssetClass
+from cadence.credentials.context import run_keys
+from cadence.credentials.service import PLATFORM, key_set
 from cadence.price_history import service as price_history_service
 
 logger = logging.getLogger(__name__)
@@ -827,7 +829,8 @@ def generate_evaluation(
     # persisted on the evaluation row, so a proxy usage record tagged with it
     # correlates back to this evaluation.
     fingerprint = _universe_fingerprint(assets)
-    with llm_trace(f"universe-evaluation-{fingerprint}"):
+    # The evaluation is a shared job: it runs on the platform key set.
+    with run_keys(key_set(session, PLATFORM)), llm_trace(f"universe-evaluation-{fingerprint}"):
         output = agent.evaluate(summary)
     model = get_universe_evaluation_model()
     generated_at = datetime.now(tz=UTC)
