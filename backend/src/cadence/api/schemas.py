@@ -912,12 +912,15 @@ class AIBenchmarkIngestResponse(BaseModel):
     ``benchmarks_ingested`` counts benchmarks that stored at least one row (a
     benchmark whose fetch failed contributes 0 and is not counted);
     ``prices_upserted`` is the total rows upserted across all benchmarks; ``counts``
-    breaks the total down by benchmark id.
+    breaks the total down by benchmark id. ``asset_closes_upserted`` counts the
+    tracked assets' daily closes stored in the same after-close run (0 when that
+    ingestion failed).
     """
 
     benchmarks_ingested: int
     prices_upserted: int
     counts: dict[str, int]
+    asset_closes_upserted: int = 0
 
 
 class SessionBenchmarkChangeRequest(BaseModel):

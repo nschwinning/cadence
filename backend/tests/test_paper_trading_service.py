@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy.orm import Session
@@ -896,13 +897,54 @@ def test_last_official_closes_picks_latest_on_or_before(db_session: Session) -> 
     # Valuing on Saturday 2026-01-03: the latest close on/before is Friday's, never
     # the following Monday's (which is after the valuation day).
     closes = service._last_official_closes(
-        db_session, {"AAPL": aapl.id, "MSFT": msft.id}, date(2026, 1, 3)
+        db_session, {"AAPL": aapl.id, "MSFT": msft.id}, date(2026, 1, 3), date(2026, 1, 2)
     )
 
     assert closes == {
         "AAPL": pytest.approx(110.0),
         "MSFT": pytest.approx(200.0),
     }
+
+
+def test_last_official_closes_ignores_closes_before_not_before(
+    db_session: Session,
+) -> None:
+    aapl = _asset(db_session, "AAPL", AssetCategory.STOCK)
+    msft = _asset(db_session, "MSFT", AssetCategory.STOCK)
+    _price_history(db_session, aapl, date(2026, 1, 5), 130.0)  # Mon
+    _price_history(db_session, msft, date(2026, 1, 2), 200.0)  # Fri: a session behind
+
+    closes = service._last_official_closes(
+        db_session, {"AAPL": aapl.id, "MSFT": msft.id}, date(2026, 1, 5), date(2026, 1, 5)
+    )
+
+    assert closes == {"AAPL": pytest.approx(130.0)}
+
+
+_ET = ZoneInfo("America/New_York")
+
+
+@pytest.mark.parametrize(
+    ("as_of", "now", "expected"),
+    [
+        # Weekday after the 16:00 close -> that same day.
+        (date(2026, 11, 25), datetime(2026, 11, 25, 16, 15, tzinfo=_ET), date(2026, 11, 25)),
+        # Weekday before the close -> the previous weekday.
+        (date(2026, 11, 25), datetime(2026, 11, 25, 9, 35, tzinfo=_ET), date(2026, 11, 24)),
+        # Monday before the close -> Friday.
+        (date(2026, 11, 30), datetime(2026, 11, 30, 9, 0, tzinfo=_ET), date(2026, 11, 27)),
+        # Saturday and Sunday -> Friday.
+        (date(2026, 11, 28), datetime(2026, 11, 28, 16, 15, tzinfo=_ET), date(2026, 11, 27)),
+        (date(2026, 11, 29), datetime(2026, 11, 29, 16, 15, tzinfo=_ET), date(2026, 11, 27)),
+        # A UTC "today" already on the next date still uses the ET clock.
+        (date(2026, 11, 26), datetime(2026, 11, 26, 1, 0, tzinfo=UTC), date(2026, 11, 25)),
+        # A past valuation day counts as closed; a past weekend resolves to Friday.
+        (date(2026, 11, 24), datetime(2026, 11, 30, 9, 0, tzinfo=_ET), date(2026, 11, 24)),
+        (date(2026, 11, 22), datetime(2026, 11, 30, 9, 0, tzinfo=_ET), date(2026, 11, 20)),
+    ],
+)
+def test_expected_last_close_date(as_of: date, now: datetime, expected: date) -> None:
+    assert service.expected_last_close_date(as_of, now) == expected
 
 
 def test_last_official_closes_omits_tickers_without_a_close(
@@ -913,7 +955,7 @@ def test_last_official_closes_omits_tickers_without_a_close(
     _price_history(db_session, aapl, date(2026, 1, 2), 110.0)
 
     closes = service._last_official_closes(
-        db_session, {"AAPL": aapl.id, "NOPE": nope.id}, date(2026, 1, 3)
+        db_session, {"AAPL": aapl.id, "NOPE": nope.id}, date(2026, 1, 3), date(2026, 1, 2)
     )
 
     # NOPE has no stored close -> simply absent (caller degrades to a quote/avg cost).
@@ -921,7 +963,10 @@ def test_last_official_closes_omits_tickers_without_a_close(
 
 
 def test_last_official_closes_empty_ticker_map(db_session: Session) -> None:
-    assert service._last_official_closes(db_session, {}, date(2026, 1, 3)) == {}
+    assert (
+        service._last_official_closes(db_session, {}, date(2026, 1, 3), date(2026, 1, 2))
+        == {}
+    )
 
 
 def test_compute_value_closed_market_marks_equity_at_last_close(
@@ -1037,12 +1082,121 @@ def test_compute_value_stocks_only_is_flat_across_non_trading_day(
     assert saturday.total_value == pytest.approx(100_150.0)
 
 
+_WED = date(2026, 11, 25)
+_THANKSGIVING = date(2026, 11, 26)
+_EOD_WED = datetime(2026, 11, 25, 16, 15, tzinfo=_ET)
+_EOD_THANKSGIVING = datetime(2026, 11, 26, 16, 15, tzinfo=_ET)
+
+
+def test_eod_valuation_uses_the_same_days_close(db_session: Session) -> None:
+    aapl = _asset(db_session, "AAPL", AssetCategory.STOCK)
+    _price_history(db_session, aapl, date(2026, 11, 24), 110.0)
+    _price_history(db_session, aapl, _WED, 130.0)
+    sess = _ai_session(db_session)
+    _buy(db_session, sess.id, "AAPL", 10, 100.0)
+
+    valuation = service.compute_session_value(
+        db_session,
+        session_id=sess.id,
+        broker=_ClosedMarketBroker({"AAPL": 131.0}),
+        as_of=_WED,
+        now=_EOD_WED,
+    )
+
+    (pos,) = valuation.positions
+    assert pos["price"] == pytest.approx(130.0)  # Wednesday's close, not Tuesday's
+
+
+def test_stale_close_falls_back_to_the_live_quote(db_session: Session) -> None:
+    # The after-close ingest has not stored Wednesday's close: Tuesday's is a session
+    # behind and must not be used, so the snapshot takes the live (≈ closing) quote.
+    aapl = _asset(db_session, "AAPL", AssetCategory.STOCK)
+    _price_history(db_session, aapl, date(2026, 11, 24), 110.0)
+    sess = _ai_session(db_session)
+    _buy(db_session, sess.id, "AAPL", 10, 100.0)
+
+    valuation = service.compute_session_value(
+        db_session,
+        session_id=sess.id,
+        broker=_ClosedMarketBroker({"AAPL": 131.0}),
+        as_of=_WED,
+        now=_EOD_WED,
+    )
+
+    (pos,) = valuation.positions
+    assert pos["price"] == pytest.approx(131.0)
+
+
+def test_stale_close_without_a_quote_falls_back_to_avg_cost(db_session: Session) -> None:
+    aapl = _asset(db_session, "AAPL", AssetCategory.STOCK)
+    _price_history(db_session, aapl, date(2026, 11, 24), 110.0)
+    sess = _ai_session(db_session)
+    _buy(db_session, sess.id, "AAPL", 10, 100.0)
+
+    valuation = service.compute_session_value(
+        db_session,
+        session_id=sess.id,
+        broker=_ClosedMarketBroker({"AAPL": None}),
+        as_of=_WED,
+        now=_EOD_WED,
+    )
+
+    (pos,) = valuation.positions
+    assert pos["price"] == pytest.approx(100.0)
+
+
+def test_fridays_close_is_fresh_on_saturday(db_session: Session) -> None:
+    aapl = _asset(db_session, "AAPL", AssetCategory.STOCK)
+    _price_history(db_session, aapl, date(2026, 11, 27), 120.0)  # Fri
+    sess = _ai_session(db_session)
+    _buy(db_session, sess.id, "AAPL", 10, 100.0)
+
+    valuation = service.compute_session_value(
+        db_session,
+        session_id=sess.id,
+        broker=_ClosedMarketBroker({"AAPL": 125.0}),
+        as_of=date(2026, 11, 28),
+        now=datetime(2026, 11, 28, 16, 15, tzinfo=_ET),
+    )
+
+    (pos,) = valuation.positions
+    assert pos["price"] == pytest.approx(120.0)
+
+
+def test_stocks_only_session_is_flat_across_thanksgiving(db_session: Session) -> None:
+    # Wednesday's close is stored after the close; on Thanksgiving no session happens,
+    # so no new close arrives and live quotes stay at Wednesday's close.
+    aapl = _asset(db_session, "AAPL", AssetCategory.STOCK)
+    _price_history(db_session, aapl, date(2026, 11, 24), 110.0)
+    _price_history(db_session, aapl, _WED, 130.0)
+    sess = _ai_session(db_session)
+    _buy(db_session, sess.id, "AAPL", 10, 100.0)
+    broker = _ClosedMarketBroker({"AAPL": 130.0})
+
+    wednesday = service.compute_session_value(
+        db_session, session_id=sess.id, broker=broker, as_of=_WED, now=_EOD_WED
+    )
+    thanksgiving = service.compute_session_value(
+        db_session,
+        session_id=sess.id,
+        broker=broker,
+        as_of=_THANKSGIVING,
+        now=_EOD_THANKSGIVING,
+    )
+
+    assert thanksgiving.total_value == pytest.approx(wednesday.total_value)
+    assert wednesday.total_value == pytest.approx(100_300.0)
+
+
 def test_closed_market_value_reaches_live_read_paths(db_session: Session) -> None:
     # The single-chokepoint fix (compute_session_value) must reach the live read
     # paths the UI renders: the P&L triple and the KPI summary both report the frozen
     # last-close equity value while the market is closed, not the drifting live quote.
     aapl = _asset(db_session, "AAPL", AssetCategory.STOCK)
-    _price_history(db_session, aapl, date(2026, 1, 2), 130.0)
+    now = datetime.now(UTC)
+    _price_history(
+        db_session, aapl, service.expected_last_close_date(now.date(), now), 130.0
+    )
     sess = _ai_session(db_session)
     _buy(db_session, sess.id, "AAPL", 10, 100.0)  # cost basis 1000
     broker = _ClosedMarketBroker({"AAPL": 120.0})  # live quote drifts to 120

@@ -12,8 +12,9 @@ import statistics
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import Select, func, select
 from sqlalchemy.exc import IntegrityError
@@ -1245,22 +1246,57 @@ def _market_is_open(broker: Broker) -> bool:
         return True
 
 
+_MARKET_TZ = ZoneInfo("America/New_York")
+_MARKET_CLOSE = time(16, 0)
+
+
+def _previous_weekday(day: date) -> date:
+    day -= timedelta(days=1)
+    while day.weekday() >= 5:
+        day -= timedelta(days=1)
+    return day
+
+
+def expected_last_close_date(as_of: date, now: datetime) -> date:
+    """The date of the most recent completed equity session as of ``as_of``.
+
+    For today (America/New_York) that is today once the 16:00 close has passed on a
+    weekday, else the previous weekday; a past ``as_of`` counts as already closed.
+    Holidays are not known here: on one, this expects a close that never happened,
+    which only routes valuation to the live quote — equal to the prior close then.
+    """
+    today = now.astimezone(_MARKET_TZ)
+    if as_of < today.date():
+        return as_of if as_of.weekday() < 5 else _previous_weekday(as_of)
+    if today.weekday() < 5 and today.time() >= _MARKET_CLOSE:
+        return today.date()
+    return _previous_weekday(today.date())
+
+
 def _last_official_closes(
-    session: Session, asset_id_by_ticker: dict[str, int], as_of: date
+    session: Session,
+    asset_id_by_ticker: dict[str, int],
+    as_of: date,
+    not_before: date,
 ) -> dict[str, float]:
     """Map each ticker to its most recent stored daily close on or before ``as_of``.
 
     Reads the ``price_history`` table (daily closes ingested per universe asset), so
     for a weekend or market holiday this resolves to the prior trading day's official
-    close. A ticker with no stored close on or before ``as_of`` is simply absent from
-    the result (the caller falls back to a live quote, then average cost).
+    close. A close dated before ``not_before`` is stale and ignored. A ticker with no
+    usable stored close is simply absent from the result (the caller falls back to a
+    live quote, then average cost).
     """
     if not asset_id_by_ticker:
         return {}
     ids = list(set(asset_id_by_ticker.values()))
     stmt = (
         select(PriceHistory.asset_id, PriceHistory.close)
-        .where(PriceHistory.asset_id.in_(ids), PriceHistory.date <= as_of)
+        .where(
+            PriceHistory.asset_id.in_(ids),
+            PriceHistory.date <= as_of,
+            PriceHistory.date >= not_before,
+        )
         .order_by(PriceHistory.asset_id, PriceHistory.date)
     )
     # Ascending by date, so the last row seen per asset is its latest close.
@@ -1280,6 +1316,7 @@ def compute_session_value(
     session_id: uuid.UUID,
     broker: Broker,
     as_of: date | None = None,
+    now: datetime | None = None,
 ) -> SessionValuation:
     """Value a session by marking its ledger positions to market.
 
@@ -1295,9 +1332,11 @@ def compute_session_value(
     position is marked at its **last official daily close** (from ``price_history``,
     on or before ``as_of`` — defaulting to today) rather than a live quote, which
     drifts on weekends/after hours; **crypto** positions are always marked at their
-    live price because crypto trades around the clock. If a closed-market equity has
-    no stored close, it falls back to a live quote, then average cost. When the market
-    is open, all positions are marked live exactly as before.
+    live price because crypto trades around the clock. A stored close older than the
+    most recent completed session (:func:`expected_last_close_date`) is stale and
+    ignored. If a closed-market equity has no usable stored close, it falls back to a
+    live quote, then average cost. When the market is open, all positions are marked
+    live exactly as before.
     """
     session_row = get_session(session, session_id)
     ledger = list_open_positions(session, session_id)
@@ -1318,7 +1357,8 @@ def compute_session_value(
     # pre-fetch closes for the equity sleeve only.
     last_closes: dict[str, float] = {}
     if tickers and not _market_is_open(broker):
-        as_of = as_of or datetime.now(tz=UTC).date()
+        now = now or datetime.now(tz=UTC)
+        as_of = as_of or now.date()
         assets = session.execute(
             select(Asset).where(Asset.ticker.in_(tickers))
         ).scalars()
@@ -1327,7 +1367,9 @@ def compute_session_value(
             for asset in assets
             if asset.category != AssetCategory.CRYPTO.value
         }
-        last_closes = _last_official_closes(session, equity_ids, as_of)
+        last_closes = _last_official_closes(
+            session, equity_ids, as_of, expected_last_close_date(as_of, now)
+        )
 
     positions: list[dict[str, Any]] = []
     positions_value = 0.0

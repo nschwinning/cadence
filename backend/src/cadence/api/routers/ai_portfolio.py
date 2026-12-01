@@ -588,14 +588,29 @@ def fetch_benchmarks(
     returned daily bar into the stored price series (idempotent per benchmark+date).
     A benchmark whose fetch fails is skipped; the others still ingest. Returns the
     per-benchmark upsert counts.
+
+    Also stores the tracked assets' latest daily closes, so the end-of-day snapshot
+    that follows values equities at today's close rather than yesterday's. That
+    ingestion is wrapped: its failure never affects the benchmark ingestion.
     """
+    from cadence.assets import service as assets_service
     from cadence.paper_trading import benchmark as benchmark_module
+    from cadence.price_history import service as price_history_service
 
     counts = benchmark_module.ingest_benchmark_prices(db, provider)
+    try:
+        asset_closes = price_history_service.ingest_latest(
+            db, provider, assets_service.list_assets(db)
+        )
+    except Exception:
+        db.rollback()
+        logger.warning("fetch-benchmarks: asset close ingestion failed", exc_info=True)
+        asset_closes = 0
     return AIBenchmarkIngestResponse(
         benchmarks_ingested=sum(1 for n in counts.values() if n > 0),
         prices_upserted=sum(counts.values()),
         counts=counts,
+        asset_closes_upserted=asset_closes,
     )
 
 

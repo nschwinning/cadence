@@ -1733,3 +1733,58 @@ def test_fetch_benchmarks_ingests_with_token(
     assert body["benchmarks_ingested"] == len(Benchmark)
     assert body["prices_upserted"] == 2 * len(Benchmark)
     assert body["counts"]["SP500"] == 2
+    assert body["asset_closes_upserted"] == 0
+
+
+def test_fetch_benchmarks_also_ingests_asset_closes(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from cadence.price_history.models import PriceHistory
+
+    monkeypatch.setattr(settings, "REBALANCE_CRON_TOKEN", "secret")
+    provider = _provider()
+    _seed_universe(db_session, provider)
+    provider._synthetic_closes = True
+    app.dependency_overrides[get_market_data_provider] = lambda: provider
+
+    resp = client.post(
+        "/api/v1/ai-portfolio/fetch-benchmarks",
+        headers={"X-Cron-Token": "secret"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["benchmarks_ingested"] > 0
+    assert body["asset_closes_upserted"] > 0
+    recent = (
+        db_session.query(PriceHistory)
+        .filter(PriceHistory.date >= datetime.now(tz=UTC).date() - timedelta(days=7))
+        .count()
+    )
+    assert recent > 0
+
+
+def test_fetch_benchmarks_survives_asset_ingestion_failure(
+    client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from cadence.price_history import service as price_history_service
+
+    def _boom(*_args: object, **_kwargs: object) -> int:
+        raise RuntimeError("asset ingestion down")
+
+    monkeypatch.setattr(settings, "REBALANCE_CRON_TOKEN", "secret")
+    monkeypatch.setattr(price_history_service, "ingest_latest", _boom)
+    provider = FakeMarketDataProvider(
+        history=[HistoryBar(date=date(2026, 1, 3), close=100.0, volume=1_000.0)]
+    )
+    app.dependency_overrides[get_market_data_provider] = lambda: provider
+
+    resp = client.post(
+        "/api/v1/ai-portfolio/fetch-benchmarks",
+        headers={"X-Cron-Token": "secret"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["benchmarks_ingested"] == len(Benchmark)
+    assert body["asset_closes_upserted"] == 0
