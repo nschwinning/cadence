@@ -23,3 +23,7 @@ dist-ssr/
 
 # OS
 .DS_Store
+
+# Stuff
+deploy.md
+*.dump

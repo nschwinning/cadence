@@ -106,6 +106,21 @@ Configured via the root `.env` (see `.env.example`):
   `/ai-portfolio/snapshot-daily` to record each session's value snapshot and send
   its P&L report. Running on weekends captures weekend crypto moves in the NAV
   series so Saturdays/Sundays are not gaps)
+- Order reconciliation: `RECONCILE_SCHEDULE` (default `25 16 * * *` — the sidecar
+  POSTs `/ai-portfolio/reconcile-daily` to refresh every AI session's non-terminal
+  order statuses/fills from the broker; idempotent)
+- Daily-run learning snapshots: `LEARNING_SNAPSHOT_SCHEDULE` (default
+  `30 16 * * *` — **after** the value snapshot and the reconcile; the sidecar POSTs
+  `/ai-portfolio/daily-run-snapshot` to assemble the per-session learning rows the
+  rebalance agent reads back when learning feedback is enabled).
+  **One-time backfill** of days before the job existed, run after the first
+  reconcile (idempotent upserts; active sessions only; a day without a value
+  snapshot is skipped) —
+  `docker compose exec backend python -c "from datetime import date, timedelta as t; from cadence.database import SessionLocal; from cadence.ai_portfolio.service import assemble_daily_run_snapshots as a; s=SessionLocal(); start=date(2026,9,16); [print(d, len(a(s, as_of=d))) for d in (start + t(n) for n in range((date.today() - start).days))]"`
+- Stop-loss scan: `STOP_LOSS_SCHEDULE` (default `*/5 9-16 * * 1-5` — every 5
+  minutes in US market hours; the sidecar POSTs `/ai-portfolio/scan-stop-losses` to
+  fully exit positions of opted-in sessions that fell below
+  `avg_cost × (1 − stop_loss_pct)`)
 - Quarterly fundamentals refresh: `FUNDAMENTALS_SCHEDULE` (default
   `0 6 1 1,4,7,10 *` — 06:00 ET on the 1st of Jan/Apr/Jul/Oct; the sidecar POSTs
   `/assets/fundamentals/refresh` to re-fetch SEC EDGAR fundamentals for **every

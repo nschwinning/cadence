@@ -228,6 +228,16 @@ services:
       # due bot orchestrator's decision. Runs place no orders: the bot tick sells
       # stopped bots and starts deployed ones from the open. Holidays are skipped.
       ORCHESTRATOR_SCHEDULE: ${ORCHESTRATOR_SCHEDULE:-0 9 * * 1-5}
+      # Cron expression; default every 5 minutes during US market hours on weekdays —
+      # scan opted-in AI sessions and stop out positions below their stop-loss level.
+      STOP_LOSS_SCHEDULE: ${STOP_LOSS_SCHEDULE:-*/5 9-16 * * 1-5}
+      # Cron expression; default 16:25 every day — refresh non-terminal AI-session
+      # order statuses/fills from the broker, so the learning snapshot reads final fills.
+      RECONCILE_SCHEDULE: ${RECONCILE_SCHEDULE:-25 16 * * *}
+      # Cron expression; default 16:30 every day — assemble the daily-run learning
+      # snapshots the rebalance agent reads back. Must run AFTER the value snapshot
+      # (16:15) and the reconcile (16:25); runs on weekends like the snapshot.
+      LEARNING_SNAPSHOT_SCHEDULE: ${LEARNING_SNAPSHOT_SCHEDULE:-30 16 * * *}
       # Must match the backend's REBALANCE_CRON_TOKEN.
       REBALANCE_CRON_TOKEN: ${REBALANCE_CRON_TOKEN:-}
     depends_on:
@@ -311,7 +321,28 @@ services:
       'T=$$(cat /tmp/cron.token)'
       'curl -fsS -X POST -H X-Cron-Token:$$T $$B/bot-orchestrators/run-due >/dev/null'
       > /usr/local/bin/orchestrator.sh &&
-      chmod +x /usr/local/bin/rebalance.sh /usr/local/bin/crypto-rebalance.sh /usr/local/bin/benchmark.sh /usr/local/bin/snapshot.sh /usr/local/bin/indicators.sh /usr/local/bin/price-ml.sh /usr/local/bin/fundamentals.sh /usr/local/bin/bot-tick.sh /usr/local/bin/bot-snapshot.sh /usr/local/bin/orchestrator.sh &&
+      printf '%s\n'
+      '#!/bin/sh'
+      'set -eu'
+      'B=http://backend:8000/api/v1'
+      'T=$$(cat /tmp/cron.token)'
+      'curl -fsS -X POST -H X-Cron-Token:$$T $$B/ai-portfolio/scan-stop-losses >/dev/null'
+      > /usr/local/bin/stop-loss.sh &&
+      printf '%s\n'
+      '#!/bin/sh'
+      'set -eu'
+      'B=http://backend:8000/api/v1'
+      'T=$$(cat /tmp/cron.token)'
+      'curl -fsS -X POST -H X-Cron-Token:$$T $$B/ai-portfolio/reconcile-daily >/dev/null'
+      > /usr/local/bin/reconcile.sh &&
+      printf '%s\n'
+      '#!/bin/sh'
+      'set -eu'
+      'B=http://backend:8000/api/v1'
+      'T=$$(cat /tmp/cron.token)'
+      'curl -fsS -X POST -H X-Cron-Token:$$T $$B/ai-portfolio/daily-run-snapshot >/dev/null'
+      > /usr/local/bin/learning-snapshot.sh &&
+      chmod +x /usr/local/bin/rebalance.sh /usr/local/bin/crypto-rebalance.sh /usr/local/bin/benchmark.sh /usr/local/bin/snapshot.sh /usr/local/bin/indicators.sh /usr/local/bin/price-ml.sh /usr/local/bin/fundamentals.sh /usr/local/bin/bot-tick.sh /usr/local/bin/bot-snapshot.sh /usr/local/bin/orchestrator.sh /usr/local/bin/stop-loss.sh /usr/local/bin/reconcile.sh /usr/local/bin/learning-snapshot.sh &&
       echo \"$${REBALANCE_SCHEDULE} /usr/local/bin/rebalance.sh\" > /etc/crontabs/root &&
       echo \"$${CRYPTO_REBALANCE_SCHEDULE} /usr/local/bin/crypto-rebalance.sh\" >> /etc/crontabs/root &&
       echo \"$${BENCHMARK_SCHEDULE} /usr/local/bin/benchmark.sh\" >> /etc/crontabs/root &&
@@ -322,6 +353,9 @@ services:
       echo \"$${BOT_TICK_SCHEDULE} /usr/local/bin/bot-tick.sh\" >> /etc/crontabs/root &&
       echo \"$${BOT_SNAPSHOT_SCHEDULE} /usr/local/bin/bot-snapshot.sh\" >> /etc/crontabs/root &&
       echo \"$${ORCHESTRATOR_SCHEDULE} /usr/local/bin/orchestrator.sh\" >> /etc/crontabs/root &&
+      echo \"$${STOP_LOSS_SCHEDULE} /usr/local/bin/stop-loss.sh\" >> /etc/crontabs/root &&
+      echo \"$${RECONCILE_SCHEDULE} /usr/local/bin/reconcile.sh\" >> /etc/crontabs/root &&
+      echo \"$${LEARNING_SNAPSHOT_SCHEDULE} /usr/local/bin/learning-snapshot.sh\" >> /etc/crontabs/root &&
       crond -f -l 8"
     restart: unless-stopped
 
