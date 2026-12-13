@@ -186,6 +186,20 @@ class AIModel(StrEnum):
     CLAUDE_HAIKU_4_5 = "claude-haiku-4-5"
 
 
+#: Models the provider has retired. They stay catalog members (existing sessions,
+#: events and the column default reference them) but cannot be chosen for a build
+#: or as a migration target. The configured default model must never be listed.
+RETIRED_AI_MODELS: frozenset[AIModel] = frozenset({AIModel.GPT_5_MINI})
+
+
+def is_retired_model(model: str | None) -> bool:
+    """Whether ``model`` (a catalog id) is a retired catalog member."""
+    try:
+        return model is not None and AIModel(model) in RETIRED_AI_MODELS
+    except ValueError:
+        return False
+
+
 #: Human-readable display name per AI model, surfaced in the UI catalog.
 AI_MODEL_DISPLAY_NAMES: dict[AIModel, str] = {
     AIModel.GPT_5_MINI: "GPT-5 Mini",

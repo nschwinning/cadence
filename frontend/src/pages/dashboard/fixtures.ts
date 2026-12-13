@@ -61,6 +61,8 @@ export function makeOverview(
       failed_in_range: 0,
       next_run_approx: '2026-06-16T13:35:00Z',
       next_run_is_approximate: true,
+    failing_sessions: [],
+    retired_model_sessions: [],
     },
     recent_activity: [
       {
@@ -105,6 +107,7 @@ export function makeOverview(
       stale: false,
       failing_bots: [],
     },
+    broker_reachable: true,
     ...overrides,
   };
 }

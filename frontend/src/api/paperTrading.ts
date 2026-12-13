@@ -11,6 +11,7 @@ import type {
   BenchmarkCatalogEntry,
   ClosedPositionListResponse,
   ModelCatalogEntry,
+  ModelMigrateResponse,
   PaperTradeListResponse,
   PaperTradeReconcileResult,
   PaperTradingSession,
@@ -248,6 +249,30 @@ export async function changeSessionBenchmark(
   return data;
 }
 
+/** Change a session's AI model; returns the updated session. */
+export async function changeSessionModel(
+  sessionId: string,
+  model: string,
+): Promise<PaperTradingSession> {
+  const { data } = await apiClient.put<PaperTradingSession>(
+    `/api/v1/paper-trading/sessions/${encodeURIComponent(sessionId)}/model`,
+    { model },
+  );
+  return data;
+}
+
+/** Move every one of the caller's active sessions on `fromModel` to `toModel`. */
+export async function migrateModels(
+  fromModel: string,
+  toModel: string,
+): Promise<ModelMigrateResponse> {
+  const { data } = await apiClient.post<ModelMigrateResponse>(
+    '/api/v1/paper-trading/models/migrate',
+    { from_model: fromModel, to_model: toModel },
+  );
+  return data;
+}
+
 /** Change a session's asset scope; returns the updated session. */
 export async function changeSessionScope(
   sessionId: string,
@@ -393,6 +418,31 @@ export function useChangeSessionBenchmark(sessionId: string) {
       // KPIs and value-history are children of `paperTradingKeys.all`, so the
       // shared helper already refreshes the benchmark figures and chart overlay.
       invalidateSessionDependents(queryClient);
+    },
+  });
+}
+
+/** Mutation changing a session's AI model; refreshes the session and the dashboard health. */
+export function useChangeSessionModel(sessionId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<PaperTradingSession, unknown, string>({
+    mutationFn: (model: string) => changeSessionModel(sessionId, model),
+    onSuccess: () => invalidateSessionDependents(queryClient),
+  });
+}
+
+/** Mutation migrating all sessions off one model; refreshes sessions and the dashboard. */
+export function useMigrateModels() {
+  const queryClient = useQueryClient();
+  return useMutation<
+    ModelMigrateResponse,
+    unknown,
+    { fromModel: string; toModel: string }
+  >({
+    mutationFn: ({ fromModel, toModel }) => migrateModels(fromModel, toModel),
+    onSuccess: () => {
+      invalidateSessionDependents(queryClient);
+      queryClient.invalidateQueries({ queryKey: ['orchestrators'] });
     },
   });
 }

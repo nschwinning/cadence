@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { HealthSection } from './HealthSection';
@@ -8,6 +9,7 @@ import type {
   AdminAccount,
   AdminPosition,
   AdminPositionStatus,
+  DashboardAutomationSummary,
   DashboardTickHealth,
 } from '../../types/api';
 
@@ -16,6 +18,7 @@ vi.mock('../../api/client', () => ({
 }));
 
 const mockedGet = vi.mocked(apiClient.get);
+const mockedPost = vi.mocked(apiClient.post);
 
 const healthyTicks: DashboardTickHealth = {
   latest: {
@@ -80,14 +83,27 @@ function account(positions: AdminPosition[] = [], unresolved = 0): AdminAccount 
   };
 }
 
-function renderHealth(ticks: DashboardTickHealth, data: AdminAccount | Error = account()) {
-  if (data instanceof Error) mockedGet.mockRejectedValue(data);
-  else mockedGet.mockResolvedValue({ data });
+function renderHealth(
+  ticks: DashboardTickHealth,
+  data: AdminAccount | Error = account(),
+  automation?: DashboardAutomationSummary,
+) {
+  mockedGet.mockImplementation((url: string) => {
+    if (url.endsWith('/paper-trading/models')) {
+      return Promise.resolve({
+        data: [
+          { id: 'gpt-5-mini', name: 'GPT-5 Mini', retired: true },
+          { id: 'gpt-6-luna', name: 'GPT-6 Luna', retired: false },
+        ],
+      });
+    }
+    return data instanceof Error ? Promise.reject(data) : Promise.resolve({ data });
+  });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter>
-        <HealthSection tickHealth={ticks} />
+        <HealthSection tickHealth={ticks} automation={automation} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -174,5 +190,142 @@ describe('HealthSection', () => {
     renderHealth({ latest: null, stale: false, failing_bots: [] });
 
     expect(await screen.findByTestId('latest-tick')).toHaveTextContent('none recorded yet');
+  });
+
+  describe('rebalance failures and retired models', () => {
+    const automation: DashboardAutomationSummary = {
+      latest_run: null,
+      in_flight: false,
+      failed_in_range: 1,
+      next_run_approx: '2026-12-14T14:35:00Z',
+      next_run_is_approximate: true,
+      failing_sessions: [
+        {
+          id: 'p1',
+          display_name: 'Old Portfolio',
+          model: 'gpt-5-mini',
+          model_retired: true,
+          error: 'model gpt-5-mini not found',
+          failed_at: '2026-12-11T14:35:00Z',
+        },
+      ],
+      retired_model_sessions: [
+        { id: 'p1', display_name: 'Old Portfolio', model: 'gpt-5-mini' },
+        { id: 'p2', display_name: 'Other Old', model: 'gpt-5-mini' },
+      ],
+    };
+
+    it('lists the failed rebalance with its model and error, and is not healthy', async () => {
+      renderHealth(healthyTicks, account(), automation);
+
+      const failures = await screen.findByTestId('rebalance-failures');
+      expect(failures).toHaveTextContent('Old Portfolio');
+      expect(failures).toHaveTextContent('gpt-5-mini (retired)');
+      expect(failures).toHaveTextContent('model gpt-5-mini not found');
+      expect(screen.queryByText('All healthy')).not.toBeInTheDocument();
+    });
+
+    it('lists retired-model portfolios and migrates them in one step', async () => {
+      mockedPost.mockResolvedValue({ data: { migrated_session_ids: ['p1', 'p2'] } });
+      renderHealth(healthyTicks, account(), automation);
+
+      const retired = await screen.findByTestId('retired-models');
+      expect(retired).toHaveTextContent('2 portfolios use a retired model');
+      expect(retired).toHaveTextContent('Other Old');
+
+      const picker = within(retired).getByLabelText(/migrate gpt-5-mini portfolios to/i);
+      await within(picker).findByRole('option', { name: 'GPT-6 Luna' });
+      // Retired models are not offered as a target.
+      expect(within(picker).queryByRole('option', { name: 'GPT-5 Mini' })).toBeNull();
+      await userEvent.selectOptions(picker, 'gpt-6-luna');
+      await userEvent.click(within(retired).getByRole('button', { name: 'Migrate' }));
+
+      await waitFor(() =>
+        expect(mockedPost).toHaveBeenCalledWith('/api/v1/paper-trading/models/migrate', {
+          from_model: 'gpt-5-mini',
+          to_model: 'gpt-6-luna',
+        }),
+      );
+    });
+
+    it('keeps Migrate disabled until a target is chosen', async () => {
+      renderHealth(healthyTicks, account(), automation);
+      const retired = await screen.findByTestId('retired-models');
+      expect(within(retired).getByRole('button', { name: 'Migrate' })).toBeDisabled();
+    });
+
+    it('lists retired-model orchestrators with their own link and migrates them together', async () => {
+      mockedPost.mockResolvedValue({
+        data: { migrated_session_ids: ['p1'], migrated_orchestrator_ids: ['o1'] },
+      });
+      renderHealth(healthyTicks, account(), {
+        ...automation,
+        failing_sessions: [],
+        retired_model_sessions: [
+          { id: 'p1', display_name: 'Old Portfolio', model: 'gpt-5-mini' },
+          { id: 'o1', display_name: 'Core rotation', model: 'gpt-5-mini', kind: 'orchestrator' },
+        ],
+      });
+
+      const retired = await screen.findByTestId('retired-models');
+      expect(retired).toHaveTextContent('2 portfolios and orchestrators use a retired model');
+      expect(within(retired).getByRole('link', { name: 'Core rotation' })).toHaveAttribute(
+        'href',
+        '/orchestrators/o1',
+      );
+      expect(within(retired).getByRole('link', { name: 'Old Portfolio' })).toHaveAttribute(
+        'href',
+        '/paper-trading/p1',
+      );
+      const picker = within(retired).getByLabelText(/portfolios and orchestrators to/i);
+      await within(picker).findByRole('option', { name: 'GPT-6 Luna' });
+      await userEvent.selectOptions(picker, 'gpt-6-luna');
+      await userEvent.click(within(retired).getByRole('button', { name: 'Migrate' }));
+
+      await waitFor(() =>
+        expect(mockedPost).toHaveBeenCalledWith('/api/v1/paper-trading/models/migrate', {
+          from_model: 'gpt-5-mini',
+          to_model: 'gpt-6-luna',
+        }),
+      );
+    });
+
+    it('warns when the recommender model is retired, linking to Admin, and is not healthy', async () => {
+      renderHealth(healthyTicks, account(), {
+        ...automation,
+        failing_sessions: [],
+        retired_model_sessions: [],
+        recommender_model_retired: { model: 'gpt-5-mini' },
+      });
+
+      const warning = await screen.findByTestId('retired-recommender');
+      expect(warning).toHaveTextContent('The recommender model is retired');
+      expect(warning).toHaveTextContent('gpt-5-mini');
+      expect(within(warning).getByRole('link', { name: 'Change it in Admin' })).toHaveAttribute(
+        'href',
+        '/admin#recommender-model',
+      );
+      expect(screen.queryByText('All healthy')).not.toBeInTheDocument();
+    });
+
+    it('shows no recommender warning when the field is absent or null', async () => {
+      renderHealth(healthyTicks, account(), {
+        ...automation,
+        failing_sessions: [],
+        retired_model_sessions: [],
+        recommender_model_retired: null,
+      });
+      expect(await screen.findByText('All healthy')).toBeInTheDocument();
+      expect(screen.queryByTestId('retired-recommender')).not.toBeInTheDocument();
+    });
+
+    it('stays healthy when nothing fails and no model is retired', async () => {
+      renderHealth(healthyTicks, account(), {
+        ...automation,
+        failing_sessions: [],
+        retired_model_sessions: [],
+      });
+      expect(await screen.findByText('All healthy')).toBeInTheDocument();
+    });
   });
 });

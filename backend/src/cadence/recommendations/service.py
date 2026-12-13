@@ -32,10 +32,10 @@ from cadence.assets.service import (
     list_assets,
 )
 from cadence.broker.base import Broker
-from cadence.config import settings
 from cadence.credentials.context import run_keys
 from cadence.credentials.service import PLATFORM, key_set
 from cadence.dashboard.service import get_universe_composition
+from cadence.platform_settings.service import get_recommender_model
 from cadence.recommendations.agent import (
     RecommenderAgent,
     default_eligibility_criteria,
@@ -92,7 +92,7 @@ def create_run(
     run = RecommendationRun(
         status=RunPhase.QUEUED.value,
         target=target.value,
-        model=model or settings.RECOMMENDER_MODEL,
+        model=model or get_recommender_model(session),
         requested_count=count,
         requested_categories=list(categories),
         tool_call_count=0,

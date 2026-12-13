@@ -21,6 +21,7 @@ from cadence.ai_portfolio.constants import EventStatus, EventType
 from cadence.ai_portfolio.models import AIPortfolioEvent
 from cadence.assets import service as assets_service
 from cadence.assets.market_data import AssetInfo, HistoryBar
+from cadence.broker.base import ConnectionError as BrokerConnectionError
 from cadence.broker.stub import StubBroker
 from cadence.config import settings
 from cadence.dashboard import service
@@ -1067,3 +1068,131 @@ def test_overview_market_state_defaults_open_on_clock_failure(
     )
 
     assert overview.market_open is True
+
+
+# --- rebalance failures, retired models, broker outage ------------------------
+
+
+def _rebalance_event(
+    db_session: Session,
+    row: PaperTradingSession,
+    *,
+    status: EventStatus,
+    at: datetime,
+    error: str | None = None,
+) -> None:
+    db_session.add(
+        AIPortfolioEvent(
+            session_id=row.id,
+            portfolio_id=row.portfolio_id,
+            event_type=EventType.REBALANCE.value,
+            status=status.value,
+            model=row.model,
+            error=error,
+            created_at=at,
+        )
+    )
+    db_session.flush()
+
+
+def _overview(db_session: Session, broker: StubBroker | None = None):
+    return service.get_dashboard_overview(
+        db_session,
+        range_=DashboardRange.MONTH,
+        broker=broker or _ClockBroker(),
+        today=_TODAY,
+        now=_NOW,
+    )
+
+
+def test_failing_session_listed_with_model_and_error(db_session: Session) -> None:
+    row = _make_session(db_session, name="Old", strategy_key="fail-1")
+    row.model = "gpt-5-mini"
+    _rebalance_event(
+        db_session,
+        row,
+        status=EventStatus.FAILED,
+        at=_NOW - timedelta(hours=3),
+        error="model gpt-5-mini not found",
+    )
+
+    failing = _overview(db_session).automation.failing_sessions
+
+    assert [f.id for f in failing] == [row.id]
+    assert failing[0].model == "gpt-5-mini"
+    assert failing[0].model_retired is True
+    assert failing[0].error == "model gpt-5-mini not found"
+
+
+def test_recovered_session_not_listed_as_failing(db_session: Session) -> None:
+    row = _make_session(db_session, name="Ok", strategy_key="fail-2")
+    _rebalance_event(
+        db_session, row, status=EventStatus.FAILED, at=_NOW - timedelta(days=2)
+    )
+    _rebalance_event(
+        db_session, row, status=EventStatus.SUCCEEDED, at=_NOW - timedelta(hours=3)
+    )
+
+    assert _overview(db_session).automation.failing_sessions == []
+
+
+def test_failing_sessions_ignore_the_range(db_session: Session) -> None:
+    row = _make_session(db_session, name="Long", strategy_key="fail-3")
+    _rebalance_event(
+        db_session, row, status=EventStatus.FAILED, at=_NOW - timedelta(days=200)
+    )
+
+    failing = _overview(db_session).automation.failing_sessions
+
+    assert [f.id for f in failing] == [row.id]
+
+
+def test_retired_model_sessions_listed(db_session: Session) -> None:
+    old_a = _make_session(db_session, name="A", strategy_key="ret-a")
+    old_b = _make_session(db_session, name="B", strategy_key="ret-b")
+    _make_session(db_session, name="C", strategy_key="ret-c")
+    old_a.model = "gpt-5-mini"
+    old_b.model = "gpt-5-mini"
+    db_session.flush()
+
+    retired = _overview(db_session).automation.retired_model_sessions
+
+    assert {r.id for r in retired} == {old_a.id, old_b.id}
+    assert all(r.model == "gpt-5-mini" for r in retired)
+
+
+class _OutageBroker(StubBroker):
+    """A broker that is unreachable: every call fails like a connection error."""
+
+    def is_market_open(self) -> bool:
+        raise BrokerConnectionError("Alpaca unreachable")
+
+    def get_quotes(self, symbols: list[str]):
+        raise BrokerConnectionError("Alpaca unreachable")
+
+
+def test_overview_degrades_to_snapshot_values_when_broker_unreachable(
+    db_session: Session,
+) -> None:
+    row = _make_session(db_session, name="Snap", strategy_key="out-1")
+    _add_snapshot(
+        db_session, row.id, on=_TODAY - timedelta(days=1), total_value=12_345.0
+    )
+
+    overview = _overview(db_session, _OutageBroker())
+
+    assert overview.broker_reachable is False
+    perf = next(p for p in overview.sessions if p.id == row.id)
+    assert perf.current_value == pytest.approx(12_345.0)
+
+
+def test_overview_reports_reachable_broker(db_session: Session) -> None:
+    assert _overview(db_session).broker_reachable is True
+
+
+def test_overview_endpoint_exposes_new_fields(client: TestClient) -> None:
+    body = client.get("/api/v1/dashboard/overview?range=1M").json()
+
+    assert body["broker_reachable"] is True
+    assert body["automation"]["failing_sessions"] == []
+    assert body["automation"]["retired_model_sessions"] == []

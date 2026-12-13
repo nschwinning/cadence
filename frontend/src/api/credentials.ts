@@ -101,6 +101,8 @@ export function useUsableModels(): ModelCatalogEntry[] | null {
   const { data: models } = useModels();
   const providers = useOwnKeyProviders();
   if (!Array.isArray(models)) return null;
-  if (providers === null) return models;
-  return models.filter((model) => providers.has(modelProvider(model.id)));
+  if (providers === null) return models.filter((model) => !model.retired);
+  return models.filter(
+    (model) => !model.retired && providers.has(modelProvider(model.id)),
+  );
 }

@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from cadence.agents import build_agent, run_config_for
 from cadence.assets.errors import AssetEvaluationUnavailableError
 from cadence.config import settings
+from cadence.platform_settings.service import get_recommender_model
 
 _AGENT_NAME = "AssetUniverseEvaluationAgent"
 
@@ -205,7 +206,7 @@ class OpenAIUniverseEvaluationAgent:
     """Production :class:`UniverseEvaluationAgent` backed by ``openai-agents``.
 
     Builds a tool-less structured-output agent and runs it once under a timeout.
-    Reuses ``settings.RECOMMENDER_MODEL`` (no dedicated config key yet). A
+    Runs on the effective recommender model (see ``platform_settings``). A
     timeout or SDK failure is surfaced as :class:`AssetEvaluationUnavailableError`
     so the caller leaves any existing evaluation intact.
     """
@@ -243,4 +244,4 @@ class OpenAIUniverseEvaluationAgent:
 
 def get_universe_evaluation_model() -> str | None:
     """Return the model id used for evaluations (for persisting on the row)."""
-    return settings.RECOMMENDER_MODEL
+    return get_recommender_model()

@@ -13,7 +13,7 @@ from typing import Any
 from agents.agent import Agent
 from pydantic import BaseModel
 
-from cadence.config import settings
+from cadence.platform_settings.service import get_recommender_model
 
 
 def build_agent(
@@ -27,7 +27,8 @@ def build_agent(
 
     ``output_type`` must be a Pydantic model class; passing anything else (or
     ``None``) is rejected, keeping structured output non-optional. The model id
-    defaults to :data:`settings.RECOMMENDER_MODEL`; callers wanting a different
+    defaults to the effective recommender model (administrator setting, else the
+    environment's ``RECOMMENDER_MODEL``); callers wanting a different
     model (e.g. the AI portfolio manager on ``AI_PORTFOLIO_MODEL``) pass ``model``
     explicitly.
     """
@@ -40,7 +41,7 @@ def build_agent(
     return Agent(
         name=name,
         instructions=instructions,
-        model=model or settings.RECOMMENDER_MODEL,
+        model=model or get_recommender_model(),
         tools=tools or [],
         output_type=output_type,
     )

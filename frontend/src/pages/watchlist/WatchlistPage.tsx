@@ -72,7 +72,9 @@ function WatchlistRecommendCard({ onAdded }: { onAdded: () => void }) {
   const [runId, setRunId] = useState<number | null>(null);
 
   const { data: models } = useModels();
-  const modelCatalog = Array.isArray(models) ? models : null;
+  const modelCatalog = Array.isArray(models)
+    ? models.filter((m) => !m.retired)
+    : null;
 
   const runQuery = useRecommendationRun(runId);
   const run = runQuery.data;

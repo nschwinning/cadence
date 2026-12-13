@@ -1812,6 +1812,11 @@ everything needing the operator's attention without opening bot details or the A
   when ticks are stale (the market is open and no tick has run for more than 15 minutes); a red
   warning when the latest tick itself failed, with its error; and a list of failing bots, each
   with its display name linking to the bot, its consecutive failure count and error message.
+- **Rebalance failures**: a list of portfolios whose latest rebalance failed, each with its name
+  linking to the portfolio, its model and the failure error.
+- **Retired models**: a list of portfolios still on a retired model, each linking to the portfolio,
+  with a "Migrate to…" action that lets the user pick a non-retired model and move all portfolios
+  on that retired model in one step, then refreshes the dashboard.
 - **Account consistency**: counts of orphan positions, shortfalls, short positions and unresolved
   orders from the broker account overview, each non-zero count highlighted and the line linking to
   the Admin page; when all are zero it SHALL say the account matches Cadence's records. When the
@@ -1822,7 +1827,7 @@ independent of the dashboard range and the equity-chart selection.
 
 #### Scenario: All healthy
 
-- **WHEN** ticks are current, no bot is failing and the account matches Cadence's records
+- **WHEN** ticks are current, no bot is failing, no rebalance failed, no portfolio uses a retired model and the account matches Cadence's records
 - **THEN** the section SHALL show the latest tick and state that everything is healthy
 
 #### Scenario: Stale ticks
@@ -1841,3 +1846,118 @@ independent of the dashboard range and the equity-chart selection.
 - **WHEN** the account has two short positions and one unresolved order
 - **THEN** the section SHALL highlight two shorts and one unresolved order and link to the Admin
   page
+
+#### Scenario: Failed rebalance is surfaced
+
+- **WHEN** a portfolio's latest rebalance failed because the provider rejected its model
+- **THEN** the section SHALL list the portfolio with its model and that error, and SHALL NOT state that everything is healthy
+
+#### Scenario: Retired-model portfolios can be migrated
+
+- **WHEN** two portfolios use a retired model and the user picks a non-retired model under "Migrate to…" and confirms
+- **THEN** the UI SHALL request the migration, refresh the dashboard, and no longer list those portfolios as retired
+
+### Requirement: Switch a session's AI model from the detail view
+
+The paper-trading session detail view SHALL show the session's AI model and let the user change it to any non-retired model in the catalog, with retired models shown as such and not selectable. On confirming, the UI SHALL request the change and refresh the session on success; while in flight the control SHALL indicate progress, and a failure SHALL surface an error leaving the displayed model unchanged. The control SHALL be unavailable for archived sessions.
+
+#### Scenario: Change the model
+
+- **WHEN** a user selects another model on a session on a retired model and confirms
+- **THEN** the UI SHALL request the change and, on success, show the new model
+
+#### Scenario: Retired models are not choosable
+
+- **WHEN** a user opens the model control
+- **THEN** retired catalog models SHALL be marked retired and SHALL NOT be selectable
+
+#### Scenario: Failed change surfaces an error
+
+- **WHEN** the change request fails
+- **THEN** the UI SHALL surface an error and leave the displayed model unchanged
+
+### Requirement: Bounded loading and actionable error states
+
+Every view that loads data from the API SHALL end its loading state within a bounded time: API requests SHALL time out, and a failed or timed-out request SHALL be retried at most once before the view shows an error state. The error state SHALL distinguish an unreachable or timed-out service from a server error and from an authorisation failure, SHALL give a short plain-language explanation, and SHALL offer a Retry control that re-requests the data. Client errors (4xx) SHALL NOT be retried automatically. The dashboard SHALL additionally show a banner "Broker unreachable — showing last known values" whenever the overview reports the broker as unreachable, while still rendering the available figures.
+
+#### Scenario: Timeout ends the spinner
+
+- **WHEN** the dashboard overview request does not complete within the request timeout
+- **THEN** the dashboard SHALL replace the loading indicator with an error state that says the request timed out, with a Retry control
+
+#### Scenario: Server error is explained
+
+- **WHEN** a view's request fails with a server error
+- **THEN** the view SHALL show an error state stating the service reported an error, with a Retry control
+
+#### Scenario: Retry re-requests
+
+- **WHEN** the user presses Retry on an error state
+- **THEN** the view SHALL re-request the data and show the loading state until it resolves or fails again
+
+#### Scenario: Broker outage banner
+
+- **WHEN** the overview reports `broker_reachable` false
+- **THEN** the dashboard SHALL show the "Broker unreachable — showing last known values" banner above the figures
+
+### Requirement: Admin recommender model card
+
+The Admin page SHALL include a "Recommender model" card, visible only to administrators, that shows the effective recommender model by display name together with its source (admin setting or environment default), and lets the administrator choose a different model from a select of the non-retired catalog models and save it. While saving, the control SHALL show progress; on failure it SHALL show an error and keep the previous value. When the effective recommender model is retired the card SHALL show a prominent warning explaining that recommendation runs without a chosen model, the universe evaluation and bot summaries will fail until a different model is saved.
+
+#### Scenario: Card shows the effective model and source
+
+- **WHEN** an administrator opens the Admin page
+- **THEN** the card SHALL show the effective model's name and whether it comes from the admin setting or the environment
+
+#### Scenario: Save a new model
+
+- **WHEN** the administrator selects a non-retired model and saves
+- **THEN** the app SHALL send the change, show the new model as effective with source admin setting, and refresh the Health data
+
+#### Scenario: Retired models are not selectable
+
+- **WHEN** the select is opened
+- **THEN** it SHALL NOT offer retired models
+
+#### Scenario: Retired effective model warns
+
+- **WHEN** the effective recommender model is retired
+- **THEN** the card SHALL show the warning
+
+#### Scenario: Non-admin does not see the card
+
+- **WHEN** a non-administrator uses the app
+- **THEN** the Admin page and its recommender-model card SHALL NOT be available to them
+
+### Requirement: Health warnings for the recommender model and retired orchestrators
+
+For an administrator, the Dashboard Health section SHALL show a warning when the effective recommender model is retired, naming the model and linking to the Admin recommender-model card, and Health SHALL NOT read "All healthy" while it is outstanding. The Health retired-model list SHALL include orchestrators, labelled as orchestrators, and the existing "Migrate to…" action for a retired model SHALL move both the portfolios and the orchestrators on it.
+
+#### Scenario: Retired recommender model warned to admin
+
+- **WHEN** an administrator views Health while the effective recommender model is retired
+- **THEN** a warning naming the model SHALL appear with a link to the Admin card, and Health SHALL NOT state "All healthy"
+
+#### Scenario: Orchestrator listed and migrated
+
+- **WHEN** an orchestrator runs on a retired model and the user migrates that model to another
+- **THEN** the orchestrator SHALL be listed before and no longer listed after the migration
+
+### Requirement: Switch an orchestrator's AI model from its detail view
+
+The orchestrator detail view SHALL show the orchestrator's model and, for a user who may act on it and while it is not archived, let them choose a different non-retired model and apply it. Retired models SHALL NOT be selectable (the current model stays shown, labelled retired, if it is one). The view SHALL show progress while applying and an error if the change fails, and SHALL be read-only for archived orchestrators and for users who may not act on it.
+
+#### Scenario: Change the model
+
+- **WHEN** the owner selects a different non-retired model and confirms
+- **THEN** the app SHALL send the change and show the new model
+
+#### Scenario: Read-only when not allowed
+
+- **WHEN** the orchestrator is archived or the viewer may not act on it
+- **THEN** the model SHALL be shown without a selector
+
+#### Scenario: Failure shown
+
+- **WHEN** the change is rejected
+- **THEN** an error SHALL be shown and the previous model kept

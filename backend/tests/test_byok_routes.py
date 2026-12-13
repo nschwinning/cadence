@@ -46,7 +46,7 @@ def test_build_without_the_model_providers_key_writes_nothing(
 
     resp = client.post(
         "/api/v1/ai-portfolio/build",
-        json={"allocated_capital": 100000, "model": "gpt-5-mini"},
+        json={"allocated_capital": 100000, "model": "gpt-5.6-luna"},
     )
 
     assert resp.status_code == 409

@@ -7,6 +7,7 @@ import { BuildBotCard } from './BuildBotCard';
 import { Modal } from '../../components/Modal';
 import { RequireRole } from '../../auth/RequireRole';
 import { AllUsersToggle, ownerLabel } from '../../components/AllUsersToggle';
+import { QueryErrorState } from '../../components/QueryErrorState';
 
 /** Status pill colors per bot status. */
 const STATUS_STYLES: Record<string, string> = {
@@ -129,7 +130,10 @@ export function BotsPage() {
   const [showArchived, setShowArchived] = useState(false);
   const [allUsers, setAllUsers] = useState(false);
   const [buildOpen, setBuildOpen] = useState(false);
-  const { data, isPending, isError } = useBotSessions(showArchived, allUsers);
+  const { data, isPending, isError, error, refetch, isFetching } = useBotSessions(
+    showArchived,
+    allUsers,
+  );
   const { data: strategies } = useStrategies();
   const strategyNames = useMemo(
     () =>
@@ -204,13 +208,13 @@ export function BotsPage() {
         )}
 
         {isError && (
-          <div
-            role="alert"
-            className="m-4 rounded border border-red-300 bg-red-50 p-4 text-red-800"
-          >
-            <p className="font-semibold">Could not load bots</p>
-            <p className="mt-1 text-sm">Please try again later.</p>
-          </div>
+          <QueryErrorState
+            title="Could not load bots"
+            error={error}
+            onRetry={() => void refetch()}
+            retrying={isFetching}
+            className="m-4"
+          />
         )}
 
         {!isPending && !isError && bots.length === 0 && (

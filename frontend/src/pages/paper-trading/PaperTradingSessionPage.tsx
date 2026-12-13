@@ -12,9 +12,11 @@ import {
   useBenchmarks,
   useModels,
   useChangeSessionBenchmark,
+  useChangeSessionModel,
   useChangeSessionScope,
   useIncreaseSessionCapital,
 } from '../../api/paperTrading';
+import { describeRequestError } from '../../api/errors';
 import { usePortfolio } from '../../api/portfolios';
 import { useSessionEvents } from '../../api/aiPortfolio';
 import {
@@ -34,12 +36,14 @@ import {
 } from './SessionArchiveCard';
 import { SessionValueChart } from './SessionValueChart';
 import { SessionSectorPerformanceCard } from './SessionSectorPerformanceCard';
+import { ModelPicker, modelDisplayName } from '../../components/ModelPicker';
 import { Pagination } from '../../components/Pagination';
 import { StatTile } from '../../components/dashboard/StatTile';
 import { formatCurrency, formatPercent, formatQuantity } from '../../lib/format';
 import type {
   AIPortfolioEvent,
   ClosedPosition,
+  ModelCatalogEntry,
   PaperTrade,
   PaperTradingSession,
   SessionRun,
@@ -250,11 +254,17 @@ export function Panel({
   footer,
   badge,
   actions,
+  error,
+  onRetry,
 }: {
   title: string;
   count?: number;
   isPending: boolean;
   isError: boolean;
+  /** The failed request's error, used to explain why the panel could not load. */
+  error?: unknown;
+  /** Re-requests the panel's data; shows a Retry control in the error state. */
+  onRetry?: () => void;
   isEmpty: boolean;
   emptyText: string;
   children: React.ReactNode;
@@ -285,7 +295,19 @@ export function Panel({
           role="alert"
           className="m-4 rounded border border-red-300 bg-red-50 p-4 text-sm text-red-800"
         >
-          Could not load {title.toLowerCase()}.
+          <p>Could not load {title.toLowerCase()}.</p>
+          {error !== undefined && (
+            <p className="mt-1">{describeRequestError(error).message}</p>
+          )}
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="mt-2 rounded border border-red-300 bg-white px-3 py-1 text-sm font-medium text-red-800 hover:bg-red-100"
+            >
+              Retry
+            </button>
+          )}
         </div>
       )}
       {!isPending && !isError && isEmpty && (
@@ -303,7 +325,7 @@ export function Panel({
 
 function TradesPanel({ sessionId }: { sessionId: string }) {
   const [page, setPage] = useState(0);
-  const { data, isPending, isError } = useSessionTrades(sessionId, {
+  const { data, isPending, isError, error, refetch } = useSessionTrades(sessionId, {
     limit: TRADES_PAGE_SIZE,
     offset: page * TRADES_PAGE_SIZE,
   });
@@ -315,6 +337,8 @@ function TradesPanel({ sessionId }: { sessionId: string }) {
       count={data?.total}
       isPending={isPending}
       isError={isError}
+      error={error}
+      onRetry={() => void refetch()}
       isEmpty={total === 0}
       emptyText="No trades recorded yet."
       footer={
@@ -376,7 +400,7 @@ function TradesPanel({ sessionId }: { sessionId: string }) {
 
 function RunsPanel({ sessionId }: { sessionId: string }) {
   const [page, setPage] = useState(0);
-  const { data, isPending, isError } = useSessionRuns(sessionId, {
+  const { data, isPending, isError, error, refetch } = useSessionRuns(sessionId, {
     limit: RUNS_PAGE_SIZE,
     offset: page * RUNS_PAGE_SIZE,
   });
@@ -388,6 +412,8 @@ function RunsPanel({ sessionId }: { sessionId: string }) {
       count={data?.total}
       isPending={isPending}
       isError={isError}
+      error={error}
+      onRetry={() => void refetch()}
       isEmpty={total === 0}
       emptyText="No runs recorded yet."
       footer={
@@ -457,7 +483,7 @@ function RunsPanel({ sessionId }: { sessionId: string }) {
 
 function PositionsPanel({ sessionId }: { sessionId: string }) {
   const [page, setPage] = useState(0);
-  const { data, isPending, isError } = useSessionPositions(sessionId, {
+  const { data, isPending, isError, error, refetch } = useSessionPositions(sessionId, {
     limit: POSITIONS_PAGE_SIZE,
     offset: page * POSITIONS_PAGE_SIZE,
   });
@@ -469,6 +495,8 @@ function PositionsPanel({ sessionId }: { sessionId: string }) {
       count={data?.total}
       isPending={isPending}
       isError={isError}
+      error={error}
+      onRetry={() => void refetch()}
       isEmpty={total === 0}
       emptyText="No closed positions yet."
       footer={
@@ -538,7 +566,7 @@ function PositionsPanel({ sessionId }: { sessionId: string }) {
 
 function EventsPanel({ sessionId }: { sessionId: string }) {
   const [page, setPage] = useState(0);
-  const { data, isPending, isError } = useSessionEvents(sessionId, {
+  const { data, isPending, isError, error, refetch } = useSessionEvents(sessionId, {
     limit: EVENTS_PAGE_SIZE,
     offset: page * EVENTS_PAGE_SIZE,
   });
@@ -550,6 +578,8 @@ function EventsPanel({ sessionId }: { sessionId: string }) {
       count={total}
       isPending={isPending}
       isError={isError}
+      error={error}
+      onRetry={() => void refetch()}
       isEmpty={total === 0}
       emptyText="No AI events yet."
       footer={
@@ -790,13 +820,12 @@ function SessionHeader({
           </dd>
         </div>
         <div>
-          <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Model
-          </dt>
-          <dd className="text-sm text-slate-900">
-            {modelCatalog.find((m) => m.id === session.model)?.name ??
-              session.model}
-          </dd>
+          <ModelSwitcher
+            sessionId={sessionId}
+            current={session.model}
+            catalog={modelCatalog}
+            canAct={canAct && !session.archived_at}
+          />
         </div>
         <div>
           <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
@@ -1084,6 +1113,36 @@ function KpiRow({ sessionId }: { sessionId: string }) {
       </section>
     </div>
   );
+}
+
+/**
+ * The session's AI model. Owners of a non-archived session get a picker over the
+ * catalog (retired models listed but not selectable) and a confirm button that
+ * appears once a different model is chosen; everyone else sees the model name.
+ */
+function ModelSwitcher({
+  sessionId,
+  current,
+  catalog,
+  canAct,
+}: {
+  sessionId: string;
+  current: string;
+  catalog: ModelCatalogEntry[];
+  canAct: boolean;
+}) {
+  const mutation = useChangeSessionModel(sessionId);
+  if (!canAct) {
+    return (
+      <>
+        <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+          Model
+        </dt>
+        <dd className="text-sm text-slate-900">{modelDisplayName(current, catalog)}</dd>
+      </>
+    );
+  }
+  return <ModelPicker current={current} catalog={catalog} mutation={mutation} />;
 }
 
 /**

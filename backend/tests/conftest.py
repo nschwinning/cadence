@@ -37,6 +37,7 @@ from cadence.assets import models as _assets_models  # noqa: F401
 from cadence.assets.fundamentals import FundamentalsProvider
 from cadence.bot_orchestrator import models as _bot_orchestrator_models  # noqa: F401
 from cadence.broker import Broker
+from cadence.broker import alpaca as alpaca_module
 from cadence.broker.stub import StubBroker
 from cadence.config import settings
 from cadence.credentials import models as _credentials_models  # noqa: F401
@@ -46,6 +47,7 @@ from cadence.notify.null import NullNotifier
 from cadence.orders import journal as order_journal
 from cadence.orders import models as _orders_models  # noqa: F401
 from cadence.paper_trading import models as _paper_trading_models  # noqa: F401
+from cadence.platform_settings import models as _platform_settings_models  # noqa: F401
 from cadence.portfolios import models as _portfolios_models  # noqa: F401
 from cadence.price_ml import models as _price_ml_models  # noqa: F401
 from cadence.recommendations import models as _recommendations_models  # noqa: F401
@@ -201,6 +203,14 @@ def _no_startup_key_import(monkeypatch: pytest.MonkeyPatch) -> None:
     It is tested directly (``tests/test_credentials_import.py``).
     """
     monkeypatch.setattr(app_module, "prepare_credentials", lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_broker_outage_state() -> Iterator[None]:
+    """Forget recorded broker outages so one test's failure never fast-fails another."""
+    alpaca_module.reset_outage_state()
+    yield
+    alpaca_module.reset_outage_state()
 
 
 @pytest.fixture(autouse=True)

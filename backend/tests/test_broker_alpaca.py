@@ -581,3 +581,66 @@ def test_account_without_cash_buying_power_leaves_it_unset() -> None:
     broker, _ = _make_broker({("GET", "/v2/account"): {"id": "acc", "cash": "1"}})
 
     assert broker.get_account_info().cash_buying_power is None
+
+
+class _DownSession:
+    """Raises the given requests exception on every call."""
+
+    def __init__(self, exc: Exception) -> None:
+        self._exc = exc
+        self.calls = 0
+
+    def request(self, method: str, url: str, **kwargs: Any) -> Any:
+        self.calls += 1
+        raise self._exc
+
+
+def _broker_with(session: Any) -> AlpacaBroker:
+    return AlpacaBroker(api_key="k", secret_key="s", paper=True, session=session)
+
+
+def test_connection_failure_fails_fast_afterwards() -> None:
+    import requests
+
+    session = _DownSession(requests.exceptions.ConnectTimeout("no route"))
+    broker = _broker_with(session)
+    with pytest.raises(ConnectionError):
+        broker.is_market_open()
+    assert session.calls == 1
+    with pytest.raises(ConnectionError, match="unreachable"):
+        broker.get_account_info()
+    assert session.calls == 1  # no second network attempt
+
+
+def test_calls_resume_after_cooldown(monkeypatch: pytest.MonkeyPatch) -> None:
+    import requests
+
+    from cadence.broker import alpaca as alpaca_module
+
+    down = _DownSession(requests.exceptions.ConnectionError("down"))
+    broker = _broker_with(down)
+    with pytest.raises(ConnectionError):
+        broker.is_market_open()
+    alpaca_module.reset_outage_state()  # as if the cool-down elapsed
+    healthy = FakeSession({("GET", "/v2/clock"): {"is_open": True}})
+    broker._session = healthy  # type: ignore[assignment]
+    assert broker.is_market_open() is True
+    assert len(healthy.calls) == 1
+
+
+def test_read_timeout_does_not_start_cooldown() -> None:
+    import requests
+
+    session = _DownSession(requests.exceptions.ReadTimeout("slow"))
+    broker = _broker_with(session)
+    for _ in range(2):
+        with pytest.raises(ConnectionError):
+            broker.is_market_open()
+    assert session.calls == 2
+
+
+def test_requests_use_short_connect_timeout() -> None:
+    broker, session = _make_broker({("GET", "/v2/clock"): {"is_open": True}})
+    broker.is_market_open()
+    connect, read = session.calls[0]["timeout"]
+    assert connect <= 5 and read >= connect

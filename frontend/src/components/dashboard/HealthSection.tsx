@@ -1,7 +1,13 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAdminAccount } from '../../api/admin';
+import { useMigrateModels, useModels } from '../../api/paperTrading';
 import { formatRelativeTime } from '../../lib/format';
-import type { DashboardTickHealth } from '../../types/api';
+import type {
+  DashboardAutomationSummary,
+  DashboardRetiredModelSession,
+  DashboardTickHealth,
+} from '../../types/api';
 
 const CARD_CLASS = 'h-full rounded-lg border border-slate-200 bg-white shadow-sm';
 const ALERT_CLASS = 'rounded border border-red-300 bg-red-50 p-2 text-sm text-red-800';
@@ -31,6 +37,105 @@ function useConsistency(): { counts: Consistency | null; pending: boolean } {
   };
 }
 
+const isOrchestrator = (s: DashboardRetiredModelSession) => s.kind === 'orchestrator';
+
+/** "portfolios", "orchestrators" or "portfolios and orchestrators" for a set of members. */
+function memberNoun(members: DashboardRetiredModelSession[]): string {
+  const orchestrators = members.some(isOrchestrator);
+  const portfolios = members.some((m) => !isOrchestrator(m));
+  if (orchestrators && portfolios) return 'portfolios and orchestrators';
+  return orchestrators ? 'orchestrators' : 'portfolios';
+}
+
+/** What stops working for a group: portfolios rebalance, orchestrators make decision runs. */
+function runsFailing(members: DashboardRetiredModelSession[]): string {
+  const orchestrators = members.some(isOrchestrator);
+  const portfolios = members.some((m) => !isOrchestrator(m));
+  if (orchestrators && portfolios) return 'rebalances and decision runs';
+  return orchestrators ? 'decision runs' : 'rebalances';
+}
+
+/**
+ * Portfolios and orchestrators still on a retired model, grouped by that model, each group
+ * with a "Migrate to…" picker (non-retired models only) that moves the whole group in one step.
+ */
+function RetiredModelList({ sessions }: { sessions: DashboardRetiredModelSession[] }) {
+  const { data: models } = useModels();
+  const migrate = useMigrateModels();
+  const [targets, setTargets] = useState<Record<string, string>>({});
+  const options = (Array.isArray(models) ? models : []).filter((m) => !m.retired);
+  const nameOf = (id: string) =>
+    (Array.isArray(models) ? models : []).find((m) => m.id === id)?.name ?? id;
+  const groups = [...new Set(sessions.map((s) => s.model))];
+
+  return (
+    <div role="alert" className={ALERT_CLASS} data-testid="retired-models">
+      <p className="font-medium">
+        {sessions.length}{' '}
+        {sessions.length === 1
+          ? `${isOrchestrator(sessions[0]) ? 'orchestrator' : 'portfolio'} uses`
+          : `${memberNoun(sessions)} use`}{' '}
+        a retired model
+      </p>
+      {groups.map((model) => {
+        const members = sessions.filter((s) => s.model === model);
+        const noun = memberNoun(members);
+        const target = targets[model] ?? '';
+        return (
+          <div key={model} className="mt-1 flex flex-col gap-1">
+            <p className="text-xs">
+              {nameOf(model)} is retired by the provider — {runsFailing(members)} using it will fail until
+              these {noun} move to another model.
+            </p>
+            <ul className="flex flex-col gap-0.5">
+              {members.map((s) => (
+                <li key={s.id}>
+                  <Link
+                    to={isOrchestrator(s) ? `/orchestrators/${s.id}` : `/paper-trading/${s.id}`}
+                    className="font-medium underline"
+                  >
+                    {s.display_name}
+                  </Link>
+                  {isOrchestrator(s) && <span className="ml-1 text-xs">(orchestrator)</span>}
+                </li>
+              ))}
+            </ul>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <select
+                aria-label={`Migrate ${nameOf(model)} ${noun} to`}
+                className="rounded border border-red-300 bg-white px-2 py-1 text-sm text-slate-900"
+                value={target}
+                disabled={migrate.isPending}
+                onChange={(e) => setTargets((prev) => ({ ...prev, [model]: e.target.value }))}
+              >
+                <option value="">Migrate to…</option>
+                {options.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={!target || migrate.isPending}
+                onClick={() => migrate.mutate({ fromModel: model, toModel: target })}
+                className="rounded border border-red-300 bg-white px-3 py-1 text-sm font-medium text-red-800 hover:bg-red-100 disabled:opacity-60"
+              >
+                {migrate.isPending ? 'Migrating…' : 'Migrate'}
+              </button>
+            </div>
+          </div>
+        );
+      })}
+      {migrate.isError && (
+        <p role="alert" className="mt-1 text-xs">
+          Could not migrate. Try again.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function CountChip({ value, label }: { value: number; label: string }) {
   return (
     <span
@@ -50,14 +155,30 @@ function CountChip({ value, label }: { value: number; label: string }) {
  * still matches Cadence's records (orphans, shortfalls, shorts, unresolved orders).
  * Range- and selection-independent.
  */
-export function HealthSection({ tickHealth }: { tickHealth: DashboardTickHealth }) {
+export function HealthSection({
+  tickHealth,
+  automation,
+}: {
+  tickHealth: DashboardTickHealth;
+  automation?: DashboardAutomationSummary;
+}) {
   const { latest, stale, failing_bots: failing } = tickHealth;
+  const failingSessions = automation?.failing_sessions ?? [];
+  const retiredSessions = automation?.retired_model_sessions ?? [];
+  const retiredRecommender = automation?.recommender_model_retired ?? null;
   const { counts, pending } = useConsistency();
   const inconsistent =
     counts !== null &&
     counts.orphans + counts.shortfalls + counts.shorts + counts.unresolved > 0;
   const healthy =
-    !stale && !latest?.error && failing.length === 0 && counts !== null && !inconsistent;
+    !stale &&
+    !latest?.error &&
+    failing.length === 0 &&
+    failingSessions.length === 0 &&
+    retiredSessions.length === 0 &&
+    retiredRecommender === null &&
+    counts !== null &&
+    !inconsistent;
 
   return (
     <div className={`${CARD_CLASS} flex flex-col gap-3 p-4`} data-testid="health-section">
@@ -109,6 +230,42 @@ export function HealthSection({ tickHealth }: { tickHealth: DashboardTickHealth 
             </ul>
           </div>
         )}
+        {failingSessions.length > 0 && (
+          <div role="alert" className={ALERT_CLASS} data-testid="rebalance-failures">
+            <p className="font-medium">
+              {failingSessions.length}{' '}
+              {failingSessions.length === 1
+                ? 'portfolio failed its latest rebalance'
+                : 'portfolios failed their latest rebalance'}
+            </p>
+            <ul className="mt-1 flex flex-col gap-1">
+              {failingSessions.map((s) => (
+                <li key={s.id}>
+                  <Link to={`/paper-trading/${s.id}`} className="font-medium underline">
+                    {s.display_name}
+                  </Link>{' '}
+                  — {s.model}
+                  {s.model_retired ? ' (retired)' : ''}
+                  {s.error && <span className="block text-xs">{s.error}</span>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {retiredRecommender && (
+          <div role="alert" className={ALERT_CLASS} data-testid="retired-recommender">
+            <p className="font-medium">The recommender model is retired</p>
+            <p className="text-xs">
+              {retiredRecommender.model} is retired by the provider — asset recommendations,
+              the universe evaluation and bot summaries will fail until another model is
+              chosen.{' '}
+              <Link to="/admin#recommender-model" className="font-medium underline">
+                Change it in Admin
+              </Link>
+            </p>
+          </div>
+        )}
+        {retiredSessions.length > 0 && <RetiredModelList sessions={retiredSessions} />}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">

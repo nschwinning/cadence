@@ -7,6 +7,9 @@ import {
 } from '../auth/session';
 import type { HealthResponse, MissingKeysError } from '../types/api';
 
+/** How long any API request may take before it fails with a timeout. */
+export const REQUEST_TIMEOUT_MS = 20_000;
+
 /**
  * Single shared axios instance for all backend calls.
  *
@@ -17,6 +20,8 @@ import type { HealthResponse, MissingKeysError } from '../types/api';
  */
 export const apiClient = axios.create({
   baseURL: import.meta.env.VITE_API_URL || '',
+  // Never leave a view spinning on a hung backend: fail so the UI can show an error.
+  timeout: REQUEST_TIMEOUT_MS,
 });
 
 // Send the signed-in user's access token on every request (none while login is off).

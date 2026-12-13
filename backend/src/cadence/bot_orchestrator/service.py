@@ -30,12 +30,15 @@ from cadence.bot_orchestrator.constants import (
 )
 from cadence.bot_orchestrator.errors import (
     InvalidOrchestratorConfigError,
+    OrchestratorArchivedError,
     OrchestratorNotArchivableError,
     OrchestratorNotFoundError,
 )
 from cadence.bot_orchestrator.models import BotOrchestrator
 from cadence.config import settings
 from cadence.paper_trading.constants import AIModel, Benchmark, RebalanceCadence
+from cadence.paper_trading.errors import InvalidModelError
+from cadence.paper_trading.service import validated_target_model
 from cadence.strategy_bots import service as bot_service
 from cadence.strategy_bots.constants import BotSessionStatus, StopReason
 from cadence.strategy_bots.models import BotSession
@@ -186,6 +189,62 @@ def archive_orchestrator(db: Session, orchestrator_id: uuid.UUID) -> BotOrchestr
     orchestrator.archived_at = datetime.now(UTC)
     db.flush()
     return orchestrator
+
+
+def change_orchestrator_model(
+    db: Session, orchestrator_id: uuid.UUID, model: str
+) -> BotOrchestrator:
+    """Move a non-archived orchestrator to another (non-retired) catalog model.
+
+    Only the orchestrator's ``model`` pointer changes; past runs keep the model they were
+    recorded with and no run is started.
+
+    Raises:
+        OrchestratorNotFoundError: no orchestrator has ``orchestrator_id``.
+        OrchestratorArchivedError: the orchestrator is archived.
+        InvalidModelError: ``model`` is outside the catalog or retired (unchanged).
+    """
+    resolved = validated_target_model(model)
+    orchestrator = get_orchestrator(db, orchestrator_id)
+    if orchestrator.status == OrchestratorStatus.ARCHIVED.value:
+        raise OrchestratorArchivedError(f"Orchestrator {orchestrator_id} is archived")
+    orchestrator.model = resolved.value
+    db.commit()
+    db.refresh(orchestrator)
+    return orchestrator
+
+
+def orchestrators_on_model(
+    db: Session, model: str, *, owner_ids: set[uuid.UUID] | None
+) -> list[BotOrchestrator]:
+    """Non-archived orchestrators of ``owner_ids`` (everyone when ``None``) on ``model``."""
+    stmt = select(BotOrchestrator).where(
+        BotOrchestrator.model == model,
+        BotOrchestrator.status != OrchestratorStatus.ARCHIVED.value,
+    )
+    if owner_ids is not None:
+        stmt = stmt.where(BotOrchestrator.owner_user_id.in_(owner_ids))
+    return list(db.execute(stmt).scalars())
+
+
+def migrate_orchestrator_models(
+    db: Session, *, from_model: str, to_model: str, owner_ids: set[uuid.UUID] | None
+) -> list[uuid.UUID]:
+    """Move every non-archived orchestrator of ``owner_ids`` from ``from_model`` to ``to_model``.
+
+    Flushes without committing so the caller can commit it together with the sessions
+    moved in the same operation. The caller validates the models first.
+    """
+    try:
+        source = AIModel(from_model)
+    except ValueError as exc:
+        raise InvalidModelError(f"{from_model!r} is not a catalog model") from exc
+    target = validated_target_model(to_model)
+    rows = orchestrators_on_model(db, source.value, owner_ids=owner_ids)
+    for row in rows:
+        row.model = target.value
+    db.flush()
+    return [row.id for row in rows]
 
 
 # Bots & capital ---------------------------------------------------------------

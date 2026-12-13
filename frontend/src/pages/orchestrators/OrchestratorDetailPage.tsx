@@ -4,11 +4,14 @@ import {
   ORCHESTRATOR_RUNS_PAGE_SIZE,
   isLiveRunStatus,
   useArchiveOrchestrator,
+  useChangeOrchestratorModel,
   useOrchestrator,
   useOrchestratorRuns,
   useStartOrchestratorRun,
   useStopOrchestrator,
 } from '../../api/orchestrators';
+import { useModels } from '../../api/paperTrading';
+import { ModelPicker, modelDisplayName } from '../../components/ModelPicker';
 import { StatTile } from '../../components/dashboard/StatTile';
 import { Pagination } from '../../components/Pagination';
 import { formatCurrency, formatPercent } from '../../lib/format';
@@ -27,6 +30,7 @@ import {
   signClass,
 } from './orchestratorUi';
 import { RequireRole } from '../../auth/RequireRole';
+import { useHasRole } from '../../auth/useRoles';
 import { useIsOwn } from '../../api/me';
 import { ownerLabel } from '../../components/AllUsersToggle';
 
@@ -40,6 +44,33 @@ function Fact({ label, value }: { label: string; value: React.ReactNode }) {
         {label}
       </dt>
       <dd className="text-sm text-slate-900">{value}</dd>
+    </div>
+  );
+}
+
+/**
+ * The orchestrator's AI model: owners with the trader role get a picker (retired models not
+ * selectable) while it is not archived; everyone else sees the model name.
+ */
+function ModelFact({ orchestrator }: { orchestrator: BotOrchestratorDetail }) {
+  const isOwn = useIsOwn(orchestrator.owner_user_id);
+  const canTrade = useHasRole('trader');
+  const { data } = useModels();
+  const catalog = Array.isArray(data) ? data : [];
+  const change = useChangeOrchestratorModel(orchestrator.id);
+  const canAct = isOwn && canTrade && orchestrator.status !== 'archived';
+  if (!canAct) {
+    return <Fact label="AI model" value={modelDisplayName(orchestrator.model, catalog)} />;
+  }
+  return (
+    <div className="col-span-2 min-w-0 sm:col-span-1">
+      <ModelPicker
+        label="AI model"
+        current={orchestrator.model}
+        catalog={catalog}
+        mutation={change}
+        note="Applies from the next run."
+      />
     </div>
   );
 }
@@ -152,7 +183,7 @@ function Header({ orchestrator }: { orchestrator: BotOrchestratorDetail }) {
           label="Cadence"
           value={`${CADENCE_LABELS[orchestrator.cadence] ?? orchestrator.cadence} · 09:00 ET`}
         />
-        <Fact label="AI model" value={orchestrator.model} />
+        <ModelFact orchestrator={orchestrator} />
         <Fact label="Benchmark" value={orchestrator.benchmark} />
         <Fact label="Capital pool" value={formatCurrency(orchestrator.capital)} />
         <Fact label="Max parallel bots" value={String(orchestrator.max_parallel_bots)} />

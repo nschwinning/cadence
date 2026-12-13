@@ -11,11 +11,12 @@ import type {
 } from '../../types/api';
 
 vi.mock('../../api/client', () => ({
-  apiClient: { get: vi.fn(), post: vi.fn() },
+  apiClient: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
 }));
 
 const mockedGet = vi.mocked(apiClient.get);
 const mockedPost = vi.mocked(apiClient.post);
+const mockedPut = vi.mocked(apiClient.put);
 
 const partialRun: OrchestratorRunSummary = {
   id: 'r1',
@@ -118,6 +119,14 @@ const detail: BotOrchestratorDetail = {
 
 function routeGet(overrides: Partial<BotOrchestratorDetail> = {}) {
   return (url: string) => {
+    if (url.endsWith('/paper-trading/models'))
+      return Promise.resolve({
+        data: [
+          { id: 'gpt-5-mini', name: 'GPT-5 Mini', retired: true },
+          { id: 'gpt-6-luna', name: 'GPT-6 Luna', retired: false },
+          { id: 'gpt-6-sol', name: 'GPT-6 Sol', retired: false },
+        ],
+      });
     if (url.endsWith('/runs'))
       return Promise.resolve({ data: { items: [partialRun], total: 1 } });
     return Promise.resolve({ data: { ...detail, ...overrides } });
@@ -270,5 +279,58 @@ describe('OrchestratorDetailPage', () => {
     const usage = await screen.findByTestId('run-usage');
     expect(usage).toHaveTextContent('—');
     expect(usage).not.toHaveTextContent('tokens');
+  });
+  describe('model switcher', () => {
+    it('changes the model, never offering a retired one', async () => {
+      mockedGet.mockImplementation(routeGet());
+      mockedPut.mockResolvedValue({ data: { ...detail, model: 'gpt-6-sol' } });
+      const user = userEvent.setup();
+      renderDetail();
+
+      const select = await screen.findByLabelText('AI model');
+      await within(select).findByRole('option', { name: 'GPT-6 Sol' });
+      expect(within(select).getByRole('option', { name: /GPT-5 Mini/ })).toBeDisabled();
+      await user.selectOptions(select, 'gpt-6-sol');
+      await user.click(screen.getByRole('button', { name: 'Change model' }));
+
+      await waitFor(() => {
+        expect(mockedPut).toHaveBeenCalledWith('/api/v1/bot-orchestrators/o1/model', {
+          model: 'gpt-6-sol',
+        });
+      });
+      expect(await screen.findByText('Model changed to GPT-6 Sol.')).toBeInTheDocument();
+    });
+
+    it('says so inline when the current model is retired', async () => {
+      mockedGet.mockImplementation(routeGet({ model: 'gpt-5-mini' }));
+      renderDetail();
+
+      expect(await screen.findByText(/This model is retired — choose another/)).toHaveTextContent(
+        'Applies from the next run.',
+      );
+    });
+
+    it('reports a failed change', async () => {
+      mockedGet.mockImplementation(routeGet());
+      mockedPut.mockRejectedValue(new Error('422'));
+      const user = userEvent.setup();
+      renderDetail();
+
+      const select = await screen.findByLabelText('AI model');
+      await within(select).findByRole('option', { name: 'GPT-6 Sol' });
+      await user.selectOptions(select, 'gpt-6-sol');
+      await user.click(screen.getByRole('button', { name: 'Change model' }));
+
+      expect(await screen.findByText('Could not change the model.')).toBeInTheDocument();
+    });
+
+    it('is read-only once the orchestrator is archived', async () => {
+      mockedGet.mockImplementation(routeGet({ status: 'archived' }));
+      renderDetail();
+
+      await screen.findByRole('heading', { name: 'Core rotation' });
+      expect(screen.queryByLabelText('AI model')).not.toBeInTheDocument();
+      expect(await screen.findByText('GPT-6 Luna')).toBeInTheDocument();
+    });
   });
 });

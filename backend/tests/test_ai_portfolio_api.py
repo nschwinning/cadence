@@ -430,6 +430,17 @@ def test_build_rejects_out_of_catalog_model(
     assert resp.status_code == 422
 
 
+def test_build_rejects_retired_model(client: TestClient, db_session: Session) -> None:
+    _seed_universe(db_session, _provider())
+    _wire(db_session, ManualExecutor())
+
+    resp = client.post(
+        "/api/v1/ai-portfolio/build",
+        json={"allocated_capital": 10000, "model": "gpt-5-mini"},
+    )
+    assert resp.status_code == 422
+
+
 def test_build_persists_chosen_model_and_runs_on_it(
     client: TestClient, db_session: Session
 ) -> None:

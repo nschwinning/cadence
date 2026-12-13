@@ -40,3 +40,11 @@ class InvalidCapitalChangeError(PaperTradingError):
     Capital increases are increase-only; an amount at or below zero is rejected
     and surfaced as 422 by the router.
     """
+
+
+class InvalidModelError(PaperTradingError):
+    """The requested model is outside the catalog, retired, or otherwise not allowed."""
+
+
+class SessionArchivedError(PaperTradingError):
+    """The operation is not allowed on an archived session."""

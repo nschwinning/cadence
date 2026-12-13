@@ -38,9 +38,11 @@ from cadence.paper_trading.benchmark import (
     rebased_benchmark_value,
 )
 from cadence.paper_trading.constants import (
+    RETIRED_AI_MODELS,
     SHARPE_MIN_RETURNS,
     SHARPE_TRADING_DAYS_PER_YEAR,
     TERMINAL_ORDER_STATUSES,
+    AIModel,
     Benchmark,
     RunStatus,
     ScheduleMode,
@@ -51,6 +53,8 @@ from cadence.paper_trading.errors import (
     InvalidAssetScopeError,
     InvalidBenchmarkError,
     InvalidCapitalChangeError,
+    InvalidModelError,
+    SessionArchivedError,
     SessionNotArchivableError,
     SessionNotFoundError,
 )
@@ -329,6 +333,81 @@ def change_session_benchmark(
     session.commit()
     session.refresh(row)
     return row
+
+
+def validated_target_model(model: str) -> AIModel:
+    """A non-retired catalog model, or :class:`InvalidModelError`."""
+    try:
+        resolved = AIModel(model)
+    except ValueError as exc:
+        allowed = ", ".join(m.value for m in AIModel if m not in RETIRED_AI_MODELS)
+        raise InvalidModelError(f"model must be one of: {allowed}") from exc
+    if resolved in RETIRED_AI_MODELS:
+        raise InvalidModelError(f"model {resolved.value!r} is retired; choose another model")
+    return resolved
+
+
+def change_session_model(
+    session: Session, session_id: uuid.UUID, model: str
+) -> PaperTradingSession:
+    """Move a non-archived session to another (non-retired) catalog model.
+
+    Only the session's ``model`` pointer changes: trades, positions, snapshots and the
+    model recorded on past events are untouched, so history stays attributable.
+
+    Raises:
+        SessionNotFoundError: if no session has ``session_id``.
+        SessionArchivedError: if the session is archived (it never runs again).
+        InvalidModelError: if ``model`` is outside the catalog or retired (the
+            session's model is left unchanged).
+    """
+    resolved = validated_target_model(model)
+    row = get_session(session, session_id)
+    if row.archived_at is not None:
+        raise SessionArchivedError(f"Session {session_id} is archived")
+    row.model = resolved.value
+    session.commit()
+    session.refresh(row)
+    return row
+
+
+def migrate_session_models(
+    session: Session,
+    *,
+    from_model: str,
+    to_model: str,
+    owner_ids: set[uuid.UUID] | None,
+    commit: bool = True,
+) -> list[uuid.UUID]:
+    """Move every non-archived session of ``owner_ids`` on ``from_model`` to ``to_model``.
+
+    ``commit=False`` leaves the transaction open so a caller can migrate other kinds of
+    rows atomically with it.
+
+    Returns the ids of the migrated sessions (empty when none matched). ``from_model``
+    may be any catalog member (typically a retired one); ``to_model`` must be a
+    non-retired catalog model different from ``from_model``.
+
+    Raises:
+        InvalidModelError: unknown ``from_model``, or an invalid/identical target.
+    """
+    try:
+        source = AIModel(from_model)
+    except ValueError as exc:
+        raise InvalidModelError(f"{from_model!r} is not a catalog model") from exc
+    target = validated_target_model(to_model)
+    if target is source:
+        raise InvalidModelError("target model must differ from the source model")
+    stmt = select(PaperTradingSession).where(
+        PaperTradingSession.model == source.value,
+        PaperTradingSession.archived_at.is_(None),
+    )
+    rows = list(session.execute(_owned_sessions(stmt, owner_ids)).scalars())
+    for row in rows:
+        row.model = target.value
+    if rows and commit:
+        session.commit()
+    return [row.id for row in rows]
 
 
 def change_session_scope(

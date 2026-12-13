@@ -1524,4 +1524,80 @@ describe('PaperTradingSessionPage', () => {
       screen.queryByRole('heading', { name: 'Portfolio overview' }),
     ).not.toBeInTheDocument();
   });
+
+  describe('model switcher', () => {
+    function installModelGet(sessionOverride: PaperTradingSession = session) {
+      installGet(() => 'running');
+      const base = mockedGet.getMockImplementation()!;
+      mockedGet.mockImplementation((url: string, ...rest: unknown[]) => {
+        if (url.endsWith('/paper-trading/sessions')) {
+          return Promise.resolve({ data: { items: [sessionOverride], total: 1 } });
+        }
+        if (url.endsWith('/paper-trading/models')) {
+          return Promise.resolve({
+            data: [
+              { id: 'gpt-5-mini', name: 'GPT-5 Mini', retired: true },
+              { id: 'gpt-6-luna', name: 'GPT-6 Luna', retired: false },
+              { id: 'gpt-4-old', name: 'GPT-4 Old', retired: true },
+            ],
+          });
+        }
+        return (base as (u: string, ...r: unknown[]) => Promise<unknown>)(url, ...rest);
+      });
+    }
+
+    it('disables other retired models but keeps the current one selectable', async () => {
+      installModelGet();
+      renderPage(<PaperTradingSessionPage />);
+
+      const select = await screen.findByLabelText('Model');
+      expect(select).toHaveValue('gpt-5-mini');
+      expect(
+        await screen.findByRole('option', { name: 'GPT-5 Mini (retired)' }),
+      ).toBeEnabled();
+      expect(screen.getByRole('option', { name: 'GPT-4 Old (retired)' })).toBeDisabled();
+      expect(screen.getByRole('option', { name: 'GPT-6 Luna' })).toBeEnabled();
+    });
+
+    it('changes the model with a PUT to the model endpoint', async () => {
+      installModelGet();
+      mockedPut.mockResolvedValue({ data: { ...session, model: 'gpt-6-luna' } });
+      const user = userEvent.setup();
+      renderPage(<PaperTradingSessionPage />);
+
+      const select = await screen.findByLabelText('Model');
+      await screen.findByRole('option', { name: 'GPT-6 Luna' });
+      await user.selectOptions(select, 'gpt-6-luna');
+      await user.click(screen.getByRole('button', { name: 'Change model' }));
+
+      expect(mockedPut).toHaveBeenCalledWith(
+        '/api/v1/paper-trading/sessions/s1/model',
+        { model: 'gpt-6-luna' },
+      );
+    });
+
+    it('shows an error when the change is rejected', async () => {
+      installModelGet();
+      mockedPut.mockRejectedValue(new Error('rejected'));
+      const user = userEvent.setup();
+      renderPage(<PaperTradingSessionPage />);
+
+      const select = await screen.findByLabelText('Model');
+      await screen.findByRole('option', { name: 'GPT-6 Luna' });
+      await user.selectOptions(select, 'gpt-6-luna');
+      await user.click(screen.getByRole('button', { name: 'Change model' }));
+
+      expect(await screen.findByText('Could not change the model.')).toBeInTheDocument();
+    });
+
+    it('is read-only for an archived session', async () => {
+      installModelGet({ ...session, archived_at: '2026-09-16T00:00:00Z' });
+      renderPage(<PaperTradingSessionPage />);
+
+      await screen.findByRole('heading', { name: 'Aggressive Jolly Wozniak' });
+      expect(await screen.findByText('GPT-5 Mini (retired)')).toBeInTheDocument();
+      expect(screen.queryByLabelText('Model')).not.toBeInTheDocument();
+    });
+  });
 });
+

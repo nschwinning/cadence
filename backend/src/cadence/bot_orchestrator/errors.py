@@ -27,6 +27,10 @@ class OrchestratorNotArchivableError(OrchestratorError):
     """Only a stopped orchestrator can be archived (409)."""
 
 
+class OrchestratorArchivedError(OrchestratorError):
+    """An archived orchestrator cannot be changed (409)."""
+
+
 class OrchestratorRunInProgressError(OrchestratorError):
     """The orchestrator already has a run queued or running (409)."""
 

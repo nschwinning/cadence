@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
+import { AxiosError } from 'axios';
 import type { ReactNode } from 'react';
 import { DashboardPage } from './DashboardPage';
 import { apiClient } from '../../api/client';
@@ -317,5 +318,54 @@ describe('DashboardPage', () => {
 
     expect(await screen.findByText('Market closed')).toBeInTheDocument();
     expect(screen.queryByText('Market open')).not.toBeInTheDocument();
+  });
+
+  it('replaces the spinner with an error state and retries on demand', async () => {
+    let fail = true;
+    mockedGet.mockImplementation((url: string) => {
+      if (url.includes('/dashboard/overview')) {
+        return fail
+          ? Promise.reject(new AxiosError('timeout of 20000ms exceeded', 'ECONNABORTED'))
+          : Promise.resolve({ data: overview1M });
+      }
+      if (url.includes('/dashboard/ai-costs')) {
+        return Promise.resolve({ data: makeAiCosts() });
+      }
+      return Promise.resolve({ data: health });
+    });
+    renderWithClient(<DashboardPage />);
+
+    const alert = await screen.findByText('Overview unavailable');
+    expect(alert.closest('[role="alert"]')).toHaveTextContent(/timed out/i);
+    expect(screen.queryByText('Loading overview…')).not.toBeInTheDocument();
+
+    fail = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Total value')).toBeInTheDocument();
+  });
+
+  it('shows the broker-unreachable banner only when the overview says so', async () => {
+    mockedGet.mockImplementation((url: string) => {
+      if (url.includes('/dashboard/overview')) {
+        return Promise.resolve({
+          data: makeOverview({ range: '1M', sessions, broker_reachable: false }),
+        });
+      }
+      if (url.includes('/dashboard/ai-costs')) {
+        return Promise.resolve({ data: makeAiCosts() });
+      }
+      return Promise.resolve({ data: health });
+    });
+    renderWithClient(<DashboardPage />);
+
+    expect(await screen.findByTestId('broker-unreachable-banner')).toHaveTextContent(
+      'Broker unreachable — showing last known values',
+    );
+  });
+
+  it('hides the banner when the broker is reachable', async () => {
+    renderWithClient(<DashboardPage />);
+    await screen.findByText('Total value');
+    expect(screen.queryByTestId('broker-unreachable-banner')).not.toBeInTheDocument();
   });
 });

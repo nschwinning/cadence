@@ -4,14 +4,21 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AdminPage } from './AdminPage';
 import { apiClient } from '../../api/client';
-import type { AdminAccount, AdminPosition } from '../../types/api';
+import type { AdminAccount, AdminPosition, AdminSettings } from '../../types/api';
 
 vi.mock('../../api/client', () => ({
-  apiClient: { get: vi.fn(), post: vi.fn() },
+  apiClient: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
+}));
+
+const roles = vi.hoisted(() => ({ current: new Set(['viewer', 'trader', 'admin']) }));
+vi.mock('../../auth/useRoles', () => ({
+  useRoles: () => roles.current,
+  useHasRole: (role: string) => roles.current.has(role),
 }));
 
 const mockedGet = vi.mocked(apiClient.get);
 const mockedPost = vi.mocked(apiClient.post);
+const mockedPut = vi.mocked(apiClient.put);
 
 function position(overrides: Partial<AdminPosition>): AdminPosition {
   return {
@@ -72,6 +79,35 @@ function account(overrides: Partial<AdminAccount> = {}): AdminAccount {
   };
 }
 
+function settings(overrides: Partial<AdminSettings> = {}): AdminSettings {
+  return {
+    recommender_model: 'gpt-6-luna',
+    recommender_model_source: 'env',
+    recommender_model_retired: false,
+    models: [
+      { id: 'gpt-5-mini', name: 'GPT-5 Mini', retired: true },
+      { id: 'gpt-6-luna', name: 'GPT-6 Luna', retired: false },
+      { id: 'gpt-6-sol', name: 'GPT-6 Sol', retired: false },
+    ],
+    ...overrides,
+  };
+}
+
+/** Answer the account overview for every URL except the settings, which get `settingsData`. */
+function serve(
+  accountResponse: { data: AdminAccount },
+  settingsData: AdminSettings | Error = settings(),
+) {
+  mockedGet.mockImplementation((url: string) => {
+    if (url.endsWith('/admin/settings')) {
+      return settingsData instanceof Error
+        ? Promise.reject(settingsData)
+        : Promise.resolve({ data: settingsData });
+    }
+    return Promise.resolve(accountResponse);
+  });
+}
+
 function renderPage() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -90,10 +126,11 @@ function rowOf(symbol: string): HTMLElement {
 describe('AdminPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    roles.current = new Set(['viewer', 'trader', 'admin']);
   });
 
   it('shows the account figures and the itemised cash check', async () => {
-    mockedGet.mockResolvedValue({ data: account() });
+    serve({ data: account() });
 
     renderPage();
 
@@ -112,7 +149,7 @@ describe('AdminPage', () => {
 
   it('warns on a cash shortfall', async () => {
     const base = account();
-    mockedGet.mockResolvedValue({
+    serve({
       data: account({
         cash_check: { ...base.cash_check!, difference: -2000, shortfall: true },
       }),
@@ -126,7 +163,7 @@ describe('AdminPage', () => {
   });
 
   it('offers Flatten only on flattenable rows and explains the others', async () => {
-    mockedGet.mockResolvedValue({ data: account() });
+    serve({ data: account() });
 
     renderPage();
     await screen.findByText('$40,000.00');
@@ -139,7 +176,7 @@ describe('AdminPage', () => {
   });
 
   it('cancelling the confirmation submits nothing', async () => {
-    mockedGet.mockResolvedValue({ data: account() });
+    serve({ data: account() });
     const user = userEvent.setup();
 
     renderPage();
@@ -154,7 +191,7 @@ describe('AdminPage', () => {
   });
 
   it('confirming posts only the symbol and shows the outcome', async () => {
-    mockedGet.mockResolvedValue({ data: account() });
+    serve({ data: account() });
     mockedPost.mockResolvedValue({
       data: {
         outcomes: [
@@ -173,7 +210,7 @@ describe('AdminPage', () => {
   });
 
   it('flatten all posts a null symbol and reports skips and failures', async () => {
-    mockedGet.mockResolvedValue({ data: account() });
+    serve({ data: account() });
     mockedPost.mockResolvedValue({
       data: {
         outcomes: [
@@ -195,7 +232,7 @@ describe('AdminPage', () => {
   });
 
   it('hides Flatten all when nothing is flattenable', async () => {
-    mockedGet.mockResolvedValue({
+    serve({
       data: account({ positions: [position({ status: 'matched', orphan_quantity: 0, flattenable: false })] }),
     });
 
@@ -206,7 +243,7 @@ describe('AdminPage', () => {
   });
 
   it('says the broker is unavailable and shows no figures', async () => {
-    mockedGet.mockResolvedValue({
+    serve({
       data: account({
         broker_available: false,
         reason: 'Alpaca connection error: timed out',
@@ -225,7 +262,7 @@ describe('AdminPage', () => {
   });
 
   it('restores a short row after confirmation, posting only the symbol', async () => {
-    mockedGet.mockResolvedValue({
+    serve({
       data: account({
         positions: [
           position({
@@ -265,7 +302,7 @@ describe('AdminPage', () => {
   });
 
   it('restore all posts a null symbol and cancel sends nothing', async () => {
-    mockedGet.mockResolvedValue({
+    serve({
       data: account({
         positions: [
           position({
@@ -295,7 +332,7 @@ describe('AdminPage', () => {
 
   it('shows the short-sale proceeds excluded from the cash', async () => {
     const base = account();
-    mockedGet.mockResolvedValue({
+    serve({
       data: account({
         cash_check: {
           ...base.cash_check!,
@@ -313,7 +350,7 @@ describe('AdminPage', () => {
   });
 
   it('lists unresolved orders and shows the reconcile result', async () => {
-    mockedGet.mockResolvedValue({
+    serve({
       data: account({
         unresolved_orders: [
           {
@@ -347,7 +384,7 @@ describe('AdminPage', () => {
   });
 
   it('rows that are matched or pending offer no action', async () => {
-    mockedGet.mockResolvedValue({ data: account() });
+    serve({ data: account() });
 
     renderPage();
     await screen.findByText('$40,000.00');
@@ -358,7 +395,7 @@ describe('AdminPage', () => {
   });
 
   it('shows the remainder note when a short cover is still filling', async () => {
-    mockedGet.mockResolvedValue({
+    serve({
       data: account({
         positions: [
           position({
@@ -400,7 +437,7 @@ describe('AdminPage', () => {
 
   it('labels cash and margin buying power separately', async () => {
     const base = account();
-    mockedGet.mockResolvedValue({
+    serve({
       data: account({
         account: { ...base.account!, buying_power: 325946.55, cash_buying_power: 57899.03 },
       }),
@@ -415,7 +452,7 @@ describe('AdminPage', () => {
   });
 
   it('writes off crypto fee residue after confirmation, posting only the symbol', async () => {
-    mockedGet.mockResolvedValue({
+    serve({
       data: account({
         positions: [
           position({
@@ -461,7 +498,7 @@ describe('AdminPage', () => {
   });
 
   it('explains a crypto order below the minimum', async () => {
-    mockedGet.mockResolvedValue({
+    serve({
       data: account({
         positions: [
           position({
@@ -490,5 +527,72 @@ describe('AdminPage', () => {
     expect(await screen.findByTestId('flatten-outcomes')).toHaveTextContent(
       'SOL-USD: skipped — below the $10 minimum for crypto orders',
     );
+  });
+  describe('recommender model card', () => {
+    it('shows the current model and its source, offering only non-retired models', async () => {
+      serve({ data: account() });
+      renderPage();
+
+      const current = await screen.findByTestId('recommender-current');
+      expect(current).toHaveTextContent('GPT-6 Luna');
+      expect(current).toHaveTextContent('deployment default');
+      const select = screen.getByLabelText('Model');
+      expect(within(select).queryByRole('option', { name: /GPT-5 Mini/ })).toBeNull();
+      expect(within(select).getByRole('option', { name: 'GPT-6 Sol' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+      expect(screen.getByText(/mapped in the LiteLLM gateway/)).toBeInTheDocument();
+    });
+
+    it('saves the chosen model', async () => {
+      serve({ data: account() });
+      mockedPut.mockResolvedValue({
+        data: settings({ recommender_model: 'gpt-6-sol', recommender_model_source: 'setting' }),
+      });
+      renderPage();
+
+      await screen.findByTestId('recommender-current');
+      await userEvent.selectOptions(screen.getByLabelText('Model'), 'gpt-6-sol');
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      expect(mockedPut).toHaveBeenCalledWith('/api/v1/admin/settings/recommender-model', {
+        model: 'gpt-6-sol',
+      });
+      expect(await screen.findByText('Model changed to GPT-6 Sol.')).toBeInTheDocument();
+    });
+
+    it('reports a failed save', async () => {
+      serve({ data: account() });
+      mockedPut.mockRejectedValue(new Error('422'));
+      renderPage();
+
+      await screen.findByTestId('recommender-current');
+      await userEvent.selectOptions(screen.getByLabelText('Model'), 'gpt-6-sol');
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      expect(await screen.findByText(/Could not save the model/)).toBeInTheDocument();
+    });
+
+    it('is hidden from non-admins, who never request the setting', async () => {
+      roles.current = new Set(['viewer', 'trader']);
+      serve({ data: account() });
+      renderPage();
+
+      expect(await screen.findByText('$40,000.00')).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Recommender model' })).not.toBeInTheDocument();
+      expect(mockedGet).not.toHaveBeenCalledWith('/api/v1/admin/settings');
+    });
+
+    it('warns prominently when the effective model is retired', async () => {
+      serve(
+        { data: account() },
+        settings({ recommender_model: 'gpt-5-mini', recommender_model_retired: true }),
+      );
+      renderPage();
+
+      expect(await screen.findByText(/This model is retired by the provider/)).toBeInTheDocument();
+      expect(screen.getByTestId('recommender-current')).toHaveTextContent('GPT-5 Mini (retired)');
+      // A retired value is never selectable, so Save stays disabled until another is chosen.
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    });
   });
 });

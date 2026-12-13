@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from cadence.accounts.lookups import session_owner_id
-from cadence.accounts.service import OwnerFilter, owner_name
+from cadence.accounts.service import CurrentAccount, OwnerFilter, owner_name
 from cadence.api.keys import (
     KeyResolverDep,
     get_session_broker,
@@ -27,6 +27,8 @@ from cadence.api.schemas import (
     ClosedPositionListResponse,
     ClosedPositionRead,
     ModelCatalogEntry,
+    ModelMigrateRequest,
+    ModelMigrateResponse,
     PaperTradeListResponse,
     PaperTradeRead,
     PaperTradeReconcileRead,
@@ -35,6 +37,7 @@ from cadence.api.schemas import (
     PaperTradingSessionRead,
     SessionBenchmarkChangeRequest,
     SessionCapitalIncreaseRequest,
+    SessionModelChangeRequest,
     SessionRunListResponse,
     SessionRunRead,
     SessionScopeChangeRequest,
@@ -44,6 +47,7 @@ from cadence.api.schemas import (
     SessionValueHistoryResponse,
     SessionValueSnapshotRead,
 )
+from cadence.bot_orchestrator import service as orchestrator_service
 from cadence.broker import ConnectionError as BrokerConnectionError
 from cadence.broker.base import Broker
 from cadence.database import get_db
@@ -51,6 +55,7 @@ from cadence.paper_trading import service
 from cadence.paper_trading.constants import (
     AI_MODEL_DISPLAY_NAMES,
     BENCHMARK_DISPLAY_NAMES,
+    RETIRED_AI_MODELS,
     AIModel,
     Benchmark,
     SessionStatus,
@@ -59,6 +64,8 @@ from cadence.paper_trading.errors import (
     InvalidAssetScopeError,
     InvalidBenchmarkError,
     InvalidCapitalChangeError,
+    InvalidModelError,
+    SessionArchivedError,
     SessionNotArchivableError,
     SessionNotFoundError,
 )
@@ -399,9 +406,68 @@ def list_benchmarks() -> list[BenchmarkCatalogEntry]:
 def list_models() -> list[ModelCatalogEntry]:
     """Return the fixed AI model catalog as ``[{id, name}]``."""
     return [
-        ModelCatalogEntry(id=member.value, name=AI_MODEL_DISPLAY_NAMES[member])
+        ModelCatalogEntry(
+            id=member.value,
+            name=AI_MODEL_DISPLAY_NAMES[member],
+            retired=member in RETIRED_AI_MODELS,
+        )
         for member in AIModel
     ]
+
+
+@router.post("/models/migrate", response_model=ModelMigrateResponse)
+def migrate_models(
+    payload: ModelMigrateRequest, db: DbSession, account: CurrentAccount
+) -> ModelMigrateResponse:
+    """Move all of the caller's active sessions and orchestrators between models (422 if invalid)."""
+    owner_ids = {account.user_id}
+    try:
+        ids = service.migrate_session_models(
+            db,
+            from_model=payload.from_model,
+            to_model=payload.to_model,
+            owner_ids=owner_ids,
+            commit=False,
+        )
+        orchestrator_ids = orchestrator_service.migrate_orchestrator_models(
+            db,
+            from_model=payload.from_model,
+            to_model=payload.to_model,
+            owner_ids=owner_ids,
+        )
+    except InvalidModelError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    db.commit()
+    return ModelMigrateResponse(
+        migrated_session_ids=ids, migrated_orchestrator_ids=orchestrator_ids
+    )
+
+
+@router.put(
+    "/sessions/{session_id}/model",
+    response_model=PaperTradingSessionRead,
+    dependencies=[ActSession],
+)
+def change_session_model(
+    session_id: uuid.UUID,
+    payload: SessionModelChangeRequest,
+    db: DbSession,
+    broker: SessionReadBrokerDep,
+) -> PaperTradingSessionRead:
+    """Switch a session's AI model (404 unknown, 422 invalid/retired, 409 archived)."""
+    try:
+        row = service.change_session_model(db, session_id=session_id, model=payload.model)
+    except SessionNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except SessionArchivedError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except InvalidModelError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    return _session_read(db, broker, row)
 
 
 @router.put(

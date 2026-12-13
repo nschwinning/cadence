@@ -13,6 +13,7 @@ from cadence.credentials import models as _credentials_models  # noqa: F401
 from cadence.database import Base
 from cadence.orders import models as _orders_models  # noqa: F401
 from cadence.paper_trading import models as _paper_trading_models  # noqa: F401
+from cadence.platform_settings import models as _platform_settings_models  # noqa: F401
 from cadence.portfolios import models as _portfolios_models  # noqa: F401
 from cadence.price_history import models as _price_history_models  # noqa: F401
 from cadence.price_ml import models as _price_ml_models  # noqa: F401

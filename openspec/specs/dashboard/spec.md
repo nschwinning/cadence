@@ -131,12 +131,27 @@ The overview SHALL define aggregate performance across a set of sessions as mone
 
 ### Requirement: Automation summary in the overview
 
-The overview SHALL include an automation summary describing the health of the AI run automation: the most recent rebalance run with its status and time, whether a run is currently in flight, the count of failed runs within the selected range, and the approximate next scheduled run derived from the fixed daily rebalance cron times. The next-run approximation SHALL be presented as approximate and MAY ignore market holidays.
+The overview SHALL include an automation summary describing the health of the AI run automation: the most recent rebalance run with its status and time, whether a run is currently in flight, the count of failed runs within the selected range, and the approximate next scheduled run derived from the fixed daily rebalance cron times. The next-run approximation SHALL be presented as approximate and MAY ignore market holidays. The summary SHALL also list the **failing sessions** — active sessions whose most recent rebalance run failed — each with its id, display name, model, whether that model is retired, the run's error and its time; and the **sessions on retired models** — active sessions whose model is retired — each with its id, display name and model. Both lists SHALL be independent of the dashboard range.
 
 #### Scenario: Automation health reported
 
 - **WHEN** the overview is requested
 - **THEN** it SHALL report the latest rebalance run's status and time, whether a run is in flight, the failed-run count within the range, and an approximate next run time
+
+#### Scenario: Failing session listed with its error
+
+- **WHEN** an active session's latest rebalance run failed because its model was rejected by the provider
+- **THEN** the summary SHALL list that session with its model and the run's error
+
+#### Scenario: Recovered session not listed
+
+- **WHEN** an active session's earlier run failed but its most recent rebalance run succeeded
+- **THEN** the summary SHALL NOT list it as failing
+
+#### Scenario: Retired-model sessions listed
+
+- **WHEN** two active sessions use a retired model
+- **THEN** the summary SHALL list both with their model, and SHALL NOT list sessions on non-retired models
 
 ### Requirement: Recent activity in the overview
 
@@ -314,3 +329,50 @@ message. The summary SHALL be independent of the dashboard range.
 
 - **WHEN** one bot has failed its last two ticks
 - **THEN** the summary SHALL list that bot with two consecutive failures and its error
+
+### Requirement: Overview degrades when the broker is unreachable
+
+When the brokerage cannot be reached, the overview SHALL still respond within a bounded time instead of waiting on repeated brokerage timeouts. It SHALL value each session from its latest end-of-day snapshot (falling back to its cost basis when it has no snapshot) rather than live prices, and SHALL report `broker_reachable` as false so clients can label the figures as last-known. When the brokerage is reachable `broker_reachable` SHALL be true and valuation SHALL be unchanged.
+
+#### Scenario: Outage degrades instead of hanging
+
+- **WHEN** the overview is requested while the brokerage is unreachable
+- **THEN** the system SHALL respond promptly with snapshot-based values and `broker_reachable` false
+
+#### Scenario: Normal operation unchanged
+
+- **WHEN** the brokerage is reachable
+- **THEN** the overview SHALL report `broker_reachable` true with live valuation exactly as before
+
+### Requirement: Recommender model health in the overview
+
+For an administrator caller, the overview's automation/health data SHALL report whether the effective recommender model is retired, together with the model id, so the Health section can warn that platform AI features (recommendation runs without a chosen model, universe evaluation, bot summaries) will fail until it is changed. Non-administrators SHALL receive no recommender-model information (the field SHALL be absent or null) and SHALL be unaffected by the condition.
+
+#### Scenario: Retired recommender model reported to an admin
+
+- **WHEN** an administrator loads the overview while the effective recommender model is retired
+- **THEN** the health data SHALL include that model id flagged retired
+
+#### Scenario: Healthy recommender model
+
+- **WHEN** the effective recommender model is not retired
+- **THEN** the health data SHALL report no recommender-model problem
+
+#### Scenario: Non-admin sees nothing
+
+- **WHEN** a non-administrator loads the overview
+- **THEN** no recommender-model information SHALL be included
+
+### Requirement: Retired-model orchestrators in the overview
+
+The overview's retired-model list SHALL include non-archived bot orchestrators, within the caller's owner scope, whose model is retired, each identified by name and model and marked as an orchestrator, alongside the portfolios already listed, so one list drives the migration action for both kinds.
+
+#### Scenario: Orchestrator on a retired model listed
+
+- **WHEN** the caller has an active orchestrator on a retired model
+- **THEN** the retired-model list SHALL include it, marked as an orchestrator, with its model
+
+#### Scenario: Migrated orchestrator drops off
+
+- **WHEN** that orchestrator has been migrated to a non-retired model
+- **THEN** the next overview SHALL no longer list it

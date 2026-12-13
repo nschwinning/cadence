@@ -573,7 +573,13 @@ function KpiRow({ sessionId }: { sessionId: string }) {
 type PositionSort = 'ticker' | 'opened';
 
 function PositionsPanel({ sessionId }: { sessionId: string }) {
-  const { data: bot, isPending, isError } = useBotSession(sessionId);
+  const {
+    data: bot,
+    isPending,
+    isError,
+    error,
+    refetch,
+  } = useBotSession(sessionId);
   const [sort, setSort] = useState<PositionSort>('ticker');
   const positions = bot?.positions ?? [];
   // Default: ascending ticker (matching the deterministic tick entry order);
@@ -602,6 +608,8 @@ function PositionsPanel({ sessionId }: { sessionId: string }) {
       count={positions.length}
       isPending={isPending}
       isError={isError}
+      error={error}
+      onRetry={() => void refetch()}
       isEmpty={positions.length === 0}
       emptyText="No open positions — the bot is holding cash."
       actions={sortControl}
@@ -650,7 +658,7 @@ function PositionsPanel({ sessionId }: { sessionId: string }) {
 
 function TradesPanel({ sessionId }: { sessionId: string }) {
   const [page, setPage] = useState(0);
-  const { data, isPending, isError } = useBotTrades(sessionId, {
+  const { data, isPending, isError, error, refetch } = useBotTrades(sessionId, {
     offset: page * BOT_TRADES_PAGE_SIZE,
   });
   const trades = data?.items ?? [];
@@ -664,6 +672,8 @@ function TradesPanel({ sessionId }: { sessionId: string }) {
       count={data?.total}
       isPending={isPending}
       isError={isError}
+      error={error}
+      onRetry={() => void refetch()}
       isEmpty={total === 0}
       emptyText="No trades recorded yet."
     >
@@ -888,7 +898,7 @@ function SummaryNarrative({ narrative }: { narrative: string }) {
 function SessionSummary({ sessionId }: { sessionId: string }) {
   const { data: bot } = useBotSession(sessionId);
   const isStopped = bot?.status === 'stopped';
-  const { data, isPending, isError } = useBotSummary(sessionId, isStopped);
+  const { data, isPending, isError, error, refetch } = useBotSummary(sessionId, isStopped);
 
   if (!bot || !isStopped) return null;
 
@@ -899,6 +909,8 @@ function SessionSummary({ sessionId }: { sessionId: string }) {
       title="Session summary"
       isPending={isPending}
       isError={isError}
+      error={error}
+      onRetry={() => void refetch()}
       isEmpty={!data}
       emptyText="No summary available."
     >

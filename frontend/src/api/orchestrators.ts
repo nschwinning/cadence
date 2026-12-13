@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { apiClient } from './client';
 import { invalidateBotDependents } from './bots';
+import { dashboardKeys } from './dashboard';
 import type {
   BotOrchestrator,
   BotOrchestratorCreateRequest,
@@ -163,6 +164,30 @@ export function useStartOrchestratorRun() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: orchestratorKeys.all });
       invalidateBotDependents(queryClient);
+    },
+  });
+}
+
+/** Point an orchestrator at another (non-retired) catalog model. */
+export async function changeOrchestratorModel(
+  id: string,
+  model: string,
+): Promise<BotOrchestrator> {
+  const { data } = await apiClient.put<BotOrchestrator>(
+    `${BASE}/${encodeURIComponent(id)}/model`,
+    { model },
+  );
+  return data;
+}
+
+/** Change an orchestrator's model; refreshes orchestrator views and dashboard health. */
+export function useChangeOrchestratorModel(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation<BotOrchestrator, unknown, string>({
+    mutationFn: (model: string) => changeOrchestratorModel(id, model),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: orchestratorKeys.all });
+      queryClient.invalidateQueries({ queryKey: dashboardKeys.all });
     },
   });
 }

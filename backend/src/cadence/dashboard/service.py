@@ -14,10 +14,12 @@ an empty database (zeros and empty lists, never an error).
 
 from __future__ import annotations
 
+import logging
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from typing import Literal
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import String, cast, func, select
@@ -31,6 +33,7 @@ from cadence.assets.category import AssetCategory
 from cadence.assets.models import Asset
 from cadence.assets.sector import Sector
 from cadence.broker.base import Broker
+from cadence.broker.base import ConnectionError as BrokerConnectionError
 from cadence.config import settings
 from cadence.dashboard.constants import (
     PERFORMERS_LIMIT,
@@ -50,6 +53,7 @@ from cadence.paper_trading.constants import (
     Benchmark,
     SessionStatus,
     benchmark_display_name,
+    is_retired_model,
 )
 from cadence.paper_trading.models import PaperTrade, PaperTradingSession
 from cadence.portfolios import service as portfolios_service
@@ -61,6 +65,8 @@ from cadence.recommendations.composition import (
 
 # US/Eastern — the timezone of the fixed rebalance cron slots used to
 # approximate the automation panel's next scheduled run.
+logger = logging.getLogger(__name__)
+
 _EASTERN = ZoneInfo("America/New_York")
 
 # Upper bound on sessions pulled into the overview; comfortably above any real
@@ -334,6 +340,35 @@ class AutomationRun:
 
 
 @dataclass(frozen=True)
+class FailingSession:
+    """An active AI session whose most recent rebalance run failed."""
+
+    id: uuid.UUID
+    display_name: str
+    model: str
+    model_retired: bool
+    error: str | None
+    failed_at: datetime
+
+
+@dataclass(frozen=True)
+class RetiredModelSession:
+    """An active AI session or non-archived orchestrator still on a retired model."""
+
+    id: uuid.UUID
+    display_name: str
+    model: str
+    kind: str = "portfolio"
+
+
+@dataclass(frozen=True)
+class RetiredRecommenderModel:
+    """The platform recommender model is retired (admin-only health signal)."""
+
+    model: str
+
+
+@dataclass(frozen=True)
 class AutomationSummary:
     """Health of the AI rebalance automation, scoped to the selected range.
 
@@ -346,6 +381,9 @@ class AutomationSummary:
     failed_in_range: int
     next_run_approx: datetime
     next_run_is_approximate: bool
+    failing_sessions: list[FailingSession] = field(default_factory=list)
+    retired_model_sessions: list[RetiredModelSession] = field(default_factory=list)
+    recommender_model_retired: RetiredRecommenderModel | None = None
 
 
 @dataclass(frozen=True)
@@ -469,6 +507,7 @@ class DashboardOverview:
     benchmark_series: list[BenchmarkOverlaySeries]
     market_open: bool
     tick_health: TickHealth
+    broker_reachable: bool = True
 
 
 def _range_start_datetime(start_date: date | None) -> datetime | None:
@@ -506,6 +545,32 @@ def _range_fees(
     return crypto_notional * settings.CRYPTO_FEE_PCT
 
 
+class _UnreachableBroker:
+    """Stand-in broker whose every call fails as an outage, so valuation never waits."""
+
+    def __getattr__(self, name: str) -> Callable[..., Any]:
+        def unreachable(*_args: Any, **_kwargs: Any) -> Any:
+            raise BrokerConnectionError("Broker unreachable.")
+
+        return unreachable
+
+
+def _probe_broker(broker: Broker) -> tuple[bool, bool]:
+    """``(reachable, market_open)`` from one clock call.
+
+    Only a connection failure counts as unreachable; any other clock error keeps the
+    valuation layer's assume-open behaviour and the broker is treated as reachable.
+    """
+    try:
+        return True, bool(broker.is_market_open())
+    except BrokerConnectionError as exc:
+        logger.warning("dashboard: broker unreachable, using snapshot values: %s", exc)
+        return False, True
+    except Exception as exc:  # noqa: BLE001 - clock is best-effort
+        logger.warning("dashboard: market-clock check failed, assuming open: %s", exc)
+        return True, True
+
+
 def _session_performance(
     session: Session,
     *,
@@ -514,17 +579,26 @@ def _session_performance(
     start_date: date | None,
     start_dt: datetime | None,
     today: date,
+    broker_reachable: bool = True,
 ) -> SessionPerformance:
-    """Build one active session's range-scoped performance data."""
+    """Build one active session's range-scoped performance data.
+
+    With the brokerage unreachable the session is valued from its latest end-of-day
+    snapshot (its cost basis before any snapshot) instead of live prices.
+    """
     history = paper_trading_service.list_value_history(
         session, session_id=session_row.id
     )
     allocated = session_row.allocated_capital
 
     kpis = paper_trading_service.session_kpis(
-        session, session_id=session_row.id, broker=broker
+        session,
+        session_id=session_row.id,
+        broker=broker if broker_reachable else _UnreachableBroker(),
     )
     current_value = kpis.current_value
+    if not broker_reachable and history:
+        current_value = history[-1].snapshot.total_value
 
     # Contributions drive the live value-band tiles and the client-side benchmark
     # overlay: the opening capital plus any later capital increases. The baseline is
@@ -651,6 +725,7 @@ def _automation_summary(
     start_dt: datetime | None,
     now: datetime,
     owner_ids: set[uuid.UUID] | None = None,
+    include_recommender_health: bool = False,
 ) -> AutomationSummary:
     """Summarize the AI rebalance automation's health over the range."""
     latest_runs = ai_portfolio_service.list_ai_runs(
@@ -689,7 +764,100 @@ def _automation_summary(
         failed_in_range=failed_in_range,
         next_run_approx=_next_rebalance_run(now),
         next_run_is_approximate=True,
+        failing_sessions=_failing_sessions(session, active_sessions),
+        retired_model_sessions=[
+            RetiredModelSession(
+                id=row.id,
+                display_name=row.portfolio_name or row.strategy_key,
+                model=row.model,
+            )
+            for row in active_sessions
+            if is_retired_model(row.model)
+        ]
+        + _retired_model_orchestrators(session, owner_ids),
+        recommender_model_retired=(
+            _retired_recommender_model(session) if include_recommender_health else None
+        ),
     )
+
+
+def _retired_model_orchestrators(
+    session: Session, owner_ids: set[uuid.UUID] | None
+) -> list[RetiredModelSession]:
+    """Non-archived orchestrators in scope whose model is retired."""
+    from cadence.bot_orchestrator.constants import OrchestratorStatus
+    from cadence.bot_orchestrator.models import BotOrchestrator
+
+    stmt = (
+        select(BotOrchestrator)
+        .where(BotOrchestrator.status != OrchestratorStatus.ARCHIVED.value)
+        .order_by(BotOrchestrator.created_at)
+    )
+    if owner_ids is not None:
+        stmt = stmt.where(BotOrchestrator.owner_user_id.in_(owner_ids))
+    return [
+        RetiredModelSession(
+            id=row.id, display_name=row.label, model=row.model, kind="orchestrator"
+        )
+        for row in session.execute(stmt).scalars()
+        if is_retired_model(row.model)
+    ]
+
+
+def _retired_recommender_model(session: Session) -> RetiredRecommenderModel | None:
+    from cadence.platform_settings.service import resolve_recommender_model
+
+    resolved = resolve_recommender_model(session)
+    return RetiredRecommenderModel(model=resolved.model) if resolved.retired else None
+
+
+def _failing_sessions(
+    session: Session, active_sessions: list[PaperTradingSession]
+) -> list[FailingSession]:
+    """Active sessions whose latest rebalance run failed (range-independent)."""
+    if not active_sessions:
+        return []
+    by_id = {row.id: row for row in active_sessions}
+    latest_per_session = (
+        select(
+            AIPortfolioEvent.session_id,
+            func.max(AIPortfolioEvent.created_at).label("latest"),
+        )
+        .where(
+            AIPortfolioEvent.event_type == EventType.REBALANCE.value,
+            AIPortfolioEvent.session_id.in_(by_id),
+        )
+        .group_by(AIPortfolioEvent.session_id)
+        .subquery()
+    )
+    events = (
+        session.execute(
+            select(AIPortfolioEvent).join(
+                latest_per_session,
+                (AIPortfolioEvent.session_id == latest_per_session.c.session_id)
+                & (AIPortfolioEvent.created_at == latest_per_session.c.latest),
+            )
+            .where(AIPortfolioEvent.event_type == EventType.REBALANCE.value)
+        )
+        .scalars()
+        .all()
+    )
+    failing = [
+        FailingSession(
+            id=row.id,
+            display_name=row.portfolio_name or row.strategy_key,
+            model=row.model,
+            model_retired=is_retired_model(row.model),
+            error=event.error,
+            failed_at=event.created_at,
+        )
+        for event in events
+        if event.status == EventStatus.FAILED.value
+        and event.session_id is not None
+        and (row := by_id.get(event.session_id)) is not None
+    ]
+    failing.sort(key=lambda f: (f.failed_at, str(f.id)), reverse=True)
+    return failing
 
 
 def _recent_activity(
@@ -941,6 +1109,7 @@ def get_dashboard_overview(
     today: date | None = None,
     now: datetime | None = None,
     owner_ids: set[uuid.UUID] | None = None,
+    include_recommender_health: bool = False,
 ) -> DashboardOverview:
     """Compute the range-scoped overview over the active paper-trading sessions.
 
@@ -953,6 +1122,9 @@ def get_dashboard_overview(
     now = now or datetime.now(tz=UTC)
     start_date = resolve_range_start(range_, today=today)
     start_dt = _range_start_datetime(start_date)
+    # One clock call tells us both whether the equity market is open (the badge) and
+    # whether the brokerage is reachable at all (else value from snapshots).
+    broker_reachable, market_open = _probe_broker(broker)
 
     active_sessions = paper_trading_service.list_sessions(
         session, status=SessionStatus.ACTIVE, limit=_OVERVIEW_SESSION_LIMIT, owner_ids=owner_ids
@@ -965,6 +1137,7 @@ def get_dashboard_overview(
             start_date=start_date,
             start_dt=start_dt,
             today=today,
+            broker_reachable=broker_reachable,
         )
         for row in active_sessions
     ]
@@ -1013,10 +1186,6 @@ def get_dashboard_overview(
     ]
     overlay_floor = min([*session_point_dates, *contribution_dates], default=None)
 
-    # Reuse the valuation layer's fault-tolerant clock check so the badge stays
-    # consistent with how equities are actually priced: both default to "open" when
-    # the broker clock is unreachable.
-    market_open = paper_trading_service._market_is_open(broker)
     return DashboardOverview(
         range=range_,
         sessions=sessions,
@@ -1026,6 +1195,7 @@ def get_dashboard_overview(
             start_dt=start_dt,
             now=now,
             owner_ids=owner_ids,
+            include_recommender_health=include_recommender_health,
         ),
         recent_activity=_recent_activity(
             session, start_dt=start_dt, label_map=label_map, owner_ids=owner_ids
@@ -1037,6 +1207,7 @@ def get_dashboard_overview(
         benchmark_series=_benchmark_overlays(session, floor=overlay_floor),
         market_open=market_open,
         tick_health=_tick_health(session, market_open=market_open, now=now),
+        broker_reachable=broker_reachable,
     )
 
 

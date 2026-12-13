@@ -4,6 +4,7 @@ import { useDashboardAiCosts, useDashboardOverview } from '../../api/dashboard';
 import type { DashboardRange } from '../../types/api';
 import { AiCostBreakdown } from '../../components/dashboard/AiCostBreakdown';
 import { AccountStateTile } from '../../components/dashboard/AccountStateTile';
+import { QueryErrorState } from '../../components/QueryErrorState';
 import { HealthSection } from '../../components/dashboard/HealthSection';
 import { RangeSelector } from './RangeSelector';
 import { ValueTiles, PerformanceTiles } from './HeroTiles';
@@ -119,7 +120,7 @@ function ScopeBand({
 
 export function DashboardPage() {
   const [range, setRange] = useState<DashboardRange>('1M');
-  const { data, isPending, isError, isPlaceholderData } =
+  const { data, isPending, isError, isPlaceholderData, error, refetch, isFetching } =
     useDashboardOverview(range);
   // All-time + range-independent, so a separate fetch from the overview.
   const { data: aiCosts } = useDashboardAiCosts();
@@ -180,19 +181,25 @@ export function DashboardPage() {
       )}
 
       {isError && (
-        <div
-          role="alert"
-          className="max-w-md rounded-lg border border-red-300 bg-red-50 p-4 text-red-800"
-        >
-          <p className="font-semibold">Overview unavailable</p>
-          <p className="mt-1 text-sm">
-            The dashboard overview could not be loaded. Please try again later.
-          </p>
-        </div>
+        <QueryErrorState
+          title="Overview unavailable"
+          error={error}
+          onRetry={() => void refetch()}
+          retrying={isFetching}
+        />
       )}
 
       {!isPending && !isError && data && (
         <div className="flex flex-col gap-6">
+          {!data.broker_reachable && (
+            <p
+              role="alert"
+              data-testid="broker-unreachable-banner"
+              className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-medium text-amber-900"
+            >
+              Broker unreachable — showing last known values
+            </p>
+          )}
           {sessions.length === 0 && (
             <p className="text-slate-500">
               No active paper-trading sessions. Start one to see performance here.
@@ -210,7 +217,7 @@ export function DashboardPage() {
             {/* Stretched rows: both cards share the taller one's height. */}
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
               <AccountStateTile />
-              <HealthSection tickHealth={data.tick_health} />
+              <HealthSection tickHealth={data.tick_health} automation={data.automation} />
             </div>
           </ScopeBand>
 

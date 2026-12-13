@@ -492,6 +492,23 @@ export interface BenchmarkCatalogEntry {
 export interface ModelCatalogEntry {
   id: string;
   name: string;
+  /** Retired by the provider: shown but not selectable, and sessions on it must migrate. */
+  retired: boolean;
+}
+
+/** Result of migrating every session and orchestrator off one model. */
+export interface ModelMigrateResponse {
+  migrated_session_ids: string[];
+  migrated_orchestrator_ids?: string[];
+}
+
+/** Admin platform settings: the effective recommender model and the model catalog. */
+export interface AdminSettings {
+  recommender_model: string;
+  /** `setting` = chosen by an admin in the app; `env` = the deployment default. */
+  recommender_model_source: 'setting' | 'env';
+  recommender_model_retired: boolean;
+  models: ModelCatalogEntry[];
 }
 
 /** A list of paper-trading sessions plus the matching total. */
@@ -1112,6 +1129,31 @@ export interface DashboardAutomationSummary {
   failed_in_range: number;
   next_run_approx: string; // ISO datetime
   next_run_is_approximate: boolean;
+  /** Active sessions whose latest rebalance run failed (range-independent). */
+  failing_sessions: DashboardFailingSession[];
+  /** Active sessions still on a retired model (range-independent). */
+  retired_model_sessions: DashboardRetiredModelSession[];
+  /** Admins only: the effective recommender model, when it is retired. */
+  recommender_model_retired?: { model: string } | null;
+}
+
+/** An active AI session whose most recent rebalance run failed. */
+export interface DashboardFailingSession {
+  id: string;
+  display_name: string;
+  model: string;
+  model_retired: boolean;
+  error: string | null;
+  failed_at: string; // ISO datetime
+}
+
+/** An active AI session or orchestrator still configured with a retired model. */
+export interface DashboardRetiredModelSession {
+  id: string;
+  display_name: string;
+  model: string;
+  /** Absent means a portfolio. */
+  kind?: 'portfolio' | 'orchestrator';
 }
 
 /** One AI run in the recent-activity feed. */
@@ -1182,6 +1224,8 @@ export interface DashboardOverview {
   market_open: boolean;
   /** Strategy-bot tick health (range-independent). */
   tick_health: DashboardTickHealth;
+  /** False when the brokerage could not be reached: values are last-known snapshots. */
+  broker_reachable: boolean;
 }
 
 /** A bot session whose latest tick processing failed. */

@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from cadence.agents import build_agent, run_config_for
 from cadence.config import settings
+from cadence.platform_settings.service import get_recommender_model
 from cadence.strategy_bots.errors import BotSummaryUnavailableError
 
 if TYPE_CHECKING:
@@ -156,8 +157,8 @@ class OpenAIBotSessionSummaryAgent:
     """Production :class:`BotSessionSummaryAgent` backed by ``openai-agents``.
 
     Builds a tool-less structured-output agent and runs it once under a timeout.
-    Reuses ``settings.RECOMMENDER_MODEL`` / ``RECOMMENDER_AGENT_TIMEOUT_SECONDS``
-    (no dedicated config keys yet). A timeout or SDK failure is surfaced as
+    Runs on the effective recommender model (see ``platform_settings``) with
+    ``RECOMMENDER_AGENT_TIMEOUT_SECONDS``. A timeout or SDK failure is surfaced as
     :class:`BotSummaryUnavailableError` so the caller leaves the narrative absent.
     """
 
@@ -196,4 +197,4 @@ class OpenAIBotSessionSummaryAgent:
 
 def get_bot_summary_model() -> str | None:
     """Return the model id used for summaries (for persisting on the row)."""
-    return settings.RECOMMENDER_MODEL
+    return get_recommender_model()

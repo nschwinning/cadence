@@ -13,6 +13,8 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import logging
+import threading
+import time
 from datetime import date, datetime
 from typing import Any, Protocol, cast
 from urllib.parse import quote
@@ -41,6 +43,36 @@ logger = logging.getLogger(__name__)
 PAPER_BASE_URL = "https://paper-api.alpaca.markets"
 LIVE_BASE_URL = "https://api.alpaca.markets"
 DATA_BASE_URL = "https://data.alpaca.markets"
+
+
+#: Connect/read timeouts for brokerage HTTP calls (a dead endpoint fails in seconds).
+REQUEST_TIMEOUT: tuple[float, float] = (5.0, 30.0)
+#: How long after a connection failure further calls to the same endpoint fail fast.
+OUTAGE_COOLDOWN_SECONDS = 30.0
+
+_outage_lock = threading.Lock()
+_unreachable_until: dict[str, float] = {}
+
+
+def reset_outage_state() -> None:
+    """Forget every recorded outage (tests and recovery)."""
+    with _outage_lock:
+        _unreachable_until.clear()
+
+
+def _outage_open(base_url: str) -> bool:
+    with _outage_lock:
+        return _unreachable_until.get(base_url, 0.0) > time.monotonic()
+
+
+def _record_outage(base_url: str) -> None:
+    with _outage_lock:
+        _unreachable_until[base_url] = time.monotonic() + OUTAGE_COOLDOWN_SECONDS
+
+
+def _clear_outage(base_url: str) -> None:
+    with _outage_lock:
+        _unreachable_until.pop(base_url, None)
 
 
 def _parse_iso(value: str | None) -> datetime | None:
@@ -140,7 +172,12 @@ class AlpacaBroker:
         body. Typed as ``Any`` because the shape is endpoint-specific; each caller
         reads the fields it expects.
         """
-        url = f"{base_url or self._base_url}{endpoint}"
+        root = base_url or self._base_url
+        url = f"{root}{endpoint}"
+        if _outage_open(root):
+            raise ConnectionError(
+                "Alpaca unreachable (recent connection failure); not retrying yet."
+            )
         try:
             response = self._session.request(
                 method,
@@ -148,8 +185,9 @@ class AlpacaBroker:
                 headers=self._headers,
                 params=params,
                 json=json,
-                timeout=30,
+                timeout=REQUEST_TIMEOUT,
             )
+            _clear_outage(root)
             response.raise_for_status()
             if response.text:
                 return response.json()
@@ -160,6 +198,8 @@ class AlpacaBroker:
                 error_msg = exc.response.json().get("message", str(exc))
             raise OrderError(f"Alpaca API error: {error_msg}") from exc
         except requests.exceptions.RequestException as exc:
+            if isinstance(exc, requests.exceptions.ConnectionError):
+                _record_outage(root)
             raise ConnectionError(f"Alpaca connection error: {exc}") from exc
 
     # Account mode --------------------------------------------------------

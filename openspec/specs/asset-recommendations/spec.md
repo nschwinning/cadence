@@ -144,7 +144,8 @@ The run SHALL stop adding once the requested count of watchlist assets is reache
 
 A recommendation-run request (universe or watchlist target) MAY specify the AI
 `model` to run on, chosen from the shared AI model catalog. When the request omits
-a model, the system SHALL use the configured default recommender model. A request
+a model, the system SHALL use the effective recommender model (the administrator-set
+platform setting, falling back to the environment-configured default). A request
 naming a model that is not in the catalog SHALL be rejected (422) without creating
 a run. The system SHALL persist the resolved model on the run, SHALL execute the
 run on that model, and SHALL report it on the run's status so every run records
@@ -161,8 +162,14 @@ universe (asset) recommender and the watchlist recommender, which share one agen
 #### Scenario: Run defaults to the configured model
 
 - **WHEN** a client queues a recommendation run without specifying a model
-- **THEN** the system SHALL resolve the run's model to the configured default
-  recommender model and report it on the run's status
+- **THEN** the system SHALL resolve the run's model to the effective recommender
+  model and report it on the run's status
+
+#### Scenario: Administrator-changed default applies to new runs
+
+- **WHEN** an administrator has changed the recommender model and a client then queues
+  a run without a model
+- **THEN** the run's model SHALL be the administrator's choice, not the environment value
 
 #### Scenario: Unknown model is rejected
 

@@ -29,6 +29,7 @@ from cadence.api.schemas import (
     OrchestratorRunListResponse,
     OrchestratorRunRead,
     OrchestratorRunSummaryRead,
+    SessionModelChangeRequest,
     SkippedOwnerRead,
 )
 from cadence.bot_orchestrator import costs, runs, service
@@ -39,6 +40,7 @@ from cadence.bot_orchestrator.background import (
 from cadence.bot_orchestrator.constants import OrchestratorTrigger
 from cadence.bot_orchestrator.errors import (
     InvalidOrchestratorConfigError,
+    OrchestratorArchivedError,
     OrchestratorNotActiveError,
     OrchestratorNotArchivableError,
     OrchestratorNotFoundError,
@@ -52,6 +54,7 @@ from cadence.credentials.constants import provider_for_model
 from cadence.credentials.errors import MissingKeysError
 from cadence.credentials.jobs import OwnerJobs
 from cadence.database import get_db
+from cadence.paper_trading.errors import InvalidModelError
 from cadence.strategy_bots import presets
 from cadence.strategy_bots import service as bot_service
 from cadence.strategy_bots.errors import UnknownPresetError
@@ -291,6 +294,28 @@ def archive_orchestrator(
     except OrchestratorNotArchivableError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    return _detail(db, orchestrator)
+
+
+@router.put(
+    "/{orchestrator_id}/model",
+    response_model=BotOrchestratorDetailRead,
+    dependencies=[ActOrchestrator],
+)
+def change_orchestrator_model(
+    orchestrator_id: uuid.UUID, payload: SessionModelChangeRequest, db: DbSession
+) -> BotOrchestratorDetailRead:
+    """Switch an orchestrator's AI model (404 unknown, 422 invalid/retired, 409 archived)."""
+    try:
+        orchestrator = service.change_orchestrator_model(db, orchestrator_id, payload.model)
+    except OrchestratorNotFoundError as exc:
+        raise _not_found(exc) from exc
+    except OrchestratorArchivedError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except InvalidModelError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
         ) from exc
     return _detail(db, orchestrator)
 

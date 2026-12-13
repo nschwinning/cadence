@@ -13,6 +13,7 @@ from cadence.assets.category import AssetMembership, AssetScope
 from cadence.config import settings
 from cadence.dashboard.constants import DashboardRange
 from cadence.paper_trading.constants import (
+    RETIRED_AI_MODELS,
     AIModel,
     Benchmark,
     RebalanceCadence,
@@ -900,10 +901,31 @@ class BenchmarkCatalogEntry(BaseModel):
 
 
 class ModelCatalogEntry(BaseModel):
-    """One selectable AI model: its stable id and display name."""
+    """One AI model: its stable id, display name and whether it is retired."""
 
     id: str
     name: str
+    retired: bool = False
+
+
+class SessionModelChangeRequest(BaseModel):
+    """Request body for changing a session's AI model."""
+
+    model: str = Field(..., description="A non-retired model id from the catalog")
+
+
+class ModelMigrateRequest(BaseModel):
+    """Request body for moving every active session of the caller between models."""
+
+    from_model: str = Field(..., description="Model the sessions currently use")
+    to_model: str = Field(..., description="A non-retired catalog model to move to")
+
+
+class ModelMigrateResponse(BaseModel):
+    """Which sessions a bulk model migration moved."""
+
+    migrated_session_ids: list[uuid.UUID]
+    migrated_orchestrator_ids: list[uuid.UUID] = Field(default_factory=list)
 
 
 class AIBenchmarkIngestResponse(BaseModel):
@@ -988,7 +1010,7 @@ class AIPortfolioBuildRequest(BaseModel):
         default=None,
         description="AI model the session's runs execute on (a model-catalog id), "
         "frozen on the session. Defaults to the configured default model. A value "
-        "outside the catalog is rejected (422).",
+        "outside the catalog, or a retired model, is rejected (422).",
     )
     use_technical_indicators: bool = Field(
         default=False,
@@ -1112,6 +1134,14 @@ class AIPortfolioBuildRequest(BaseModel):
         except ValueError as exc:
             allowed = ", ".join(scope.value for scope in AssetScope)
             raise ValueError(f"asset_types must be one of: {allowed}") from exc
+
+    @field_validator("model")
+    @classmethod
+    def _reject_retired_model(cls, value: AIModel | None) -> AIModel | None:
+        """A retired model cannot be chosen for a new build (→ 422)."""
+        if value is not None and value in RETIRED_AI_MODELS:
+            raise ValueError(f"model {value.value!r} is retired; choose another model")
+        return value
 
     @model_validator(mode="after")
     def _default_stop_loss_pct(self) -> AIPortfolioBuildRequest:
@@ -1411,6 +1441,38 @@ class DashboardAutomationRun(BaseModel):
     session_id: uuid.UUID | None = None
 
 
+class DashboardFailingSession(BaseModel):
+    """An active AI session whose most recent rebalance run failed."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    display_name: str
+    model: str
+    model_retired: bool
+    error: str | None = None
+    failed_at: datetime
+
+
+class DashboardRetiredModelSession(BaseModel):
+    """An active AI session still configured with a retired model."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    display_name: str
+    model: str
+    kind: Literal["portfolio", "orchestrator"] = "portfolio"
+
+
+class DashboardRetiredRecommenderModel(BaseModel):
+    """The platform recommender model is retired (admins only)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    model: str
+
+
 class DashboardAutomationSummary(BaseModel):
     """Health of the AI rebalance automation, scoped to the selected range."""
 
@@ -1421,6 +1483,11 @@ class DashboardAutomationSummary(BaseModel):
     failed_in_range: int
     next_run_approx: datetime
     next_run_is_approximate: bool
+    failing_sessions: list[DashboardFailingSession] = Field(default_factory=list)
+    retired_model_sessions: list[DashboardRetiredModelSession] = Field(
+        default_factory=list
+    )
+    recommender_model_retired: DashboardRetiredRecommenderModel | None = None
 
 
 class DashboardActivityEntry(BaseModel):
@@ -1546,6 +1613,7 @@ class DashboardOverview(BaseModel):
     benchmark_series: list[DashboardBenchmarkSeries]
     market_open: bool
     tick_health: DashboardTickHealth
+    broker_reachable: bool = True
 
 
 # --- Dashboard AI cost per portfolio (all-time, range-independent) ------------
@@ -1773,6 +1841,21 @@ class AdminFlattenResponse(BaseModel):
     """Outcomes of a flatten or restore action, one per targeted symbol."""
 
     outcomes: list[AdminFlattenOutcomeRead]
+
+
+class AdminSettingsRead(BaseModel):
+    """Platform settings an admin can change: the effective recommender model and the catalog."""
+
+    recommender_model: str
+    recommender_model_source: Literal["setting", "env"]
+    recommender_model_retired: bool
+    models: list[ModelCatalogEntry]
+
+
+class RecommenderModelUpdate(BaseModel):
+    """Request body for changing the platform recommender model."""
+
+    model: str = Field(..., description="A non-retired model id from the catalog")
 
 
 class AdminReconcileResponse(BaseModel):

@@ -12,6 +12,7 @@ import { BuildAIPortfolioCard } from '../portfolios/BuildAIPortfolioCard';
 import { Modal } from '../../components/Modal';
 import { RequireRole } from '../../auth/RequireRole';
 import { AllUsersToggle, ownerLabel } from '../../components/AllUsersToggle';
+import { QueryErrorState } from '../../components/QueryErrorState';
 
 /**
  * Compact schedule indicator. Keeps the column narrow by rendering a single
@@ -143,7 +144,7 @@ export function PaperTradingPage() {
   const [showArchived, setShowArchived] = useState(false);
   const [allUsers, setAllUsers] = useState(false);
   const [buildOpen, setBuildOpen] = useState(false);
-  const { data, isPending, isError } = useSessions({
+  const { data, isPending, isError, error, refetch, isFetching } = useSessions({
     ...DEFAULT_SESSIONS_PARAMS,
     includeArchived: showArchived,
     allUsers,
@@ -223,13 +224,13 @@ export function PaperTradingPage() {
         )}
 
         {isError && (
-          <div
-            role="alert"
-            className="m-4 rounded border border-red-300 bg-red-50 p-4 text-red-800"
-          >
-            <p className="font-semibold">Could not load sessions</p>
-            <p className="mt-1 text-sm">Please try again later.</p>
-          </div>
+          <QueryErrorState
+            title="Could not load sessions"
+            error={error}
+            onRetry={() => void refetch()}
+            retrying={isFetching}
+            className="m-4"
+          />
         )}
 
         {!isPending && !isError && sessions.length === 0 && (

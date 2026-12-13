@@ -55,7 +55,13 @@ def read_dashboard_overview(
     422 by the enum validation rather than silently defaulted.
     """
     return DashboardOverview.model_validate(
-        get_dashboard_overview(db, range_=range, broker=broker, owner_ids={account.user_id})
+        get_dashboard_overview(
+            db,
+            range_=range,
+            broker=broker,
+            owner_ids={account.user_id},
+            include_recommender_health=account.is_admin,
+        )
     )
 
 
