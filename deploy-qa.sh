@@ -3,7 +3,7 @@
 set -euo pipefail
 
 APP_DIR="$HOME/apps/cadence"     # QA checkout (DEV: ~/apps/cadence-dev, PRD: ~/apps/cadence-prd)
-REF="release/2026.14"            # QA: release branch | DEV: main | PRD: a tag, e.g. v2026.11.0
+REF="release/2026.16"            # QA: release branch | DEV: main | PRD: a tag, e.g. v2026.11.0
 
 cd "$APP_DIR"
 
