@@ -692,6 +692,24 @@ describe('BotSessionPage', () => {
     expect(screen.getByText('The kill-switch fired.')).toBeInTheDocument();
   });
 
+  it.each([
+    ['idle', 'Retired by its orchestrator (no trades)'],
+    ['orchestrator', 'Stopped by its orchestrator'],
+  ])('labels the %s stop reason in the summary banner', async (reason, label) => {
+    mockedGet.mockImplementation(
+      routeGet({
+        session: { ...bot, status: 'stopped' },
+        summary: { ...summary, stats: { ...summary.stats, stop_reason: reason } },
+      }),
+    );
+
+    renderDetail(<BotSessionPage />);
+
+    const banner = await screen.findByTestId('summary-stop-banner');
+    expect(banner).toHaveTextContent(label);
+    expect(banner).not.toHaveTextContent('reason not recorded');
+  });
+
   it('shows a placeholder when the AI narrative is absent', async () => {
     mockedGet.mockImplementation(
       routeGet({

@@ -7,6 +7,7 @@ import {
   isTerminalOrderStatus,
   paperTradingKeys,
   useChangeSessionBenchmark,
+  useChangeSessionChurnControl,
   useChangeSessionScope,
   useIncreaseSessionCapital,
   useSessionKpis,
@@ -179,6 +180,10 @@ describe('useChangeSessionBenchmark', () => {
       use_price_ml: false,
       use_news_sentiment: false,
       include_watchlist: false,
+      churn_control_enabled: false,
+      churn_min_trade_usd: 100,
+      churn_drift_band_pct: 0.02,
+      churn_min_holding_days: 5,
       model: 'gpt-5-mini',
       current_value: 10000,
       realised_pnl: 0,
@@ -240,6 +245,37 @@ describe('useChangeSessionBenchmark', () => {
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: ['ai-portfolio', 'runs'],
     });
+  });
+
+  it('PUTs to the churn-control endpoint and refreshes the session', async () => {
+    mockedPut.mockResolvedValue({
+      data: { ...makeSession('SP500'), churn_control_enabled: true },
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+
+    const { result } = renderHook(() => useChangeSessionChurnControl('sess-1'), {
+      wrapper: wrapper(queryClient),
+    });
+
+    const change = {
+      enabled: true,
+      min_trade_usd: 250,
+      drift_band_pct: 0.03,
+      min_holding_days: 7,
+    };
+    result.current.mutate(change);
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(mockedPut).toHaveBeenCalledWith(
+      '/api/v1/paper-trading/sessions/sess-1/churn-control',
+      change,
+    );
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: paperTradingKeys.all });
   });
 
   it('POSTs to the capital endpoint and refreshes every session-dependent view', async () => {

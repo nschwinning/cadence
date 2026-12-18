@@ -23,6 +23,7 @@ from cadence.strategy_bots.constants import (
     StrategyKey,
     StrategyStyle,
 )
+from cadence.strategy_bots.models import BotTrade
 from cadence.technical_indicators.models import TechnicalIndicator
 
 _NOW = datetime(2026, 11, 10, 14, 0, tzinfo=UTC)
@@ -253,6 +254,54 @@ def test_build_briefing_end_to_end(db_session: Session) -> None:
     assert limits["open_slots"] == 2
     assert limits["max_bot_capital"] == 5_000.0
     assert limits["min_bot_capital"] == 1_000.0
+    assert limits["idle_retire_days"] == 14
+
+
+def test_running_bots_show_their_trading_activity(db_session: Session) -> None:
+    _asset(db_session, "AAPL")
+    _asset(db_session, "MSFT")
+    orchestrator = orchestrator_service.create_orchestrator(
+        db_session, label="Core", capital=10_000.0, idle_retire_days=30
+    )
+    bots = {}
+    for ticker in ("AAPL", "MSFT"):
+        orchestrator.free_capital -= 2_000.0
+        bots[ticker] = bot_service.create_bot_session(
+            db_session,
+            preset_key="rsi_mean_reversion_algo16",
+            tickers=[ticker],
+            initial_capital=2_000.0,
+            benchmark="SP500",
+            origin=BotOrigin.ORCHESTRATOR,
+            orchestrator_id=orchestrator.id,
+        )
+    traded, fresh = bots["AAPL"], bots["MSFT"]
+    traded.created_at = _NOW - timedelta(days=40)
+    traded.total_trades = 6
+    for days_ago in (20, 9):
+        db_session.add(
+            BotTrade(
+                bot_session_id=traded.id,
+                side="buy",
+                ticker="AAPL",
+                quantity=1,
+                filled_price=100.0,
+                created_at=_NOW - timedelta(days=days_ago, hours=1),
+            )
+        )
+    fresh.created_at = _NOW - timedelta(days=3)
+    db_session.flush()
+
+    result = briefing.build_briefing(
+        db_session, orchestrator, now=_NOW, resolve_sentiment=_sentiment({})
+    )
+
+    rows = {r["bot_id"]: r for r in result["running_bots"]}
+    assert rows[str(traded.id)]["total_trades"] == 6
+    assert rows[str(traded.id)]["days_since_last_trade"] == 9
+    assert rows[str(fresh.id)]["total_trades"] == 0
+    assert rows[str(fresh.id)]["days_since_last_trade"] == 3
+    assert result["limits"]["idle_retire_days"] == 30
 
 
 # --- strategies & presets --------------------------------------------------------

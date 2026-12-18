@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import time
 import uuid
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -54,7 +54,7 @@ from cadence.ai_portfolio.constants import (
     PromptKind,
 )
 from cadence.ai_portfolio.events import get_event
-from cadence.ai_portfolio.executor import AIPortfolioExecutor
+from cadence.ai_portfolio.executor import AIPortfolioExecutor, ChurnControl
 from cadence.ai_portfolio.notifications import (
     _notify_rebalance_skipped,
     _notify_safely,
@@ -675,6 +675,16 @@ def run_rebalance_event(
             account_user_id=session_owner_id(session, session_row.id),
             purpose="ai_rebalance",
         )
+        churn = (
+            ChurnControl(
+                min_trade_usd=session_row.churn_min_trade_usd,
+                drift_band=session_row.churn_drift_band_pct,
+                min_holding_days=session_row.churn_min_holding_days,
+                now=datetime.now(tz=UTC),
+            )
+            if session_row.churn_control_enabled
+            else None
+        )
         trade_results = executor.execute_rebalance(
             targets=targets,
             current_positions=positions,
@@ -687,6 +697,8 @@ def run_rebalance_event(
             fractionable=fractionable,
             blocked=blocked,
             cash_fraction=cash_fraction,
+            churn=churn,
+            opened_at={entry.ticker: entry.opened_at for entry in ledger},
         )
 
         # The executor planned a buy-only run with no deployable cash and submitted
@@ -715,6 +727,16 @@ def run_rebalance_event(
                 duration_ms=_elapsed_ms(t0),
                 research=research,
                 trend_context=trend_context,
+                run_stats=(
+                    _build_run_stats(
+                        trade_results=trade_results,
+                        executed=0,
+                        all_executed=True,
+                        churn_holds=executor.churn_holds,
+                    )
+                    if executor.churn_holds
+                    else None
+                ),
             )
             logger.info(
                 "AI rebalance %s skipped: buy-only with no deployable cash", event.id
@@ -782,6 +804,7 @@ def run_rebalance_event(
                 account_summary=account_summary,
                 trend_context=trend_context,
                 enabled_signals=enabled_signals,
+                churn_holds=executor.churn_holds,
                 guardrail_observations=_min_positions_observation(
                     rebalance_guardrails,
                     sum(

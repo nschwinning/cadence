@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from cadence.ai_portfolio.agent import AITargetAllocation
 from cadence.ai_portfolio.executor import (
     AIPortfolioExecutor,
+    ChurnControl,
+    ChurnHold,
     GuardrailCaps,
     TradeResult,
     _OrderIntent,
@@ -1495,3 +1499,377 @@ def test_rebalance_full_declared_cash_sells_everything() -> None:
     executed = [r for r in results if r.executed]
     assert {r.ticker for r in executed} == {"AAPL", "MSFT"}
     assert all(r.side == "sell" for r in executed)
+
+
+# --------------------------------------------------------------------------- #
+# Churn control
+# --------------------------------------------------------------------------- #
+
+_NOW = datetime(2026, 12, 18, 15, 0, tzinfo=UTC)
+
+
+class _FlatPriceBroker(StubBroker):
+    """StubBroker quoting fixed per-ticker prices (default $100)."""
+
+    def __init__(self, prices: dict[str, float] | None = None) -> None:
+        super().__init__()
+        self.prices = prices or {}
+
+    def get_quote(self, symbol, asset_class=AssetClass.EQUITY):  # type: ignore[override]
+        price = self.prices.get(symbol, 100.0)
+        return Quote(
+            symbol=symbol, bid=price, ask=price, last=price, volume=1, timestamp=_NOW
+        )
+
+
+def _churn(
+    min_trade_usd: float = 0.0, drift_band: float = 0.0, min_holding_days: int = 0
+) -> ChurnControl:
+    return ChurnControl(
+        min_trade_usd=min_trade_usd,
+        drift_band=drift_band,
+        min_holding_days=min_holding_days,
+        now=_NOW,
+    )
+
+
+def _hold(broker: StubBroker, **qty: float) -> dict[str, Position]:
+    """Hold ``qty`` of each ticker in the broker and return the ledger positions."""
+    positions = {}
+    for ticker, q in qty.items():
+        broker.buy(ticker, q)
+        price = broker.get_quote(ticker).last
+        positions[ticker] = Position(symbol=ticker, quantity=q, avg_cost=price)
+    return positions
+
+
+def _days_ago(days: float) -> datetime:
+    return _NOW - timedelta(days=days)
+
+
+def test_churn_drift_band_holds_small_drift() -> None:
+    # AAPL at 11% vs a 10% target is inside a 2-point band: no trim, recorded.
+    broker = _FlatPriceBroker()
+    positions = _hold(broker, AAPL=11, MSFT=89)
+    executor = AIPortfolioExecutor(broker, allocated_capital=10_000)
+
+    results = executor.execute_rebalance(
+        targets=[_target("AAPL", 0.10), _target("MSFT", 0.90)],
+        current_positions=positions,
+        base_capital=10_000,
+        unallocated_cash=0.0,
+        churn=_churn(drift_band=0.02),
+    )
+
+    # MSFT's 1-share top-up (89% -> 90%) is inside the band too.
+    assert results == []
+    assert executor.churn_holds == [
+        ChurnHold("AAPL", "sell", "drift_band", 100.0),
+        ChurnHold("MSFT", "long", "drift_band", 100.0),
+    ]
+
+
+def test_churn_drift_beyond_band_is_traded() -> None:
+    broker = _FlatPriceBroker()
+    positions = _hold(broker, AAPL=14, MSFT=86)
+    executor = AIPortfolioExecutor(broker, allocated_capital=10_000)
+
+    results = executor.execute_rebalance(
+        targets=[_target("AAPL", 0.10), _target("MSFT", 0.90)],
+        current_positions=positions,
+        base_capital=10_000,
+        churn=_churn(drift_band=0.02),
+    )
+
+    aapl = next(r for r in results if r.ticker == "AAPL")
+    assert aapl.side == "sell"
+    assert aapl.shares == 4
+    assert executor.churn_holds == []
+
+
+def test_churn_zero_values_disable_every_rule() -> None:
+    broker = _FlatPriceBroker()
+    positions = _hold(broker, AAPL=11, MSFT=89)
+    executor = AIPortfolioExecutor(broker, allocated_capital=10_000)
+
+    results = executor.execute_rebalance(
+        targets=[_target("AAPL", 0.10), _target("MSFT", 0.90)],
+        current_positions=positions,
+        base_capital=10_000,
+        churn=_churn(),
+        opened_at={"AAPL": _days_ago(1)},
+    )
+
+    aapl = next(r for r in results if r.ticker == "AAPL")
+    assert aapl.side == "sell"
+    assert aapl.shares == 1
+    assert executor.churn_holds == []
+
+
+def test_churn_min_holding_period_holds_recent_exit() -> None:
+    broker = _FlatPriceBroker()
+    positions = _hold(broker, AAPL=5, MSFT=5, NVDA=5)
+    executor = AIPortfolioExecutor(broker, allocated_capital=10_000)
+
+    results = executor.execute_rebalance(
+        targets=[],  # every holding is a full exit
+        current_positions=positions,
+        base_capital=10_000,
+        churn=_churn(min_holding_days=5),
+        # AAPL is 2 days old; MSFT 6 days old; NVDA's opening time is unknown.
+        opened_at={"AAPL": _days_ago(2), "MSFT": _days_ago(6)},
+    )
+
+    sold = {r.ticker for r in results if r.side == "sell" and r.executed}
+    assert sold == {"MSFT", "NVDA"}
+    assert executor.churn_holds == [
+        ChurnHold("AAPL", "sell", "min_holding_period", 500.0)
+    ]
+
+
+def test_churn_records_first_matching_rule() -> None:
+    # A recent trim inside the band and below the min trade size is recorded
+    # once, under the minimum holding period (the first rule checked).
+    broker = _FlatPriceBroker()
+    positions = _hold(broker, AAPL=11, MSFT=89)
+    executor = AIPortfolioExecutor(broker, allocated_capital=10_000)
+
+    executor.execute_rebalance(
+        targets=[_target("AAPL", 0.10), _target("MSFT", 0.90)],
+        current_positions=positions,
+        base_capital=10_000,
+        churn=_churn(min_trade_usd=500, drift_band=0.02, min_holding_days=5),
+        opened_at={"AAPL": _days_ago(1)},
+    )
+
+    assert executor.churn_holds == [
+        ChurnHold("AAPL", "sell", "min_holding_period", 100.0),
+        ChurnHold("MSFT", "long", "drift_band", 100.0),
+    ]
+
+
+def test_churn_min_trade_size_holds_small_buy_but_not_full_exit() -> None:
+    # A $40 new-entry buy is held; a $60 full exit of an old position is placed.
+    broker = _FlatPriceBroker({"NEW": 20.0, "EXIT": 60.0})
+    positions = _hold(broker, OTHER=9, EXIT=1)
+    executor = AIPortfolioExecutor(broker, allocated_capital=1_000)
+
+    results = executor.execute_rebalance(
+        targets=[_target("NEW", 0.04), _target("OTHER", 0.96)],
+        current_positions=positions,
+        base_capital=1_000,
+        unallocated_cash=40.0,
+        churn=_churn(min_trade_usd=100, drift_band=0.02, min_holding_days=5),
+        opened_at={"EXIT": _days_ago(30), "OTHER": _days_ago(30)},
+    )
+
+    assert [(r.ticker, r.side, r.shares) for r in results] == [("EXIT", "sell", 1)]
+    assert executor.churn_holds == [ChurnHold("NEW", "long", "min_trade_size", 40.0)]
+
+
+def test_churn_new_entry_is_exempt_from_drift_band() -> None:
+    broker = _FlatPriceBroker()
+    executor = AIPortfolioExecutor(broker, allocated_capital=10_000)
+
+    results = executor.execute_rebalance(
+        targets=[_target("AAPL", 0.01), _target("MSFT", 0.99)],
+        current_positions={},
+        base_capital=10_000,
+        churn=_churn(drift_band=0.02),
+    )
+
+    assert {r.ticker for r in results if r.side == "long"} == {"AAPL", "MSFT"}
+    assert executor.churn_holds == []
+
+
+def test_churn_drift_band_does_not_hold_trim_above_asset_cap() -> None:
+    # AAPL at 11% is within the band of its 10% target but above the 10% per-asset
+    # cap, so the trim back to the cap is placed.
+    broker = _FlatPriceBroker()
+    positions = _hold(broker, AAPL=11, MSFT=10)
+    executor = AIPortfolioExecutor(broker, allocated_capital=10_000)
+
+    results = executor.execute_rebalance(
+        targets=[_target("AAPL", 0.5), _target("MSFT", 0.5)],
+        current_positions=positions,
+        base_capital=10_000,
+        caps=_no_class_caps(max_per_asset=0.10),
+        churn=_churn(drift_band=0.02),
+    )
+
+    aapl = next(r for r in results if r.ticker == "AAPL")
+    assert aapl.side == "sell"
+    assert aapl.shares == 1
+    # MSFT sits exactly at its capped target: no order, no hold.
+    assert executor.churn_holds == []
+
+
+def test_churn_cash_cap_scales_buys_when_a_sell_is_held() -> None:
+    # A held $2,000 exit cannot fund a $2,500 buy: only the $500 of free cash is
+    # deployable, so the buy is scaled down to fit.
+    broker = _FlatPriceBroker()
+    positions = _hold(broker, AAPL=20, MSFT=75)
+    executor = AIPortfolioExecutor(broker, allocated_capital=10_000)
+
+    results = executor.execute_rebalance(
+        targets=[_target("MSFT", 0.75), _target("NVDA", 0.25)],
+        current_positions=positions,
+        base_capital=10_000,
+        unallocated_cash=500.0,
+        churn=_churn(min_holding_days=5),
+        opened_at={"AAPL": _days_ago(1)},
+    )
+
+    nvda = next(r for r in results if r.ticker == "NVDA")
+    assert nvda.side == "long"
+    assert nvda.shares == 5
+    assert sum(r.shares * 100.0 for r in results if r.side == "long") <= 500.0
+    assert executor.churn_holds == [
+        ChurnHold("AAPL", "sell", "min_holding_period", 2_000.0)
+    ]
+
+
+def test_churn_cash_cap_floors_whole_shares() -> None:
+    broker = _FlatPriceBroker()
+    positions = _hold(broker, AAPL=20, MSFT=75)
+    executor = AIPortfolioExecutor(broker, allocated_capital=10_000)
+
+    results = executor.execute_rebalance(
+        targets=[_target("MSFT", 0.75), _target("NVDA", 0.25)],
+        current_positions=positions,
+        base_capital=10_000,
+        unallocated_cash=550.0,
+        churn=_churn(min_holding_days=5),
+        opened_at={"AAPL": _days_ago(1)},
+    )
+
+    assert next(r for r in results if r.ticker == "NVDA").shares == 5
+
+
+def test_churn_cash_cap_drops_buy_below_min_trade_size() -> None:
+    broker = _FlatPriceBroker()
+    positions = _hold(broker, AAPL=20, MSFT=75)
+    executor = AIPortfolioExecutor(broker, allocated_capital=10_000)
+
+    results = executor.execute_rebalance(
+        targets=[_target("MSFT", 0.75), _target("NVDA", 0.25)],
+        current_positions=positions,
+        base_capital=10_000,
+        unallocated_cash=500.0,
+        churn=_churn(min_trade_usd=600, min_holding_days=5),
+        opened_at={"AAPL": _days_ago(1)},
+    )
+
+    assert results == []
+    assert executor.churn_holds == [
+        ChurnHold("AAPL", "sell", "min_holding_period", 2_000.0),
+        ChurnHold("NVDA", "long", "cash_cap", 2_500.0),
+    ]
+
+
+def test_churn_cash_cap_requantizes_crypto_fractionally() -> None:
+    broker = _FlatPriceBroker()
+    positions = _hold(broker, AAPL=20, MSFT=75)
+    executor = AIPortfolioExecutor(broker, allocated_capital=10_000)
+
+    results = executor.execute_rebalance(
+        targets=[_target("MSFT", 0.75), _target("BTC-USD", 0.25)],
+        current_positions=positions,
+        asset_classes=_CRYPTO,
+        base_capital=10_000,
+        unallocated_cash=333.0,
+        churn=_churn(min_holding_days=5),
+        opened_at={"AAPL": _days_ago(1)},
+    )
+
+    btc = next(r for r in results if r.ticker == "BTC-USD")
+    assert btc.shares == pytest.approx(3.33)
+    assert btc.shares * 100.0 <= 333.0
+
+
+def test_churn_no_cash_cap_without_a_held_sell() -> None:
+    broker = _FlatPriceBroker()
+    executor = AIPortfolioExecutor(broker, allocated_capital=10_000)
+
+    results = executor.execute_rebalance(
+        targets=[_target("NVDA", 1.0)],
+        current_positions={},
+        base_capital=10_000,
+        unallocated_cash=10_000.0,
+        churn=_churn(min_trade_usd=100, drift_band=0.02, min_holding_days=5),
+    )
+
+    assert results[0].shares == 100
+    assert executor.churn_holds == []
+
+
+def test_churn_applies_to_crypto_only_runs() -> None:
+    broker = _FlatPriceBroker()
+    positions = _hold(broker, AAPL=10)
+    broker.buy("BTC-USD", 11, asset_class=AssetClass.CRYPTO)
+    positions["BTC-USD"] = Position(symbol="BTC-USD", quantity=11, avg_cost=100.0)
+    executor = AIPortfolioExecutor(broker, allocated_capital=1_000)
+
+    results = executor.execute_rebalance(
+        targets=[_target("BTC-USD", 1.0)],
+        current_positions=positions,
+        asset_classes=_CRYPTO,
+        base_capital=1_050,
+        crypto_only=True,
+        # The 0.5-unit trim ($50) to the $1,050 target is inside the band.
+        churn=_churn(drift_band=0.2),
+    )
+
+    assert results == []
+    assert executor.churn_holds == [ChurnHold("BTC-USD", "sell", "drift_band", 50.0)]
+
+
+def test_churn_none_and_all_zero_rules_match_plain_rebalance() -> None:
+    def run(**kwargs) -> tuple[list, list]:
+        broker = _FlatPriceBroker()
+        positions = _hold(broker, AAPL=11, MSFT=60, GOOG=3)
+        executor = AIPortfolioExecutor(broker, allocated_capital=10_000)
+        results = executor.execute_rebalance(
+            targets=[_target("AAPL", 0.10), _target("MSFT", 0.5), _target("NVDA", 0.4)],
+            current_positions=positions,
+            base_capital=10_000,
+            unallocated_cash=2_600.0,
+            **kwargs,
+        )
+        return [(r.ticker, r.side, r.shares) for r in results], executor.churn_holds
+
+    plain, plain_holds = run()
+    assert run(churn=None) == (plain, plain_holds)
+    assert run(churn=_churn(), opened_at={"AAPL": _days_ago(1)}) == (plain, [])
+    assert plain_holds == []
+
+
+def test_execute_close_ignores_churn_holding_period() -> None:
+    # A position churn control just held back is still liquidated by a close
+    # (the stop-loss / close path never consults churn control).
+    broker = _FlatPriceBroker()
+    positions = _hold(broker, AAPL=5)
+    executor = AIPortfolioExecutor(broker, allocated_capital=10_000)
+    executor.execute_rebalance(
+        targets=[],
+        current_positions=positions,
+        base_capital=10_000,
+        churn=_churn(min_holding_days=5),
+        opened_at={"AAPL": _days_ago(1)},
+    )
+    assert broker.get_positions() != []
+
+    results = executor.execute_close(positions)
+
+    assert [(r.ticker, r.side, r.shares, r.executed) for r in results] == [
+        ("AAPL", "sell", 5, True)
+    ]
+
+
+def test_churn_hold_to_dict() -> None:
+    assert ChurnHold("AAPL", "sell", "drift_band", 123.456).to_dict() == {
+        "ticker": "AAPL",
+        "side": "sell",
+        "rule": "drift_band",
+        "notional": 123.46,
+    }

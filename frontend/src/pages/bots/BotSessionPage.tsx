@@ -785,6 +785,18 @@ function stopReasonInfo(reason: string | null): {
       className: 'border-slate-300 bg-slate-50 text-slate-700',
     };
   }
+  if (reason === 'orchestrator') {
+    return {
+      label: 'Stopped by its orchestrator',
+      className: 'border-slate-300 bg-slate-50 text-slate-700',
+    };
+  }
+  if (reason === 'idle') {
+    return {
+      label: 'Retired by its orchestrator (no trades)',
+      className: 'border-slate-300 bg-slate-50 text-slate-700',
+    };
+  }
   return {
     label: 'Stopped (reason not recorded)',
     className: 'border-slate-300 bg-slate-50 text-slate-600',

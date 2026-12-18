@@ -39,6 +39,7 @@ from cadence.api.schemas import (
     PaperTradingSessionRead,
     SessionBenchmarkChangeRequest,
     SessionCapitalIncreaseRequest,
+    SessionChurnControlChangeRequest,
     SessionModelChangeRequest,
     SessionRunListResponse,
     SessionRunRead,
@@ -521,6 +522,34 @@ def change_session_benchmark(
     except InvalidBenchmarkError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    return _session_read(db, broker, row)
+
+
+@router.put(
+    "/sessions/{session_id}/churn-control",
+    response_model=PaperTradingSessionRead,
+    dependencies=[ActSession],
+)
+def change_session_churn_control(
+    session_id: uuid.UUID,
+    payload: SessionChurnControlChangeRequest,
+    db: DbSession,
+    broker: SessionReadBrokerDep,
+) -> PaperTradingSessionRead:
+    """Change a session's churn-control settings (404 unknown, 422 invalid)."""
+    try:
+        row = service.change_session_churn_control(
+            db,
+            session_id=session_id,
+            enabled=payload.enabled,
+            min_trade_usd=payload.min_trade_usd,
+            drift_band_pct=payload.drift_band_pct,
+            min_holding_days=payload.min_holding_days,
+        )
+    except SessionNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
         ) from exc
     return _session_read(db, broker, row)
 

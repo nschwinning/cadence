@@ -39,7 +39,12 @@ from cadence.ai_portfolio.events import (
     session_involves_crypto,
 )
 from cadence.ai_portfolio.flows.build import run_build_event
-from cadence.ai_portfolio.flows.close import close_session
+from cadence.ai_portfolio.flows.close import (
+    CloseReadiness,
+    close_blocked_by_market,
+    close_readiness,
+    close_session,
+)
 from cadence.ai_portfolio.flows.rebalance import run_rebalance_event
 from cadence.ai_portfolio.params import AIBuildParams
 from cadence.ai_portfolio.prompts import (
@@ -58,11 +63,14 @@ from cadence.ai_portfolio.stop_loss import (
 
 __all__ = [
     "AIBuildParams",
+    "CloseReadiness",
     "StopLossOutcome",
     "_exclude_unexecutable_candidates",
     "_trading_days_ahead",
     "assemble_daily_run_snapshots",
     "build_orders_settled",
+    "close_blocked_by_market",
+    "close_readiness",
     "close_session",
     "count_ai_runs",
     "count_session_events",

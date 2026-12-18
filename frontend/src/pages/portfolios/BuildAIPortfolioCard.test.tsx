@@ -131,6 +131,10 @@ describe('BuildAIPortfolioCard', () => {
       use_price_ml: false,
       use_news_sentiment: false,
       include_watchlist: false,
+      churn_control_enabled: true,
+      churn_min_trade_usd: 100,
+      churn_drift_band_pct: 0.02,
+      churn_min_holding_days: 5,
       stop_loss_enabled: false,
       stop_loss_pct: null,
       risk_guardrails_enabled: false,
@@ -440,6 +444,88 @@ describe('BuildAIPortfolioCard', () => {
       '/api/v1/ai-portfolio/build',
       expect.objectContaining({ include_watchlist: false }),
     );
+  });
+
+  it('opts into churn control with the default rule values', async () => {
+    mockedPost.mockResolvedValue({ data: { event_id: 'evt-1', status: 'queued' } });
+    mockedGet.mockImplementation(routeGet(() => 'running'));
+    const user = userEvent.setup();
+
+    renderWithClient(<BuildAIPortfolioCard />);
+
+    expect(screen.getByRole('checkbox', { name: /Reduce churn/i })).toBeChecked();
+    expect(screen.getByLabelText('Minimum trade ($)')).toHaveValue(100);
+    expect(screen.getByLabelText('Drift band (points)')).toHaveValue(2);
+    expect(screen.getByLabelText('Minimum holding period (days)')).toHaveValue(5);
+
+    await chooseCadence(user);
+    await user.click(screen.getByRole('button', { name: 'Build portfolio' }));
+
+    expect(mockedPost).toHaveBeenCalledWith(
+      '/api/v1/ai-portfolio/build',
+      expect.objectContaining({
+        churn_control_enabled: true,
+        churn_min_trade_usd: 100,
+        churn_drift_band_pct: 0.02,
+        churn_min_holding_days: 5,
+      }),
+    );
+  });
+
+  it('sends edited churn values, with the drift band converted from points', async () => {
+    mockedPost.mockResolvedValue({ data: { event_id: 'evt-1', status: 'queued' } });
+    mockedGet.mockImplementation(routeGet(() => 'running'));
+    const user = userEvent.setup();
+
+    renderWithClient(<BuildAIPortfolioCard />);
+
+    await user.clear(screen.getByLabelText('Minimum trade ($)'));
+    await user.type(screen.getByLabelText('Minimum trade ($)'), '0');
+    await user.clear(screen.getByLabelText('Drift band (points)'));
+    await user.type(screen.getByLabelText('Drift band (points)'), '3.5');
+    await chooseCadence(user);
+    await user.click(screen.getByRole('button', { name: 'Build portfolio' }));
+
+    expect(mockedPost).toHaveBeenCalledWith(
+      '/api/v1/ai-portfolio/build',
+      expect.objectContaining({
+        churn_control_enabled: true,
+        churn_min_trade_usd: 0,
+        churn_drift_band_pct: 0.035,
+        churn_min_holding_days: 5,
+      }),
+    );
+  });
+
+  it('hides the churn fields and sends churn control off when unticked', async () => {
+    mockedPost.mockResolvedValue({ data: { event_id: 'evt-1', status: 'queued' } });
+    mockedGet.mockImplementation(routeGet(() => 'running'));
+    const user = userEvent.setup();
+
+    renderWithClient(<BuildAIPortfolioCard />);
+
+    await user.click(screen.getByRole('checkbox', { name: /Reduce churn/i }));
+    expect(screen.queryByLabelText('Minimum trade ($)')).not.toBeInTheDocument();
+    await chooseCadence(user);
+    await user.click(screen.getByRole('button', { name: 'Build portfolio' }));
+
+    const payload = mockedPost.mock.calls[0][1] as Record<string, unknown>;
+    expect(payload.churn_control_enabled).toBe(false);
+    expect(payload).not.toHaveProperty('churn_min_trade_usd');
+  });
+
+  it('blocks the build while a churn value is out of range', async () => {
+    mockedGet.mockImplementation(routeGet(() => 'running'));
+    const user = userEvent.setup();
+
+    renderWithClient(<BuildAIPortfolioCard />);
+
+    await chooseCadence(user);
+    await user.clear(screen.getByLabelText('Drift band (points)'));
+    await user.type(screen.getByLabelText('Drift band (points)'), '60');
+
+    expect(screen.getByRole('button', { name: 'Build portfolio' })).toBeDisabled();
+    expect(mockedPost).not.toHaveBeenCalled();
   });
 
   it('enables the hard stop-loss with its threshold when the toggle is checked', async () => {

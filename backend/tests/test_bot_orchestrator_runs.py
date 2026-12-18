@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -31,7 +31,7 @@ from cadence.broker.stub import StubBroker
 from cadence.strategy_bots import service as bot_service
 from cadence.strategy_bots.constants import BotOrigin
 from cadence.strategy_bots.market_data import BarsResult
-from cadence.strategy_bots.models import BotSession
+from cadence.strategy_bots.models import BotSession, BotTrade
 
 # Tuesday 2026-11-10, 09:00 America/New_York (pre-open).
 _PRE_OPEN = datetime(2026, 11, 10, 14, 0, tzinfo=UTC)
@@ -393,6 +393,165 @@ def test_stopped_orchestrator_run_is_skipped(db_session: Session) -> None:
     )
 
     assert result.status == "skipped"
+
+
+# Idle retirement ---------------------------------------------------------------
+def _idle_bot(
+    db: Session, orchestrator: BotOrchestrator, ticker: str = "AAPL", days: int = 15
+) -> BotSession:
+    bot = _deployed_bot(db, orchestrator, 3_000.0, ticker)
+    bot.created_at = _PRE_OPEN - timedelta(days=40)
+    db.add(
+        BotTrade(
+            bot_session_id=bot.id,
+            side="sell",
+            ticker=ticker,
+            quantity=1,
+            filled_price=100.0,
+            created_at=_PRE_OPEN - timedelta(days=days),
+        )
+    )
+    db.flush()
+    return bot
+
+
+def test_run_retires_idle_bots_before_the_briefing(db_session: Session) -> None:
+    _asset(db_session, "AAPL")
+    orchestrator = _orchestrator(db_session, max_parallel_bots=1)
+    bot = _idle_bot(db_session, orchestrator)
+    agent = FakeOrchestratorAgent()
+
+    run = _execute(db_session, orchestrator, agent)
+
+    assert run.status == "succeeded"
+    assert bot.status == "stopped" and bot.stop_reason == "idle"
+    briefing = agent.calls[0][0]
+    assert briefing["running_bots"] == []
+    assert briefing["limits"]["free_capital"] == pytest.approx(10_000.0)
+    assert briefing["limits"]["open_slots"] == 1
+    assert briefing["limits"]["idle_retire_days"] == 14
+    assert run.applied == [
+        {
+            "kind": "retire",
+            "bot_id": str(bot.id),
+            "bot_name": bot_service.bot_display_name(bot),
+            "preset_key": "ma_crossover_algo6",
+            "tickers": ["AAPL"],
+            "idle_days": 15,
+            "reason": "no trades for 15 days",
+        }
+    ]
+
+
+def test_retirement_frees_capital_for_a_same_run_deploy(db_session: Session) -> None:
+    _asset(db_session, "AAPL")
+    _asset(db_session, "MSFT")
+    orchestrator = _orchestrator(db_session, max_parallel_bots=1)
+    _idle_bot(db_session, orchestrator)
+    agent = FakeOrchestratorAgent(
+        decision=OrchestratorDecision(
+            market_summary="x",
+            deploys=[_deploy("donchian_turtle_algo25", ["MSFT"], 5_000)],
+        )
+    )
+
+    run = _execute(db_session, orchestrator, agent)
+
+    assert run.status == "succeeded"
+    assert [a["kind"] for a in run.applied or []] == ["retire", "deploy"]
+    assert orchestrator.free_capital == pytest.approx(5_000.0)
+
+
+def test_retirements_do_not_change_the_outcome(db_session: Session) -> None:
+    _asset(db_session, "AAPL")
+    orchestrator = _orchestrator(db_session)
+    _idle_bot(db_session, orchestrator)
+    agent = FakeOrchestratorAgent(
+        decision=OrchestratorDecision(
+            market_summary="x", deploys=[_deploy("nope", ["AAPL"], 2_000)]
+        )
+    )
+
+    run = _execute(db_session, orchestrator, agent)
+
+    assert run.status == "failed"
+    assert run.error == "every action in the decision was rejected"
+    assert [a["kind"] for a in run.applied or []] == ["retire"]
+
+
+def test_retirement_survives_an_agent_failure(db_session: Session) -> None:
+    _asset(db_session, "AAPL")
+    orchestrator = _orchestrator(db_session)
+    bot = _idle_bot(db_session, orchestrator)
+
+    run = _execute(db_session, orchestrator, FakeOrchestratorAgent(fail=True))
+
+    assert run.status == "failed"
+    assert bot.status == "stopped" and bot.stop_reason == "idle"
+    assert orchestrator.free_capital == pytest.approx(10_000.0)
+    assert [a["kind"] for a in run.applied or []] == ["retire"]
+
+
+def test_retirement_survives_an_unexpected_error(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _asset(db_session, "AAPL")
+    orchestrator = _orchestrator(db_session)
+    bot = _idle_bot(db_session, orchestrator)
+    bot_id = bot.id
+
+    def _boom(*args: object, **kwargs: object) -> object:
+        raise RuntimeError("apply exploded")
+
+    monkeypatch.setattr(runs, "validate_decision", _boom)
+    run = _execute(db_session, orchestrator, FakeOrchestratorAgent())
+
+    assert run.status == "failed"
+    assert run.error == "RuntimeError: apply exploded"
+    assert [a["kind"] for a in run.applied or []] == ["retire"]
+    retired = db_session.get(BotSession, bot_id)
+    assert retired is not None and retired.stop_reason == "idle"
+    reloaded = db_session.get(BotOrchestrator, orchestrator.id)
+    assert reloaded is not None
+    assert reloaded.free_capital == pytest.approx(10_000.0)
+
+
+def test_skipped_run_retires_nothing(db_session: Session) -> None:
+    _asset(db_session, "AAPL")
+    orchestrator = _orchestrator(db_session)
+    bot = _idle_bot(db_session, orchestrator)
+
+    run = _execute(
+        db_session,
+        orchestrator,
+        FakeOrchestratorAgent(),
+        broker=_CalendarBroker(trading_day=False),
+    )
+
+    assert run.status == "skipped"
+    assert bot.status == "active"
+    assert run.applied is None
+
+
+def test_scheduled_run_notifies_retirements(db_session: Session) -> None:
+    _asset(db_session, "AAPL")
+    orchestrator = _orchestrator(db_session)
+    bot = _idle_bot(db_session, orchestrator)
+    notifier = RecordingNotifier()
+
+    _execute(
+        db_session,
+        orchestrator,
+        FakeOrchestratorAgent(),
+        notifier=notifier,
+        trigger=OrchestratorTrigger.SCHEDULED,
+    )
+
+    message, _ = notifier.sent[0]
+    assert message == (
+        f"Retired (idle): {bot_service.bot_display_name(bot)} "
+        "(no trades for 15 days)."
+    )
 
 
 # Notifications ---------------------------------------------------------------

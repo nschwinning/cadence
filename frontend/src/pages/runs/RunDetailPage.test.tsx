@@ -191,6 +191,43 @@ describe('RunDetailPage', () => {
     expect(screen.queryByText('Trend decision')).not.toBeInTheDocument();
   });
 
+  it('lists the orders held back by churn control with their rule', async () => {
+    mockedGet.mockResolvedValue({
+      data: {
+        ...detail,
+        event: {
+          ...detail.event,
+          churn_holds: [
+            { ticker: 'META', side: 'sell', rule: 'min_holding_period', notional: 1200 },
+            { ticker: 'AMZN', side: 'buy', rule: 'drift_band', notional: 85.5 },
+          ],
+        },
+      },
+    });
+
+    renderPage(<RunDetailPage />);
+
+    expect(await screen.findByText('Held by churn control')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'META' })).toBeInTheDocument();
+    expect(screen.getByText('Minimum holding period')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'AMZN' })).toBeInTheDocument();
+    expect(screen.getByText('Drift band')).toBeInTheDocument();
+    expect(screen.getByText('$1,200.00')).toBeInTheDocument();
+  });
+
+  it('omits the churn-control section when nothing was held back', async () => {
+    mockedGet.mockResolvedValue({
+      data: { ...detail, event: { ...detail.event, churn_holds: null } },
+    });
+
+    renderPage(<RunDetailPage />);
+
+    expect(
+      await screen.findByText('Rotated toward higher-conviction names.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Held by churn control')).not.toBeInTheDocument();
+  });
+
   it('surfaces an error when the run cannot be loaded', async () => {
     mockedGet.mockRejectedValue(new Error('not found'));
 

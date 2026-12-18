@@ -50,6 +50,7 @@ _STOP_REASON_LABELS: dict[str, str] = {
     StopReason.ORCHESTRATOR.value: "orchestrator",
     StopReason.DRAWDOWN_KILL_SWITCH.value: "kill-switch",
     StopReason.MANUAL.value: "manual",
+    StopReason.IDLE.value: "idle",
 }
 
 

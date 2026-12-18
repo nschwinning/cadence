@@ -12,15 +12,18 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from cadence.accounts.models import LEGACY_OWNER_ID
 from cadence.bot_orchestrator.constants import (
+    DEFAULT_IDLE_RETIRE_DAYS,
     DEFAULT_MAX_BOT_SHARE,
     DEFAULT_MAX_PARALLEL_BOTS,
     DEFAULT_MAX_TICKERS_PER_BOT,
+    MAX_IDLE_RETIRE_DAYS,
     MAX_PARALLEL_BOTS,
     MAX_TICKERS_PER_BOT,
     MIN_ORCHESTRATOR_CAPITAL,
@@ -41,7 +44,7 @@ from cadence.paper_trading.errors import InvalidModelError
 from cadence.paper_trading.service import validated_target_model
 from cadence.strategy_bots import service as bot_service
 from cadence.strategy_bots.constants import BotSessionStatus, StopReason
-from cadence.strategy_bots.models import BotSession
+from cadence.strategy_bots.models import BotSession, BotTrade
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,7 @@ def create_orchestrator(
     max_parallel_bots: int = DEFAULT_MAX_PARALLEL_BOTS,
     max_bot_share: float = DEFAULT_MAX_BOT_SHARE,
     max_tickers_per_bot: int = DEFAULT_MAX_TICKERS_PER_BOT,
+    idle_retire_days: int = DEFAULT_IDLE_RETIRE_DAYS,
     cadence: str = RebalanceCadence.DAILY.value,
     model: str | None = None,
     benchmark: str = Benchmark.SP500.value,
@@ -95,6 +99,15 @@ def create_orchestrator(
             f"max_tickers_per_bot must be between {MIN_TICKERS_PER_BOT} and "
             f"{MAX_TICKERS_PER_BOT}"
         )
+    if (
+        isinstance(idle_retire_days, bool)
+        or not isinstance(idle_retire_days, int)
+        or not 0 <= idle_retire_days <= MAX_IDLE_RETIRE_DAYS
+    ):
+        raise InvalidOrchestratorConfigError(
+            f"idle_retire_days must be a whole number between 0 and "
+            f"{MAX_IDLE_RETIRE_DAYS}"
+        )
     resolved_model = model or settings.AI_PORTFOLIO_MODEL
     for value, enum, field in (
         (cadence, RebalanceCadence, "cadence"),
@@ -117,6 +130,7 @@ def create_orchestrator(
         max_parallel_bots=max_parallel_bots,
         max_bot_share=max_bot_share,
         max_tickers_per_bot=max_tickers_per_bot,
+        idle_retire_days=idle_retire_days,
         cadence=cadence,
         model=resolved_model,
         benchmark=benchmark,
@@ -306,6 +320,76 @@ def settle_all_returned_capital(db: Session) -> float:
         settle_returned_capital(db, orchestrator)
         for orchestrator in db.execute(stmt).scalars()
     )
+
+
+def last_trade_times(
+    db: Session, bot_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, datetime]:
+    """Each bot's most recent fill time, in one grouped query (bots without fills absent)."""
+    if not bot_ids:
+        return {}
+    stmt = (
+        select(BotTrade.bot_session_id, func.max(BotTrade.created_at))
+        .where(BotTrade.bot_session_id.in_(bot_ids))
+        .group_by(BotTrade.bot_session_id)
+    )
+    return {bot_id: last for bot_id, last in db.execute(stmt).all()}
+
+
+def last_activity(bot: BotSession, last_trade: datetime | None) -> datetime:
+    """The later of the bot's deploy time and its last fill."""
+    if last_trade is None:
+        return bot.created_at
+    return max(bot.created_at, last_trade)
+
+
+def days_since_last_activity(
+    bot: BotSession, last_trade: datetime | None, now: datetime
+) -> int:
+    """Whole days elapsed since the bot last traded (or was deployed, if never)."""
+    return max((now - last_activity(bot, last_trade)).days, 0)
+
+
+def retire_idle_bots(
+    db: Session, orchestrator: BotOrchestrator, *, now: datetime
+) -> list[dict[str, Any]]:
+    """Stop every active, flat bot that has not traded for the idle threshold.
+
+    Retired bots are stopped with reason ``idle`` and, being flat, hand their cash back
+    to the pool right away. Returns one ``retire`` action per retired bot; nothing is
+    retired when the orchestrator's ``idle_retire_days`` is 0.
+    """
+    threshold = orchestrator.idle_retire_days
+    if threshold <= 0:
+        return []
+    candidates = [
+        bot
+        for bot in orchestrator_bots(db, orchestrator)
+        if bot.status == BotSessionStatus.ACTIVE.value and not bot.positions
+    ]
+    if not candidates:
+        return []
+    last_trades = last_trade_times(db, [bot.id for bot in candidates])
+    retired: list[dict[str, Any]] = []
+    for bot in candidates:
+        idle_days = days_since_last_activity(bot, last_trades.get(bot.id), now)
+        if idle_days < threshold:
+            continue
+        bot_service.stop_bot_session(db, bot.id, reason=StopReason.IDLE)
+        retired.append(
+            {
+                "kind": "retire",
+                "bot_id": str(bot.id),
+                "bot_name": bot_service.bot_display_name(bot),
+                "preset_key": bot.preset_key,
+                "tickers": [s.ticker for s in bot.symbols],
+                "idle_days": idle_days,
+                "reason": f"no trades for {idle_days} days",
+            }
+        )
+    if retired:
+        settle_returned_capital(db, orchestrator)
+    return retired
 
 
 def bot_value(db: Session, bot: BotSession) -> float:

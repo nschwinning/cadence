@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useHealth } from '../../api/health';
-import { useDashboardAiCosts, useDashboardOverview } from '../../api/dashboard';
+import {
+  useDashboardAiCosts,
+  useDashboardHoldingsOverlap,
+  useDashboardOverview,
+} from '../../api/dashboard';
 import type { DashboardRange } from '../../types/api';
 import { AiCostBreakdown } from '../../components/dashboard/AiCostBreakdown';
 import { AccountStateTile } from '../../components/dashboard/AccountStateTile';
@@ -13,6 +17,7 @@ import { PortfolioLeaderboard } from './PortfolioLeaderboard';
 import { AutomationPanel } from './AutomationPanel';
 import { RecentActivityFeed } from './RecentActivityFeed';
 import { UniverseSection } from './UniverseSection';
+import { HoldingsOverlapSection } from './HoldingsOverlapSection';
 import { overPhrase } from './rangeLabel';
 import { FreshnessBadge } from '../paper-trading/PaperTradingSessionPage';
 
@@ -124,6 +129,8 @@ export function DashboardPage() {
     useDashboardOverview(range);
   // All-time + range-independent, so a separate fetch from the overview.
   const { data: aiCosts } = useDashboardAiCosts();
+  // Current holdings, range-independent and refreshed slowly.
+  const { data: holdingsOverlap } = useDashboardHoldingsOverlap();
 
   const sessions = data?.sessions ?? [];
   const sessionIds = sessions.map((s) => s.id);
@@ -262,6 +269,20 @@ export function DashboardPage() {
               />
             </div>
           </ScopeBand>
+
+          {holdingsOverlap && (
+            <ScopeBand
+              title="Portfolio behaviour"
+              badge={
+                <span className="inline-flex items-baseline gap-2">
+                  <FreshnessBadge kind="live" />
+                  <span className="text-xs text-slate-500">Current holdings</span>
+                </span>
+              }
+            >
+              <HoldingsOverlapSection data={holdingsOverlap} />
+            </ScopeBand>
+          )}
 
           {aiCosts && (
             <ScopeBand title="AI cost">

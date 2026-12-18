@@ -2,6 +2,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { apiClient } from './client';
 import type {
   DashboardAiCosts,
+  DashboardHoldingsOverlap,
   DashboardMetrics,
   DashboardOverview,
   DashboardRange,
@@ -14,7 +15,11 @@ export const dashboardKeys = {
   overview: (range: DashboardRange) =>
     ['dashboard', 'overview', range] as const,
   aiCosts: ['dashboard', 'ai-costs'] as const,
+  holdingsOverlap: ['dashboard', 'holdings-overlap'] as const,
 };
+
+/** Holdings overlap only changes when a portfolio trades, so it refreshes slowly. */
+export const HOLDINGS_OVERLAP_REFRESH_MS = 5 * 60_000;
 
 /** Fetch the aggregate overview metrics. Resolves to the typed payload on 200. */
 export async function getDashboardMetrics(): Promise<DashboardMetrics> {
@@ -76,5 +81,23 @@ export function useDashboardAiCosts() {
     queryFn: getDashboardAiCosts,
     // Refresh ~every 30s to match the overview's live cadence.
     refetchInterval: 30_000,
+  });
+}
+
+/** Fetch how much the active AI portfolios overlap in their current holdings. */
+export async function getDashboardHoldingsOverlap(): Promise<DashboardHoldingsOverlap> {
+  const { data } = await apiClient.get<DashboardHoldingsOverlap>(
+    '/api/v1/dashboard/holdings-overlap',
+  );
+  return data;
+}
+
+/** React Query hook for the range-independent holdings overlap. */
+export function useDashboardHoldingsOverlap() {
+  return useQuery<DashboardHoldingsOverlap>({
+    queryKey: dashboardKeys.holdingsOverlap,
+    queryFn: getDashboardHoldingsOverlap,
+    staleTime: HOLDINGS_OVERLAP_REFRESH_MS,
+    refetchInterval: HOLDINGS_OVERLAP_REFRESH_MS,
   });
 }

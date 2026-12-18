@@ -1929,3 +1929,137 @@ def test_build_without_a_savings_plan_has_none(
     session_id = _build_session_id(client, executor, {"allocated_capital": 10000})
 
     assert savings_service.get_plan_or_none(db_session, session_id) is None
+
+
+# --------------------------------------------------------------------------- #
+# Churn control
+# --------------------------------------------------------------------------- #
+
+
+def test_build_request_churn_defaults_and_bounds() -> None:
+    from pydantic import ValidationError
+
+    from cadence.api.schemas import AIPortfolioBuildRequest
+
+    req = AIPortfolioBuildRequest(allocated_capital=100_000)
+    assert req.churn_control_enabled is False
+    assert (req.churn_min_trade_usd, req.churn_drift_band_pct) == (100.0, 0.02)
+    assert req.churn_min_holding_days == 5
+    for bad in (
+        {"churn_drift_band_pct": 0.8},
+        {"churn_drift_band_pct": -0.01},
+        {"churn_min_trade_usd": -1},
+        {"churn_min_trade_usd": 1_000_001},
+        {"churn_min_holding_days": -1},
+        {"churn_min_holding_days": 366},
+        {"churn_min_holding_days": 2.5},
+    ):
+        with pytest.raises(ValidationError):
+            AIPortfolioBuildRequest(
+                allocated_capital=100_000, churn_control_enabled=True, **bad
+            )
+
+
+def _build_churn_session(client: TestClient, json: dict[str, object]) -> uuid.UUID:
+    resp = client.post("/api/v1/ai-portfolio/build", json=json)
+    assert resp.status_code == 202
+    event_id = resp.json()["event_id"]
+    return uuid.UUID(
+        client.get(f"/api/v1/ai-portfolio/build/status/{event_id}").json()[
+            "session_id"
+        ]
+    )
+
+
+def test_build_persists_churn_opt_in_via_api(
+    client: TestClient, db_session: Session
+) -> None:
+    _seed_universe(db_session, _provider())
+    _wire(db_session, ManualExecutor(run_immediately=True))
+
+    session_id = _build_churn_session(
+        client,
+        {
+            "allocated_capital": 100000,
+            "churn_control_enabled": True,
+            "churn_min_trade_usd": 250,
+        },
+    )
+
+    row = paper_service.get_session(db_session, session_id)
+    assert row.churn_control_enabled is True
+    assert row.churn_min_trade_usd == 250.0
+    assert row.churn_drift_band_pct == 0.02
+    assert row.churn_min_holding_days == 5
+    event = db_session.scalars(
+        select(AIPortfolioEvent).where(AIPortfolioEvent.session_id == session_id)
+    ).first()
+    assert event is not None
+    assert event.request_payload["churn_control_enabled"] is True
+
+
+def test_build_without_churn_flag_is_opted_out(
+    client: TestClient, db_session: Session
+) -> None:
+    _seed_universe(db_session, _provider())
+    _wire(db_session, ManualExecutor(run_immediately=True))
+
+    session_id = _build_churn_session(client, {"allocated_capital": 100000})
+
+    assert paper_service.get_session(db_session, session_id).churn_control_enabled is False
+
+
+def test_build_rejects_out_of_range_churn_value(
+    client: TestClient, db_session: Session
+) -> None:
+    _seed_universe(db_session, _provider())
+    _wire(db_session, ManualExecutor(run_immediately=True))
+    before = db_session.scalar(select(func.count()).select_from(PaperTradingSession))
+
+    resp = client.post(
+        "/api/v1/ai-portfolio/build",
+        json={
+            "allocated_capital": 100000,
+            "churn_control_enabled": True,
+            "churn_drift_band_pct": 0.8,
+        },
+    )
+
+    assert resp.status_code == 422
+    after = db_session.scalar(select(func.count()).select_from(PaperTradingSession))
+    assert after == before
+
+
+def test_run_detail_exposes_churn_holds(client: TestClient, db_session: Session) -> None:
+    executor = ManualExecutor()
+    _seed_universe(db_session, _provider())
+    _wire(db_session, executor)
+    resp = client.post("/api/v1/ai-portfolio/build", json={"allocated_capital": 100000})
+    executor.run_pending()
+    session_id = client.get(
+        f"/api/v1/ai-portfolio/build/status/{resp.json()['event_id']}"
+    ).json()["session_id"]
+    _opening_rebalance(client, executor, session_id)
+    runs = client.get("/api/v1/ai-portfolio/runs").json()["items"]
+    run_id = next(r["id"] for r in runs if r["event_type"] == "rebalance")
+
+    # A run without holds exposes none.
+    detail = client.get(f"/api/v1/ai-portfolio/runs/{run_id}").json()
+    assert detail["event"]["churn_holds"] is None
+
+    holds = [
+        {"ticker": "AAPL", "side": "sell", "rule": "drift_band", "notional": 120.0},
+        {"ticker": "MSFT", "side": "long", "rule": "min_trade_size", "notional": 40.0},
+    ]
+    event = db_session.get(AIPortfolioEvent, uuid.UUID(run_id))
+    assert event is not None
+    event.run_stats = {
+        **(event.run_stats or {}),
+        "churn": {"holds": holds, "counts": {"drift_band": 1, "min_trade_size": 1}},
+    }
+    db_session.commit()
+
+    detail = client.get(f"/api/v1/ai-portfolio/runs/{run_id}").json()
+    assert detail["event"]["churn_holds"] == holds
+    # The rest of run_stats stays private.
+    assert "run_stats" not in detail["event"]

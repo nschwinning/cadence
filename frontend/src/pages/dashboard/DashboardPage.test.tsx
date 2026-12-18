@@ -7,7 +7,7 @@ import { AxiosError } from 'axios';
 import type { ReactNode } from 'react';
 import { DashboardPage } from './DashboardPage';
 import { apiClient } from '../../api/client';
-import { makeAiCosts, makeOverview, makeSession } from './fixtures';
+import { makeAiCosts, makeHoldingsOverlap, makeOverview, makeSession } from './fixtures';
 import type { DashboardOverview, HealthResponse } from '../../types/api';
 
 vi.mock('../../api/client', () => ({
@@ -61,6 +61,9 @@ describe('DashboardPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockedGet.mockImplementation((url: string, config?: unknown) => {
+      if (url.includes('/dashboard/holdings-overlap')) {
+        return Promise.resolve({ data: makeHoldingsOverlap() });
+      }
       if (url.includes('/dashboard/ai-costs')) {
         return Promise.resolve({ data: makeAiCosts() });
       }
@@ -165,6 +168,9 @@ describe('DashboardPage', () => {
       resolveYtd = resolve;
     });
     mockedGet.mockImplementation((url: string, config?: unknown) => {
+      if (url.includes('/dashboard/holdings-overlap')) {
+        return Promise.resolve({ data: makeHoldingsOverlap() });
+      }
       if (url.includes('/dashboard/ai-costs')) {
         return Promise.resolve({ data: makeAiCosts() });
       }
@@ -223,7 +229,8 @@ describe('DashboardPage', () => {
     renderWithClient(<DashboardPage />);
     await screen.findByText('$31,000.00');
     // the point-in-time value band carries the live freshness chip
-    expect(screen.getByTestId('freshness-live')).toBeInTheDocument();
+    const valueBand = screen.getByText('Portfolio value').closest('section') as HTMLElement;
+    expect(within(valueBand).getByTestId('freshness-live')).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: 'YTD' }));
     await screen.findByText('GOLD'); // range changed (performers re-ranked)
@@ -282,6 +289,9 @@ describe('DashboardPage', () => {
 
   it('shows a "Market open" status label when the market is open', async () => {
     mockedGet.mockImplementation((url: string) => {
+      if (url.includes('/dashboard/holdings-overlap')) {
+        return Promise.resolve({ data: makeHoldingsOverlap() });
+      }
       if (url.includes('/dashboard/ai-costs')) {
         return Promise.resolve({ data: makeAiCosts() });
       }
@@ -302,6 +312,9 @@ describe('DashboardPage', () => {
 
   it('shows a "Market closed" status label when the market is closed', async () => {
     mockedGet.mockImplementation((url: string) => {
+      if (url.includes('/dashboard/holdings-overlap')) {
+        return Promise.resolve({ data: makeHoldingsOverlap() });
+      }
       if (url.includes('/dashboard/ai-costs')) {
         return Promise.resolve({ data: makeAiCosts() });
       }
@@ -328,6 +341,9 @@ describe('DashboardPage', () => {
           ? Promise.reject(new AxiosError('timeout of 20000ms exceeded', 'ECONNABORTED'))
           : Promise.resolve({ data: overview1M });
       }
+      if (url.includes('/dashboard/holdings-overlap')) {
+        return Promise.resolve({ data: makeHoldingsOverlap() });
+      }
       if (url.includes('/dashboard/ai-costs')) {
         return Promise.resolve({ data: makeAiCosts() });
       }
@@ -351,6 +367,9 @@ describe('DashboardPage', () => {
           data: makeOverview({ range: '1M', sessions, broker_reachable: false }),
         });
       }
+      if (url.includes('/dashboard/holdings-overlap')) {
+        return Promise.resolve({ data: makeHoldingsOverlap() });
+      }
       if (url.includes('/dashboard/ai-costs')) {
         return Promise.resolve({ data: makeAiCosts() });
       }
@@ -367,5 +386,55 @@ describe('DashboardPage', () => {
     renderWithClient(<DashboardPage />);
     await screen.findByText('Total value');
     expect(screen.queryByTestId('broker-unreachable-banner')).not.toBeInTheDocument();
+  });
+
+  it('renders the Portfolio behaviour band after Performance with current-holdings marking', async () => {
+    renderWithClient(<DashboardPage />);
+    const heading = await screen.findByText('Portfolio behaviour');
+    const perfHeading = screen.getByText(/^Performance ·/);
+    expect(
+      perfHeading.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    const band = heading.closest('section') as HTMLElement;
+    expect(within(band).getByTestId('freshness-live')).toBeInTheDocument();
+    expect(within(band).getByText('Current holdings')).toBeInTheDocument();
+    expect(await within(band).findByText('82%')).toBeInTheDocument();
+  });
+
+  it('does not refetch holdings overlap or change it when the range changes', async () => {
+    renderWithClient(<DashboardPage />);
+    const heading = await screen.findByText('Portfolio behaviour');
+    const band = heading.closest('section') as HTMLElement;
+    await within(band).findByText('82%');
+    const overlapCalls = () =>
+      mockedGet.mock.calls.filter((c) => String(c[0]).includes('/dashboard/holdings-overlap'))
+        .length;
+    const before = overlapCalls();
+
+    await userEvent.click(screen.getByRole('button', { name: 'YTD' }));
+    await waitFor(() => expect(screen.getByText('GOLD')).toBeInTheDocument());
+
+    expect(overlapCalls()).toBe(before);
+    expect(within(band).getByText('82%')).toBeInTheDocument();
+    expect(within(band).queryByText(/year to date/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the rest of the dashboard when the holdings-overlap request fails', async () => {
+    const base = mockedGet.getMockImplementation()!;
+    mockedGet.mockImplementation((url: string, config?: unknown) =>
+      url.includes('/dashboard/holdings-overlap')
+        ? Promise.reject(new AxiosError('boom', 'ERR_BAD_RESPONSE'))
+        : base(url, config as never),
+    );
+    renderWithClient(<DashboardPage />);
+
+    expect(await screen.findByText('Total value')).toBeInTheDocument();
+    expect(screen.getByText('Portfolio leaderboard')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        mockedGet.mock.calls.some((c) => String(c[0]).includes('/dashboard/holdings-overlap')),
+      ).toBe(true),
+    );
+    expect(screen.queryByText('Portfolio behaviour')).not.toBeInTheDocument();
   });
 });

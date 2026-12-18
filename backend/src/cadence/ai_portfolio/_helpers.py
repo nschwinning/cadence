@@ -22,7 +22,12 @@ from sqlalchemy.orm import Session
 
 from cadence.ai_portfolio.agent import AITargetAllocation, GuardrailInstruction
 from cadence.ai_portfolio.constants import EventStatus
-from cadence.ai_portfolio.executor import GuardrailCaps, TradeResult, booking_quantity
+from cadence.ai_portfolio.executor import (
+    ChurnHold,
+    GuardrailCaps,
+    TradeResult,
+    booking_quantity,
+)
 from cadence.ai_portfolio.models import AIPortfolioEvent
 from cadence.assets import service as assets_service
 from cadence.assets.category import AssetCategory, AssetScope, scope_categories
@@ -793,6 +798,7 @@ def _build_run_stats(
     trend_context: dict[str, Any] | None = None,
     guardrail_observations: dict[str, Any] | None = None,
     enabled_signals: list[str] | None = None,
+    churn_holds: list[ChurnHold] | None = None,
 ) -> dict[str, Any]:
     """Assemble the machine-readable run-outcome blob for offline learning.
 
@@ -828,6 +834,14 @@ def _build_run_stats(
         stats["guardrails"] = guardrail_observations
     if enabled_signals is not None:
         stats["enabled_signals"] = enabled_signals
+    if churn_holds:
+        counts: dict[str, int] = {}
+        for hold in churn_holds:
+            counts[hold.rule] = counts.get(hold.rule, 0) + 1
+        stats["churn"] = {
+            "holds": [hold.to_dict() for hold in churn_holds],
+            "counts": counts,
+        }
     return stats
 
 

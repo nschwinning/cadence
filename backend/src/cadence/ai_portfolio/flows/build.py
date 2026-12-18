@@ -156,6 +156,10 @@ def run_build_event(
             use_price_ml=params.use_price_ml,
             use_news_sentiment=params.use_news_sentiment,
             include_watchlist=params.include_watchlist,
+            churn_control_enabled=params.churn_control_enabled,
+            churn_min_trade_usd=params.churn_min_trade_usd,
+            churn_drift_band_pct=params.churn_drift_band_pct,
+            churn_min_holding_days=params.churn_min_holding_days,
         )
         session_row.session_metadata = {
             "session_type": "ai_managed",

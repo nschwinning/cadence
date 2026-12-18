@@ -114,6 +114,10 @@ def create_session(
     use_price_ml: bool = False,
     use_news_sentiment: bool = False,
     include_watchlist: bool = False,
+    churn_control_enabled: bool = False,
+    churn_min_trade_usd: float = 100.0,
+    churn_drift_band_pct: float = 0.02,
+    churn_min_holding_days: int = 5,
 ) -> PaperTradingSession:
     """Create a paper-trading session for a ``(portfolio, strategy)`` pair.
 
@@ -181,6 +185,10 @@ def create_session(
         use_price_ml=use_price_ml,
         use_news_sentiment=use_news_sentiment,
         include_watchlist=include_watchlist,
+        churn_control_enabled=churn_control_enabled,
+        churn_min_trade_usd=churn_min_trade_usd,
+        churn_drift_band_pct=churn_drift_band_pct,
+        churn_min_holding_days=churn_min_holding_days,
     )
     session.add(row)
     try:
@@ -302,6 +310,33 @@ def unarchive_session(
     """
     row = get_session(session, session_id)
     row.archived_at = None
+    session.commit()
+    session.refresh(row)
+    return row
+
+
+def change_session_churn_control(
+    session: Session,
+    session_id: uuid.UUID,
+    *,
+    enabled: bool,
+    min_trade_usd: float,
+    drift_band_pct: float,
+    min_holding_days: int,
+) -> PaperTradingSession:
+    """Change a session's churn-control opt-in and rule values.
+
+    Values are validated by the request schema. The change applies from the
+    session's next rebalance; trades, positions and snapshots are untouched.
+
+    Raises:
+        SessionNotFoundError: if no session has ``session_id``.
+    """
+    row = get_session(session, session_id)
+    row.churn_control_enabled = enabled
+    row.churn_min_trade_usd = min_trade_usd
+    row.churn_drift_band_pct = drift_band_pct
+    row.churn_min_holding_days = min_holding_days
     session.commit()
     session.refresh(row)
     return row

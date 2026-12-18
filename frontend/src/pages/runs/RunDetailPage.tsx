@@ -1,10 +1,12 @@
 import { Link, useParams } from 'react-router-dom';
 import { useAIRunDetail } from '../../api/aiPortfolio';
 import { formatCurrency, formatQuantity } from '../../lib/format';
+import { CHURN_RULE_LABELS } from '../../lib/churnControl';
 import type {
   AIPortfolioEvent,
   AIResearchEntry,
   AITrendContext,
+  ChurnHold,
   ClosedPosition,
   PaperTrade,
 } from '../../types/api';
@@ -550,6 +552,50 @@ function SkippedTradesCard({ skipped }: { skipped: SkippedAction[] }) {
   );
 }
 
+/** Orders churn control held back on purpose; not failures, so kept apart from skips. */
+function ChurnHoldsCard({ holds }: { holds: ChurnHold[] }) {
+  return (
+    <Card title="Held by churn control" count={holds.length}>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[640px] border-collapse text-sm">
+          <thead>
+            <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <th className="px-4 py-3">Ticker</th>
+              <th className="px-4 py-3">Side</th>
+              <th className="px-4 py-3 text-right">Notional</th>
+              <th className="px-4 py-3">Rule</th>
+            </tr>
+          </thead>
+          <tbody>
+            {holds.map((h, i) => (
+              <tr
+                key={`${h.ticker}-${i}`}
+                className="border-b border-slate-100 align-top hover:bg-slate-50"
+              >
+                <td className="px-4 py-3 font-semibold">
+                  <Link
+                    to={`/assets/${h.ticker}`}
+                    className="text-emerald-700 hover:underline"
+                  >
+                    {h.ticker}
+                  </Link>
+                </td>
+                <td className="px-4 py-3 capitalize text-slate-700">{h.side}</td>
+                <td className="px-4 py-3 text-right tabular-nums text-slate-700">
+                  {formatCurrency(h.notional)}
+                </td>
+                <td className="px-4 py-3 text-slate-700">
+                  {CHURN_RULE_LABELS[h.rule] ?? h.rule}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
+}
+
 function TradesCard({ trades }: { trades: PaperTrade[] }) {
   return (
     <Card title="Opening trades" count={trades.length}>
@@ -789,6 +835,9 @@ export function RunDetailPage() {
           <ResearchCard research={data.event.research} />
           <TradesCard trades={data.trades} />
           <SkippedTradesCard skipped={readSkipped(data.event.actions_taken)} />
+          {data.event.churn_holds?.length ? (
+            <ChurnHoldsCard holds={data.event.churn_holds} />
+          ) : null}
           <ClosedPositionsCard positions={data.closed_positions} />
         </>
       )}

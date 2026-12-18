@@ -16,9 +16,10 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from itertools import combinations
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -1099,6 +1100,152 @@ def _orchestrator_ai_costs(
     ]
     rows.sort(key=lambda r: (r.ai_cost_usd is not None, r.ai_cost_usd or 0.0), reverse=True)
     return rows
+
+
+@dataclass(frozen=True)
+class PortfolioHoldings:
+    """One portfolio's current holdings as ``ticker -> market value``."""
+
+    id: str
+    label: str
+    positions: dict[str, float]
+
+
+@dataclass(frozen=True)
+class OverlapPair:
+    """Weight overlap between two portfolios (Σ of the smaller weight per shared ticker)."""
+
+    a_id: str
+    a_label: str
+    b_id: str
+    b_label: str
+    overlap: float
+    shared_count: int
+    shared_tickers: list[str]
+
+
+@dataclass(frozen=True)
+class CommonHolding:
+    """A ticker held by at least two portfolios."""
+
+    ticker: str
+    holder_count: int
+    combined_market_value: float
+
+
+@dataclass(frozen=True)
+class HoldingsOverlap:
+    """Pairwise overlap and most commonly held names across the active AI portfolios."""
+
+    portfolio_count: int
+    invested_portfolio_count: int
+    pairs: list[OverlapPair]
+    common_holdings: list[CommonHolding]
+
+
+def compute_holdings_overlap(
+    holdings: Sequence[PortfolioHoldings], *, top_n: int = 10
+) -> HoldingsOverlap:
+    """Pure overlap computation over portfolios' current holdings.
+
+    Weights are taken over each portfolio's invested value (cash never dilutes the
+    overlap); portfolios without positions are counted but excluded from pairs and
+    common names. With fewer than two invested portfolios both lists are empty.
+    """
+    invested: list[tuple[PortfolioHoldings, dict[str, float]]] = []
+    for portfolio in holdings:
+        values: dict[str, float] = {}
+        for ticker, value in portfolio.positions.items():
+            key = assets_service.normalize_ticker(ticker)
+            values[key] = values.get(key, 0.0) + value
+        values = {t: v for t, v in values.items() if v > 0}
+        if values:
+            invested.append((portfolio, values))
+
+    if len(invested) < 2:
+        return HoldingsOverlap(
+            portfolio_count=len(holdings),
+            invested_portfolio_count=len(invested),
+            pairs=[],
+            common_holdings=[],
+        )
+
+    weights = [
+        {t: v / sum(values.values()) for t, v in values.items()} for _, values in invested
+    ]
+
+    pairs: list[OverlapPair] = []
+    for i, j in combinations(range(len(invested)), 2):
+        (a, _), (b, _) = invested[i], invested[j]
+        if (b.label, b.id) < (a.label, a.id):
+            a, b, i, j = b, a, j, i
+        shared = sorted(weights[i].keys() & weights[j].keys())
+        overlap = sum(min(weights[i][t], weights[j][t]) for t in shared)
+        pairs.append(
+            OverlapPair(
+                a_id=a.id,
+                a_label=a.label,
+                b_id=b.id,
+                b_label=b.label,
+                overlap=min(overlap, 1.0),
+                shared_count=len(shared),
+                shared_tickers=shared,
+            )
+        )
+    pairs.sort(key=lambda p: (-p.overlap, -p.shared_count, p.a_label, p.b_label, p.a_id, p.b_id))
+
+    holder_counts: dict[str, int] = {}
+    combined: dict[str, float] = {}
+    for _, values in invested:
+        for ticker, value in values.items():
+            holder_counts[ticker] = holder_counts.get(ticker, 0) + 1
+            combined[ticker] = combined.get(ticker, 0.0) + value
+    common = [
+        CommonHolding(ticker=t, holder_count=n, combined_market_value=combined[t])
+        for t, n in holder_counts.items()
+        if n >= 2
+    ]
+    common.sort(key=lambda c: (-c.holder_count, -c.combined_market_value, c.ticker))
+
+    return HoldingsOverlap(
+        portfolio_count=len(holdings),
+        invested_portfolio_count=len(invested),
+        pairs=pairs,
+        common_holdings=common[:top_n],
+    )
+
+
+def get_holdings_overlap(
+    session: Session,
+    *,
+    broker: Broker,
+    owner_ids: set[uuid.UUID] | None = None,
+) -> HoldingsOverlap:
+    """Holdings overlap across the caller's active AI portfolios, at current market value.
+
+    Range-independent. With the brokerage unreachable, positions are valued at
+    average cost so the overlap is still returned.
+    """
+    broker_reachable, _ = _probe_broker(broker)
+    unreachable = _UnreachableBroker()
+    active_sessions = paper_trading_service.list_sessions(
+        session, status=SessionStatus.ACTIVE, limit=_OVERVIEW_SESSION_LIMIT, owner_ids=owner_ids
+    )
+    holdings: list[PortfolioHoldings] = []
+    for row in active_sessions:
+        valuation = paper_trading_service.compute_session_value(
+            session, session_id=row.id, broker=broker if broker_reachable else unreachable
+        )
+        positions: dict[str, float] = {}
+        for position in valuation.positions:
+            ticker = str(position["ticker"])
+            positions[ticker] = positions.get(ticker, 0.0) + float(position["market_value"])
+        holdings.append(
+            PortfolioHoldings(
+                id=str(row.id), label=row.portfolio_name or row.strategy_key, positions=positions
+            )
+        )
+    return compute_holdings_overlap(holdings)
 
 
 def get_dashboard_overview(

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -13,7 +13,20 @@ vi.mock('../../api/client', () => ({
   apiClient: { get: vi.fn(), post: vi.fn() },
 }));
 
+const mockedGet = vi.mocked(apiClient.get);
 const mockedPost = vi.mocked(apiClient.post);
+
+function mockReadiness(canCloseNow: boolean, holdsEquities = !canCloseNow) {
+  mockedGet.mockResolvedValue({
+    data: {
+      market_open: false,
+      holds_equities: holdsEquities,
+      can_close_now: canCloseNow,
+    },
+  });
+}
+
+const MARKET_HINT = /Market closed — this portfolio holds stocks/i;
 
 function closedPosition(
   ticker: string,
@@ -93,6 +106,7 @@ describe('SessionCloseCard', () => {
     expect(mockedPost).toHaveBeenCalledWith(
       '/api/v1/ai-portfolio/sessions/s1/close',
       {},
+      { timeout: 90_000 },
     );
     // Success summary: 2 positions, net realized P&L (250 + -50 = 200).
     expect(await screen.findByText('Portfolio closed')).toBeInTheDocument();
@@ -139,6 +153,89 @@ describe('SessionCloseCard', () => {
 
     expect(
       await screen.findByText(/cannot be closed/i),
+    ).toBeInTheDocument();
+  });
+
+  it('disables the action with a hint while the market is closed and stocks are held', async () => {
+    mockReadiness(false);
+    renderCard(<SessionCloseCard sessionId="s1" status="active" />);
+
+    expect(await screen.findByText(MARKET_HINT)).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Close portfolio' }),
+    ).toBeDisabled();
+    expect(mockedGet).toHaveBeenCalledWith(
+      '/api/v1/ai-portfolio/sessions/s1/close-readiness',
+    );
+  });
+
+  it('keeps the action enabled for a crypto-only portfolio', async () => {
+    mockReadiness(true, false);
+    renderCard(<SessionCloseCard sessionId="s1" status="active" />);
+
+    await waitFor(() => expect(mockedGet).toHaveBeenCalled());
+    expect(
+      screen.getByRole('button', { name: 'Close portfolio' }),
+    ).toBeEnabled();
+    expect(screen.queryByText(MARKET_HINT)).not.toBeInTheDocument();
+  });
+
+  it('keeps the action enabled while readiness is loading', () => {
+    mockedGet.mockReturnValue(new Promise(() => {}));
+    renderCard(<SessionCloseCard sessionId="s1" status="active" />);
+
+    expect(
+      screen.getByRole('button', { name: 'Close portfolio' }),
+    ).toBeEnabled();
+  });
+
+  it('keeps the action enabled when readiness fails', async () => {
+    mockedGet.mockRejectedValue(new Error('boom'));
+    renderCard(<SessionCloseCard sessionId="s1" status="active" />);
+
+    await waitFor(() => expect(mockedGet).toHaveBeenCalled());
+    expect(
+      screen.getByRole('button', { name: 'Close portfolio' }),
+    ).toBeEnabled();
+    expect(screen.queryByText(MARKET_HINT)).not.toBeInTheDocument();
+  });
+
+  it("shows the server's 409 message", async () => {
+    mockReadiness(true);
+    mockedPost.mockRejectedValue(
+      new AxiosError('conflict', 'ERR', undefined, undefined, {
+        status: 409,
+        data: {
+          detail: 'The market is closed — close this portfolio during market hours',
+        },
+      } as never),
+    );
+    const user = userEvent.setup();
+    renderCard(<SessionCloseCard sessionId="s1" status="active" />);
+
+    await user.click(screen.getByRole('button', { name: 'Close portfolio' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm close' }));
+
+    expect(
+      await screen.findByText(
+        'The market is closed — close this portfolio during market hours',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('explains a timed-out close may still complete', async () => {
+    mockReadiness(true);
+    mockedPost.mockRejectedValue(
+      new AxiosError('timeout of 90000ms exceeded', 'ECONNABORTED'),
+    );
+    const user = userEvent.setup();
+    renderCard(<SessionCloseCard sessionId="s1" status="active" />);
+
+    await user.click(screen.getByRole('button', { name: 'Close portfolio' }));
+    await user.click(screen.getByRole('button', { name: 'Confirm close' }));
+
+    expect(
+      await screen.findByText(/taking longer than expected — it may still complete/i),
     ).toBeInTheDocument();
   });
 });

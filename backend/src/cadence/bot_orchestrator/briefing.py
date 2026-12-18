@@ -34,6 +34,8 @@ from cadence.bot_orchestrator.constants import BRIEFING_INDICES, MIN_BOT_CAPITAL
 from cadence.bot_orchestrator.models import BotOrchestrator
 from cadence.bot_orchestrator.service import (
     OrchestratorFigures,
+    days_since_last_activity,
+    last_trade_times,
     orchestrator_bots,
     orchestrator_figures,
 )
@@ -245,9 +247,16 @@ def preset_rows() -> list[dict[str, Any]]:
 
 # Bots & limits ---------------------------------------------------------------
 def running_bot_row(
-    db: Session, bot: BotSession, *, now: datetime
+    db: Session,
+    bot: BotSession,
+    *,
+    now: datetime,
+    last_trade: datetime | None = None,
 ) -> dict[str, Any]:
-    """An active bot with its performance (the AI may choose to stop it)."""
+    """An active bot with its performance and trading activity (the AI may stop it).
+
+    ``last_trade`` is the bot's most recent fill time (``None`` when it never traded).
+    """
     kpis = bot_service.bot_session_kpis(db, bot)
     round_trips = bot_service.bot_round_trips(db, bot)
     wins = sum(1 for t in round_trips if t.realised_pnl > 0)
@@ -263,6 +272,8 @@ def running_bot_row(
         "open_positions": len(bot.positions),
         "closed_trades": len(round_trips),
         "win_rate": _r(wins / len(round_trips)) if round_trips else None,
+        "total_trades": bot.total_trades,
+        "days_since_last_trade": days_since_last_activity(bot, last_trade, now),
     }
 
 
@@ -280,6 +291,7 @@ def limit_block(
         "min_bot_capital": MIN_BOT_CAPITAL,
         "max_bot_capital": _r(per_bot_cap, 2),
         "max_tickers_per_bot": orchestrator.max_tickers_per_bot,
+        "idle_retire_days": orchestrator.idle_retire_days,
     }
 
 
@@ -319,6 +331,7 @@ def build_briefing(
     liquidating = [
         b for b in bots if b.status != BotSessionStatus.ACTIVE.value and b.positions
     ]
+    last_trades = last_trade_times(db, [b.id for b in active])
     return {
         "as_of": now.isoformat(),
         "market": [
@@ -334,7 +347,10 @@ def build_briefing(
         "candidates": candidate_rows(assets, snapshots, annotations),
         "strategies": strategy_rows(),
         "presets": preset_rows(),
-        "running_bots": [running_bot_row(db, b, now=now) for b in active],
+        "running_bots": [
+            running_bot_row(db, b, now=now, last_trade=last_trades.get(b.id))
+            for b in active
+        ],
         "liquidating_bots": [
             {
                 "bot_id": str(b.id),

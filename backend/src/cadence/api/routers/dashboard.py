@@ -16,6 +16,7 @@ from cadence.accounts.service import CurrentAccount
 from cadence.api.keys import get_caller_read_broker
 from cadence.api.schemas import (
     DashboardAiCostsRead,
+    DashboardHoldingsOverlapRead,
     DashboardMetrics,
     DashboardOrchestratorAiCostRead,
     DashboardOverview,
@@ -27,6 +28,7 @@ from cadence.dashboard.service import (
     get_dashboard_ai_costs,
     get_dashboard_metrics,
     get_dashboard_overview,
+    get_holdings_overlap,
 )
 from cadence.database import get_db
 
@@ -90,4 +92,18 @@ def read_dashboard_ai_costs(db: DbSession, account: CurrentAccount) -> Dashboard
             for o in costs.orchestrators
         ],
         total_ai_cost_usd=costs.total_ai_cost_usd,
+    )
+
+
+@router.get("/holdings-overlap", response_model=DashboardHoldingsOverlapRead)
+def read_dashboard_holdings_overlap(
+    db: DbSession, broker: BrokerDep, account: CurrentAccount
+) -> DashboardHoldingsOverlapRead:
+    """Return how much the caller's active AI portfolios overlap in current holdings.
+
+    Range-independent; positions are valued at average cost when the brokerage is
+    unreachable.
+    """
+    return DashboardHoldingsOverlapRead.model_validate(
+        get_holdings_overlap(db, broker=broker, owner_ids={account.user_id})
     )

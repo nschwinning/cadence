@@ -43,6 +43,10 @@ class AIBuildParams:
     use_price_ml: bool = False
     use_news_sentiment: bool = False
     include_watchlist: bool = False
+    churn_control_enabled: bool = False
+    churn_min_trade_usd: float = 100.0
+    churn_drift_band_pct: float = 0.02
+    churn_min_holding_days: int = 5
     rebalance_cadence: str = RebalanceCadence.DAILY.value
     savings_plan: SavingsPlanTerms | None = None
 
@@ -67,6 +71,10 @@ class AIBuildParams:
             "use_price_ml": self.use_price_ml,
             "use_news_sentiment": self.use_news_sentiment,
             "include_watchlist": self.include_watchlist,
+            "churn_control_enabled": self.churn_control_enabled,
+            "churn_min_trade_usd": self.churn_min_trade_usd,
+            "churn_drift_band_pct": self.churn_drift_band_pct,
+            "churn_min_holding_days": self.churn_min_holding_days,
             "rebalance_cadence": self.rebalance_cadence,
             "savings_plan": (
                 None if self.savings_plan is None else self.savings_plan.to_payload()
@@ -110,6 +118,10 @@ class AIBuildParams:
             use_price_ml=bool(payload.get("use_price_ml", False)),
             use_news_sentiment=bool(payload.get("use_news_sentiment", False)),
             include_watchlist=bool(payload.get("include_watchlist", False)),
+            churn_control_enabled=bool(payload.get("churn_control_enabled", False)),
+            churn_min_trade_usd=float(payload.get("churn_min_trade_usd", 100.0)),
+            churn_drift_band_pct=float(payload.get("churn_drift_band_pct", 0.02)),
+            churn_min_holding_days=int(payload.get("churn_min_holding_days", 5)),
             rebalance_cadence=str(
                 payload.get("rebalance_cadence", RebalanceCadence.DAILY.value)
             ),

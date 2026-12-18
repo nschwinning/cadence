@@ -26,6 +26,7 @@ const orchestrator: BotOrchestrator = {
   max_parallel_bots: 3,
   max_bot_share: 0.5,
   max_tickers_per_bot: 5,
+  idle_retire_days: 14,
   cadence: 'weekly',
   model: 'gpt-6-luna',
   benchmark: 'SP500',
@@ -144,6 +145,50 @@ describe('OrchestratorsPage', () => {
     expect(screen.getByLabelText('Max per bot (% of pool)')).toHaveValue(50);
     expect(screen.getByLabelText('Max tickers per bot')).toHaveValue(5);
     expect(screen.getByLabelText('Decision cadence')).toHaveValue('daily');
+    expect(screen.getByLabelText('Retire idle bots after (days)')).toHaveValue(14);
+  });
+
+  it.each(['-1', '366', '2.5'])(
+    'blocks an idle-retirement threshold of %s',
+    async (value) => {
+      mockedGet.mockImplementation(routeGet());
+      const user = userEvent.setup();
+      renderPage();
+
+      await user.click(await screen.findByRole('button', { name: 'Deploy orchestrator' }));
+      await user.type(screen.getByLabelText('Name'), 'Desk');
+      const idle = screen.getByLabelText('Retire idle bots after (days)');
+      await user.clear(idle);
+      await user.type(idle, value);
+
+      expect(idle).toHaveAttribute('aria-invalid', 'true');
+      const dialog = screen.getByRole('dialog');
+      expect(
+        within(dialog).getByRole('button', { name: 'Deploy orchestrator' }),
+      ).toBeDisabled();
+    },
+  );
+
+  it('sends an idle-retirement threshold of 0 to switch the rule off', async () => {
+    mockedGet.mockImplementation(routeGet());
+    mockedPost.mockResolvedValue({ data: { ...orchestrator, id: 'o2', bots: [] } });
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByRole('button', { name: 'Deploy orchestrator' }));
+    await user.type(screen.getByLabelText('Name'), 'Patient desk');
+    const idle = screen.getByLabelText('Retire idle bots after (days)');
+    await user.clear(idle);
+    await user.type(idle, '0');
+    const dialog = screen.getByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Deploy orchestrator' }));
+
+    await waitFor(() => {
+      expect(mockedPost).toHaveBeenCalledWith(
+        '/api/v1/bot-orchestrators',
+        expect.objectContaining({ label: 'Patient desk', idle_retire_days: 0 }),
+      );
+    });
   });
 
   it('accepts any capital amount and share (no browser step mismatch)', async () => {
@@ -201,6 +246,7 @@ describe('OrchestratorsPage', () => {
         max_parallel_bots: 3,
         max_bot_share: 0.5,
         max_tickers_per_bot: 5,
+        idle_retire_days: 14,
         cadence: 'weekly',
         model: null,
         benchmark: 'SP500',

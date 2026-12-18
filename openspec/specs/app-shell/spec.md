@@ -2103,3 +2103,135 @@ When a session's risk guardrails are enabled, the session detail view SHALL show
 
 - **WHEN** a user opens the detail view of a session whose scope is both, with guardrails enabled and a maximum per asset class of 60%
 - **THEN** the view SHALL show the maximum per asset class as 60%
+
+### Requirement: AI build form offers churn control
+
+The AI portfolio build form SHALL offer a "Reduce churn" checkbox, ticked by default. While it is ticked, the form SHALL show three editable fields, pre-filled with their defaults:
+- minimum trade size in dollars (100);
+- drift band in percentage points (2);
+- minimum holding period in days (5).
+
+The form SHALL explain that 0 turns that rule off. It SHALL block submission while a value is outside its allowed range. It SHALL send the drift band as a fraction, so 2 points becomes 0.02. When the checkbox is unticked, the form SHALL hide the fields and send churn control as off.
+
+#### Scenario: Default build is opted in
+
+- **WHEN** a user opens the build form and submits without touching churn control
+- **THEN** the request SHALL enable churn control with a minimum trade size of 100, a drift band of 0.02 and a minimum holding period of 5
+
+#### Scenario: Opting out
+
+- **WHEN** a user unticks "Reduce churn"
+- **THEN** the three fields SHALL be hidden and the request SHALL send churn control as off
+
+#### Scenario: Invalid value blocks submit
+
+- **WHEN** a user enters a drift band of 60 points
+- **THEN** the form SHALL show the field as invalid and SHALL NOT submit
+
+### Requirement: Show and edit churn control from the session detail view
+
+The session detail view SHALL show the session's churn-control setting: "Off", or the three values (minimum trade, drift band in points, minimum holding period in days), with a rule set to 0 shown as off. A user who may act on the session SHALL be able to open an editor from there. The editor SHALL let them switch churn control on or off and change the three values, using the same validation as the build form. Saving SHALL send the change, show in-flight and error states, and refresh the displayed setting on success. The view SHALL state that changes apply from the next rebalance. A user who may not act on the session SHALL see the setting without the editor.
+
+#### Scenario: Enable on an existing session
+
+- **WHEN** a user who may act on an opted-out session opens the editor, turns churn control on and saves
+- **THEN** the change SHALL be sent and the detail view SHALL show the new values
+
+#### Scenario: Read-only viewer
+
+- **WHEN** a user who may not act on the session views it
+- **THEN** the churn-control setting SHALL be shown and no editor SHALL be offered
+
+#### Scenario: Save fails
+
+- **WHEN** saving the churn-control change fails
+- **THEN** the editor SHALL show an error and the displayed setting SHALL stay unchanged
+
+### Requirement: Run detail shows orders held by churn control
+
+The AI run detail view SHALL show a "Held by churn control" card when the run held back orders. The card SHALL list each held order's ticker, side, notional and rule in plain words (minimum holding period, drift band, minimum trade size, cash cap). It SHALL be kept separate from the "Skipped / not executed" orders. The card SHALL NOT be shown when the run held nothing back.
+
+#### Scenario: Holds listed
+
+- **WHEN** a user opens a rebalance run that held back a drift-band trim of AAPL
+- **THEN** the "Held by churn control" card SHALL list AAPL with its side, notional and "Drift band"
+
+#### Scenario: No holds
+
+- **WHEN** a user opens a run with no held-back orders
+- **THEN** no "Held by churn control" card SHALL be shown
+
+### Requirement: Close portfolio control respects market hours
+
+On an AI portfolio's detail page, the "Close portfolio" control SHALL be disabled when the session's close readiness reports that a close is not currently allowed, that is, when the equity market is closed and the portfolio holds equities. While disabled, it SHALL show a hint explaining why: "Market closed — this portfolio holds stocks; close it during market hours".
+
+The control SHALL stay enabled in these cases, because the server still enforces the rule:
+- while the readiness read is loading;
+- when the readiness read fails.
+
+The readiness SHALL be refreshed periodically while the page is open, so the control re-enables once the market opens without a manual reload.
+
+When a close request is refused with a conflict, the page SHALL show the server's message rather than a generic one.
+
+The close request SHALL use its own client timeout, long enough to cover the server's worst-case close. That worst case includes the server's wait for sell fills, so the page never reports a close as failed while the server is still completing it. Every other request SHALL keep the application's shared default timeout.
+
+#### Scenario: Close disabled outside market hours for an equity portfolio
+
+- **WHEN** the user opens the detail page of an active AI portfolio that holds equities while the equity market is closed
+- **THEN** the "Close portfolio" control SHALL be disabled and the market-closed hint SHALL be shown
+
+#### Scenario: Close enabled for a crypto-only portfolio outside market hours
+
+- **WHEN** the user opens the detail page of an active AI portfolio that holds only crypto while the equity market is closed
+- **THEN** the "Close portfolio" control SHALL be enabled and no market-closed hint SHALL be shown
+
+#### Scenario: Close enabled while readiness is unknown
+
+- **WHEN** the close-readiness read is still loading or has failed
+- **THEN** the "Close portfolio" control SHALL remain enabled for an active portfolio
+
+#### Scenario: Server refusal is shown readably
+
+- **WHEN** a close request is refused with a conflict carrying a message
+- **THEN** the page SHALL display that message
+
+#### Scenario: Close request outlasts the shared timeout
+
+- **WHEN** the user confirms a close
+- **THEN** the request SHALL use the close-specific timeout, which exceeds the server's sell-fill wait, rather than the shared default
+
+### Requirement: Dashboard portfolio behaviour section
+
+The Dashboard SHALL render a "Portfolio behaviour" section directly after the range-scoped Performance section, showing how much the user's active AI portfolios overlap in their current holdings. It SHALL be marked as reflecting current holdings, and SHALL NOT react to the dashboard range selector or to the combined-equity chart's portfolio selection.
+
+The section SHALL show:
+
+- A **portfolio overlap** list with one row per pair of portfolios, in the order the system returns them (highest overlap first), each row naming both portfolios (each linking to that portfolio's page), the overlap as a percentage, and the number of shared names with the shared tickers visible.
+- A **most commonly held** list with one row per ticker, showing the ticker, how many portfolios hold it, and the combined market value in the app's USD formatting.
+
+When fewer than two AI portfolios hold positions, the section SHALL show an empty-state message explaining that overlap needs at least two portfolios with positions, instead of the lists. While the data is loading or unavailable, the section SHALL NOT block or hide the rest of the dashboard. The data SHALL refresh periodically but less often than the range-scoped overview.
+
+#### Scenario: Pairs and common names render
+
+- **WHEN** the Dashboard loads and three AI portfolios hold positions
+- **THEN** the Portfolio behaviour section SHALL list the three portfolio pairs with their overlap percentages and shared names, and the tickers held by at least two of them with holder counts and combined values
+
+#### Scenario: Portfolio names link to their pages
+
+- **WHEN** the user selects a portfolio name in the overlap list
+- **THEN** the app SHALL navigate to that portfolio's page
+
+#### Scenario: Empty state with fewer than two invested portfolios
+
+- **WHEN** the user has at most one AI portfolio with positions
+- **THEN** the section SHALL show the empty-state message instead of the lists
+
+#### Scenario: Independent of the range selector
+
+- **WHEN** the user changes the dashboard range
+- **THEN** the Portfolio behaviour section SHALL keep showing the same current-holdings figures and SHALL carry its current-holdings marking rather than a range indication
+
+#### Scenario: Failure does not break the dashboard
+
+- **WHEN** the holdings-overlap request fails
+- **THEN** the rest of the dashboard SHALL still render

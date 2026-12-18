@@ -29,14 +29,16 @@ class StopReason(StrEnum):
 
     ``MANUAL`` is a client-initiated stop; ``DRAWDOWN_KILL_SWITCH`` is the
     whole-session drawdown kill-switch firing during a tick; ``ORCHESTRATOR`` is a bot
-    orchestrator stopping one of its bots (or the whole orchestrator being stopped).
-    Stored as free text on ``bot_sessions.stop_reason`` (null for sessions stopped
-    before this was recorded).
+    orchestrator stopping one of its bots (or the whole orchestrator being stopped);
+    ``IDLE`` is an orchestrator retiring a flat bot that has not traded for its
+    idle-retirement threshold. Stored as free text on ``bot_sessions.stop_reason``
+    (null for sessions stopped before this was recorded).
     """
 
     DRAWDOWN_KILL_SWITCH = "drawdown_kill_switch"
     MANUAL = "manual"
     ORCHESTRATOR = "orchestrator"
+    IDLE = "idle"
 
 
 class BotOrigin(StrEnum):

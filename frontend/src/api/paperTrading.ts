@@ -17,6 +17,7 @@ import type {
   PaperTradingSession,
   PaperTradingSessionKpis,
   PaperTradingSessionListResponse,
+  SessionChurnControlChange,
   SessionRunListResponse,
   SessionSectorPerformance,
   SessionStatus,
@@ -249,6 +250,18 @@ export async function changeSessionBenchmark(
   return data;
 }
 
+/** Change a session's churn-control opt-in and rule values; returns the updated session. */
+export async function changeSessionChurnControl(
+  sessionId: string,
+  change: SessionChurnControlChange,
+): Promise<PaperTradingSession> {
+  const { data } = await apiClient.put<PaperTradingSession>(
+    `/api/v1/paper-trading/sessions/${encodeURIComponent(sessionId)}/churn-control`,
+    change,
+  );
+  return data;
+}
+
 /** Change a session's AI model; returns the updated session. */
 export async function changeSessionModel(
   sessionId: string,
@@ -419,6 +432,16 @@ export function useChangeSessionBenchmark(sessionId: string) {
       // shared helper already refreshes the benchmark figures and chart overlay.
       invalidateSessionDependents(queryClient);
     },
+  });
+}
+
+/** Mutation changing a session's churn control; refreshes the session. */
+export function useChangeSessionChurnControl(sessionId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<PaperTradingSession, unknown, SessionChurnControlChange>({
+    mutationFn: (change: SessionChurnControlChange) =>
+      changeSessionChurnControl(sessionId, change),
+    onSuccess: () => invalidateSessionDependents(queryClient),
   });
 }
 

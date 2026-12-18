@@ -23,6 +23,7 @@ import time
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 from typing import Any
 
 from cadence.ai_portfolio.agent import AIPortfolioStock, AITargetAllocation
@@ -297,6 +298,34 @@ class _OrderIntent:
     reason: str
 
 
+@dataclass(frozen=True)
+class ChurnControl:
+    """A session's churn-control rule values for one rebalance run; 0 turns a rule off."""
+
+    min_trade_usd: float
+    drift_band: float
+    min_holding_days: int
+    now: datetime
+
+
+@dataclass(frozen=True)
+class ChurnHold:
+    """A planned order churn control held back, with the first rule that matched."""
+
+    ticker: str
+    side: str
+    rule: str  # min_holding_period | drift_band | min_trade_size | cash_cap
+    notional: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "ticker": self.ticker,
+            "side": self.side,
+            "rule": self.rule,
+            "notional": round(self.notional, 2),
+        }
+
+
 class AIPortfolioExecutor:
     """Sizes and places AI portfolio orders through a :class:`Broker` (long-only)."""
 
@@ -324,6 +353,7 @@ class AIPortfolioExecutor:
         # plan with no deployable unallocated cash). The caller reads it to record a
         # SKIPPED run instead of applying trades.
         self.skipped_noop = False
+        self.churn_holds: list[ChurnHold] = []
 
     def _reserve_cash_buffer(self, base: float, has_crypto: bool) -> float:
         """Shrink the sizing ``base`` by the reserved cash buffer.
@@ -593,6 +623,8 @@ class AIPortfolioExecutor:
         fractionable: dict[str, bool] | None = None,
         blocked: frozenset[str] = frozenset(),
         cash_fraction: float = 0.0,
+        churn: ChurnControl | None = None,
+        opened_at: dict[str, datetime] | None = None,
     ) -> list[TradeResult]:
         """Trade toward the AI's target weights, delta by delta.
 
@@ -649,8 +681,14 @@ class AIPortfolioExecutor:
         ``blocked`` holds the symbol keys of tickers the session still has an open
         (unbooked) order for: they are not traded this run and the larger of their
         target and held weight stays cash.
+
+        ``churn`` (the session opted into churn control) holds back planned orders
+        after sizing — see :meth:`_apply_churn_control`; held orders are recorded on
+        :attr:`churn_holds`, not returned as results. ``opened_at`` maps a held
+        ticker to when its position was opened, for the minimum holding period.
         """
         self.skipped_noop = False
+        self.churn_holds = []
         classes = asset_classes or {}
         frac = fractionable or {}
         if crypto_only:
@@ -854,6 +892,21 @@ class AIPortfolioExecutor:
             else:
                 buy_intents.append(intent)
 
+        if churn is not None:
+            sell_intents, buy_intents = self._apply_churn_control(
+                churn,
+                sell_intents,
+                buy_intents,
+                priced=priced,
+                final_weight=final_weight,
+                net_base=net_base,
+                reserve=base - net_base,
+                unallocated_cash=unallocated_cash,
+                caps=caps,
+                opened_at=opened_at or {},
+                fractionable=frac,
+            )
+
         # No-op skip: the plan can only buy (no sells) and there is no cash to
         # deploy beyond the reserved buffer, so submitting it would do nothing but
         # churn fees. Decided from the planned intents before any submission, so no
@@ -901,6 +954,126 @@ class AIPortfolioExecutor:
                 )
 
         return results
+
+    def _apply_churn_control(
+        self,
+        churn: ChurnControl,
+        sell_intents: list[_OrderIntent],
+        buy_intents: list[_OrderIntent],
+        *,
+        priced: dict[str, tuple[float, AssetClass, Position | None]],
+        final_weight: dict[str, float],
+        net_base: float,
+        reserve: float,
+        unallocated_cash: float | None,
+        caps: GuardrailCaps | None,
+        opened_at: dict[str, datetime],
+        fractionable: dict[str, bool],
+    ) -> tuple[list[_OrderIntent], list[_OrderIntent]]:
+        """Hold back planned orders by the churn rules, then cap buys if a sell was held.
+
+        Rules run in order — minimum holding period (sells), drift band, minimum
+        trade size — and the first match is recorded on :attr:`churn_holds`. A rule
+        set to 0 never matches. Full exits are exempt from the drift band and the
+        minimum trade size; new entries from the drift band; a trim of a position
+        above the per-asset guardrail cap from the drift band.
+        """
+        min_age = timedelta(days=churn.min_holding_days)
+
+        def hold_rule(intent: _OrderIntent) -> str | None:
+            pos = priced[intent.ticker][2]
+            target = final_weight.get(intent.ticker, 0.0)
+            full_exit = pos is not None and target <= 1e-12
+            if intent.side == "sell" and churn.min_holding_days > 0:
+                opened = opened_at.get(intent.ticker)
+                if opened is not None and churn.now - opened < min_age:
+                    return "min_holding_period"
+            if churn.drift_band > 0 and pos is not None and not full_exit and net_base > 0:
+                current = pos.quantity * intent.price / net_base
+                above_cap = (
+                    intent.side == "sell"
+                    and caps is not None
+                    and current > caps.max_per_asset
+                )
+                if not above_cap and abs(current - target) < churn.drift_band:
+                    return "drift_band"
+            if (
+                churn.min_trade_usd > 0
+                and not full_exit
+                and intent.quantity * intent.price < churn.min_trade_usd
+            ):
+                return "min_trade_size"
+            return None
+
+        def keep(intents: list[_OrderIntent]) -> list[_OrderIntent]:
+            kept: list[_OrderIntent] = []
+            for intent in intents:
+                rule = hold_rule(intent)
+                if rule is None:
+                    kept.append(intent)
+                else:
+                    self.churn_holds.append(
+                        ChurnHold(
+                            intent.ticker,
+                            intent.side,
+                            rule,
+                            intent.quantity * intent.price,
+                        )
+                    )
+            return kept
+
+        planned_sells = len(sell_intents)
+        sells = keep(sell_intents)
+        buys = keep(buy_intents)
+        if len(sells) == planned_sells or not buys:
+            return sells, buys
+
+        # A held sell no longer funds the buys sized against it: cap the buys at
+        # the free cash above the buffer plus the sells still being placed.
+        budget = sum(i.quantity * i.price for i in sells)
+        if unallocated_cash is not None:
+            budget += max(unallocated_cash - reserve, 0.0)
+        total = sum(i.quantity * i.price for i in buys)
+        if total <= budget:
+            return sells, buys
+        scale = budget / total if total > 0 else 0.0
+        capped: list[_OrderIntent] = []
+        for intent in buys:
+            is_crypto = intent.asset_class is AssetClass.CRYPTO
+            is_frac = is_crypto or fractionable.get(intent.ticker, False)
+            raw = intent.quantity * scale
+            if is_frac:
+                precision = CRYPTO_QTY_PRECISION if is_crypto else EQUITY_QTY_PRECISION
+                factor = 10**precision
+                qty: float = math.floor(raw * factor) / factor
+                min_notional = (
+                    MIN_CRYPTO_NOTIONAL_USD if is_crypto else MIN_EQUITY_NOTIONAL_USD
+                )
+                unit = "units" if is_crypto else "shares"
+                too_small = qty <= 0 or qty * intent.price < min_notional
+            else:
+                qty = math.floor(raw)
+                unit = "shares"
+                too_small = qty < 1
+            notional = qty * intent.price
+            if too_small or (churn.min_trade_usd > 0 and notional < churn.min_trade_usd):
+                self.churn_holds.append(
+                    ChurnHold(
+                        intent.ticker,
+                        intent.side,
+                        "cash_cap",
+                        intent.quantity * intent.price,
+                    )
+                )
+                continue
+            capped.append(
+                replace(
+                    intent,
+                    quantity=qty,
+                    reason=f"Bought {qty} {unit} toward target (capped by churn control)",
+                )
+            )
+        return sells, capped
 
     def _cap_crypto_sell(self, ticker: str, quantity: float) -> float:
         """Cap a crypto sell at the account's holding of the coin.
@@ -1068,7 +1241,8 @@ class AIPortfolioExecutor:
         fully sold (equities in whole shares, crypto fractionally). Unlike
         :meth:`execute_rebalance`, there is no market-open guard — a sell is always
         submitted (real Alpaca queues an equity market order for the next open; the
-        stub fills immediately). Positions are processed in ticker order and one
+        stub fills immediately). Callers own the market-hours policy: the AI close
+        flow refuses an equity close while the market is closed. Positions are processed in ticker order and one
         ticker's failure is recorded as not executed without aborting the rest.
         """
         classes = asset_classes or {}

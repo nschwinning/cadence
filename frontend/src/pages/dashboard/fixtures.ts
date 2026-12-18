@@ -2,6 +2,7 @@
 
 import type {
   DashboardAiCosts,
+  DashboardHoldingsOverlap,
   DashboardOverview,
   DashboardSessionPerformance,
 } from '../../types/api';
@@ -122,6 +123,50 @@ export function makeAiCosts(
     ],
     orchestrators: [],
     total_ai_cost_usd: 1.5,
+    ...overrides,
+  };
+}
+
+/** Build a holdings-overlap payload: three portfolios with positions. */
+export function makeHoldingsOverlap(
+  overrides: Partial<DashboardHoldingsOverlap> = {},
+): DashboardHoldingsOverlap {
+  return {
+    portfolio_count: 3,
+    invested_portfolio_count: 3,
+    pairs: [
+      {
+        a_id: 'a',
+        a_label: 'Portfolio A',
+        b_id: 'b',
+        b_label: 'Portfolio B',
+        overlap: 0.82,
+        shared_count: 3,
+        shared_tickers: ['AAPL', 'MSFT', 'NVDA'],
+      },
+      {
+        a_id: 'a',
+        a_label: 'Portfolio A',
+        b_id: 'c',
+        b_label: 'Portfolio C',
+        overlap: 0.25,
+        shared_count: 1,
+        shared_tickers: ['AAPL'],
+      },
+      {
+        a_id: 'b',
+        a_label: 'Portfolio B',
+        b_id: 'c',
+        b_label: 'Portfolio C',
+        overlap: 0,
+        shared_count: 0,
+        shared_tickers: [],
+      },
+    ],
+    common_holdings: [
+      { ticker: 'AAPL', holder_count: 3, combined_market_value: 12345.5 },
+      { ticker: 'MSFT', holder_count: 2, combined_market_value: 8000 },
+    ],
     ...overrides,
   };
 }

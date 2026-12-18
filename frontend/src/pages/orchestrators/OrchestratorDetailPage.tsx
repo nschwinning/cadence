@@ -193,6 +193,14 @@ function Header({ orchestrator }: { orchestrator: BotOrchestratorDetail }) {
         />
         <Fact label="Max tickers per bot" value={String(orchestrator.max_tickers_per_bot)} />
         <Fact
+          label="Idle retirement"
+          value={
+            orchestrator.idle_retire_days > 0
+              ? `after ${orchestrator.idle_retire_days} days`
+              : 'off'
+          }
+        />
+        <Fact
           label="Created"
           value={new Date(orchestrator.created_at).toLocaleString()}
         />
@@ -311,6 +319,10 @@ function describeAction(action: OrchestratorAction): string {
   const preset = typeof source.preset_key === 'string' ? source.preset_key : null;
   const tickers = Array.isArray(source.tickers) ? (source.tickers as string[]) : [];
   const onTickers = tickers.length > 0 ? ` on ${tickers.join(', ')}` : '';
+  if (action.kind === 'retire') {
+    const idle = typeof action.idle_days === 'number' ? ` — no trades for ${action.idle_days} days` : '';
+    return `Retired (idle) ${preset ?? `bot ${String(source.bot_id ?? '')}`}${onTickers}${idle}`;
+  }
   if (action.kind === 'stop') {
     return `Stop ${preset ?? `bot ${String(source.bot_id ?? '')}`}${onTickers}`;
   }

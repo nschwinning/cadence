@@ -88,6 +88,7 @@ export function DeployOrchestratorCard() {
   const [maxBots, setMaxBots] = useState('3');
   const [maxSharePct, setMaxSharePct] = useState('50');
   const [maxTickers, setMaxTickers] = useState('5');
+  const [idleDays, setIdleDays] = useState('14');
   const [cadence, setCadence] = useState('daily');
   const [model, setModel] = useState('');
   const [benchmark, setBenchmark] = useState('SP500');
@@ -106,10 +107,17 @@ export function DeployOrchestratorCard() {
     Number.isFinite(shareFraction) && shareFraction > 0 && shareFraction <= 1;
   const maxTickersValue = Number.parseInt(maxTickers, 10);
   const maxTickersValid = inRange(maxTickersValue, 1, 10);
+  const idleDaysValue = idleDays.trim() === '' ? Number.NaN : Number(idleDays);
+  const idleDaysValid = inRange(idleDaysValue, 0, 365);
   const labelValid = label.trim().length > 0;
 
   const canSubmit =
-    labelValid && capitalValid && maxBotsValid && shareValid && maxTickersValid;
+    labelValid &&
+    capitalValid &&
+    maxBotsValid &&
+    shareValid &&
+    maxTickersValid &&
+    idleDaysValid;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -120,6 +128,7 @@ export function DeployOrchestratorCard() {
       max_parallel_bots: maxBotsValue,
       max_bot_share: shareFraction,
       max_tickers_per_bot: maxTickersValue,
+      idle_retire_days: idleDaysValue,
       cadence,
       model: model === '' ? null : model,
       benchmark,
@@ -196,6 +205,17 @@ export function DeployOrchestratorCard() {
           onChange={setMaxTickers}
           hint="Tickers the AI may give one bot (1–10)."
           invalid={!maxTickersValid}
+        />
+        <NumberInput
+          id="orchestrator-idle-days"
+          label="Retire idle bots after (days)"
+          min={0}
+          max={365}
+          step={1}
+          value={idleDays}
+          onChange={setIdleDays}
+          hint="Flat bots with no trades for this long are stopped (0 = never)."
+          invalid={!idleDaysValid}
         />
         <div>
           <label

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy.orm import Session
@@ -15,8 +15,8 @@ from cadence.bot_orchestrator.errors import (
 )
 from cadence.bot_orchestrator.models import BotOrchestrator
 from cadence.strategy_bots import service as bot_service
-from cadence.strategy_bots.constants import BotOrigin
-from cadence.strategy_bots.models import BotPosition, BotSession
+from cadence.strategy_bots.constants import BotOrigin, StopReason
+from cadence.strategy_bots.models import BotPosition, BotSession, BotTrade
 
 _NOW = datetime(2026, 11, 10, 14, 0, tzinfo=UTC)
 
@@ -83,6 +83,7 @@ def test_create_orchestrator_with_defaults(db_session: Session) -> None:
     assert orchestrator.max_parallel_bots == 3
     assert orchestrator.max_bot_share == 0.5
     assert orchestrator.max_tickers_per_bot == 5
+    assert orchestrator.idle_retire_days == 14
     assert orchestrator.cadence == "daily"
     assert orchestrator.benchmark == "SP500"
     assert orchestrator.model  # defaults to the configured AI model
@@ -100,6 +101,10 @@ def test_create_orchestrator_with_defaults(db_session: Session) -> None:
         {"max_bot_share": 1.5},
         {"max_tickers_per_bot": 0},
         {"max_tickers_per_bot": 11},
+        {"idle_retire_days": -1},
+        {"idle_retire_days": 366},
+        {"idle_retire_days": 2.5},
+        {"idle_retire_days": True},
         {"cadence": "hourly"},
         {"model": "not-a-model"},
         {"benchmark": "NOPE"},
@@ -239,3 +244,139 @@ def test_figures_count_liquidating_bots(db_session: Session) -> None:
 
     assert figures.active_bots == 0
     assert figures.liquidating_bots == 1
+
+
+# Idle retirement ----------------------------------------------------------------
+def _age(db: Session, bot: BotSession, days: float) -> None:
+    bot.created_at = _NOW - timedelta(days=days)
+    db.flush()
+
+
+def _fill(db: Session, bot: BotSession, days_ago: float) -> None:
+    db.add(
+        BotTrade(
+            bot_session_id=bot.id,
+            side="buy",
+            ticker=bot.symbols[0].ticker,
+            quantity=1,
+            filled_price=100.0,
+            created_at=_NOW - timedelta(days=days_ago),
+        )
+    )
+    db.flush()
+
+
+@pytest.mark.parametrize("idle_days", [14, 20])
+def test_retire_idle_bots_at_and_past_the_threshold(
+    db_session: Session, idle_days: int
+) -> None:
+    _add_asset(db_session, "AAPL")
+    orchestrator = _orchestrator(db_session)
+    bot = _deploy(db_session, orchestrator, 2_000.0)
+    _age(db_session, bot, 40)
+    _fill(db_session, bot, 30)
+    _fill(db_session, bot, idle_days)
+
+    actions = service.retire_idle_bots(db_session, orchestrator, now=_NOW)
+
+    assert bot.status == "stopped"
+    assert bot.stop_reason == StopReason.IDLE.value
+    assert bot.stopped_at is not None
+    assert actions == [
+        {
+            "kind": "retire",
+            "bot_id": str(bot.id),
+            "bot_name": bot_service.bot_display_name(bot),
+            "preset_key": "ma_crossover_algo6",
+            "tickers": ["AAPL"],
+            "idle_days": idle_days,
+            "reason": f"no trades for {idle_days} days",
+        }
+    ]
+
+
+def test_retire_idle_bots_keeps_a_bot_one_day_short(db_session: Session) -> None:
+    _add_asset(db_session, "AAPL")
+    orchestrator = _orchestrator(db_session)
+    bot = _deploy(db_session, orchestrator, 2_000.0)
+    _age(db_session, bot, 40)
+    _fill(db_session, bot, 13.5)
+
+    assert service.retire_idle_bots(db_session, orchestrator, now=_NOW) == []
+    assert bot.status == "active"
+
+
+def test_retire_idle_bots_never_retires_a_bot_holding_a_position(
+    db_session: Session,
+) -> None:
+    _add_asset(db_session, "AAPL")
+    orchestrator = _orchestrator(db_session)
+    bot = _deploy(db_session, orchestrator, 2_000.0)
+    _age(db_session, bot, 40)
+    _fill(db_session, bot, 30)
+    _hold(db_session, bot, 5, 100.0)
+
+    assert service.retire_idle_bots(db_session, orchestrator, now=_NOW) == []
+    assert bot.status == "active"
+
+
+def test_retire_idle_bots_gives_a_young_bot_the_full_threshold(
+    db_session: Session,
+) -> None:
+    _add_asset(db_session, "AAPL")
+    orchestrator = _orchestrator(db_session)
+    young = _deploy(db_session, orchestrator, 2_000.0)
+    _age(db_session, young, 10)
+
+    assert service.retire_idle_bots(db_session, orchestrator, now=_NOW) == []
+    assert young.status == "active"
+
+    _age(db_session, young, 14)
+    actions = service.retire_idle_bots(db_session, orchestrator, now=_NOW)
+    assert [a["idle_days"] for a in actions] == [14]
+
+
+def test_retire_idle_bots_is_off_at_zero(db_session: Session) -> None:
+    _add_asset(db_session, "AAPL")
+    orchestrator = _orchestrator(db_session, idle_retire_days=0)
+    bot = _deploy(db_session, orchestrator, 2_000.0)
+    _age(db_session, bot, 200)
+
+    assert service.retire_idle_bots(db_session, orchestrator, now=_NOW) == []
+    assert bot.status == "active"
+
+
+def test_retire_idle_bots_leaves_other_bots_alone(db_session: Session) -> None:
+    _add_asset(db_session, "AAPL")
+    orchestrator = _orchestrator(db_session)
+    other = _orchestrator(db_session, label="Other")
+    others_bot = _deploy(db_session, other, 2_000.0)
+    _age(db_session, others_bot, 40)
+    manual = bot_service.create_bot_session(
+        db_session,
+        preset_key="ma_crossover_algo6",
+        tickers=["AAPL"],
+        initial_capital=2_000.0,
+        benchmark="SP500",
+    )
+    _age(db_session, manual, 40)
+
+    assert service.retire_idle_bots(db_session, orchestrator, now=_NOW) == []
+    assert others_bot.status == "active"
+    assert manual.status == "active"
+
+
+def test_retire_idle_bots_returns_the_cash_once(db_session: Session) -> None:
+    _add_asset(db_session, "AAPL")
+    orchestrator = _orchestrator(db_session)
+    bot = _deploy(db_session, orchestrator, 2_000.0)
+    _age(db_session, bot, 40)
+    assert orchestrator.free_capital == 8_000.0
+
+    service.retire_idle_bots(db_session, orchestrator, now=_NOW)
+    assert orchestrator.free_capital == 10_000.0
+    assert bot.capital_returned_at is not None
+
+    assert service.retire_idle_bots(db_session, orchestrator, now=_NOW) == []
+    service.settle_returned_capital(db_session, orchestrator)
+    assert orchestrator.free_capital == 10_000.0

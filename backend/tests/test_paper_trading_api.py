@@ -1120,3 +1120,117 @@ def test_list_sessions_realised_reflects_closed_lots(
     assert resp.status_code == 200
     item = next(i for i in resp.json()["items"] if i["id"] == str(sess.id))
     assert item["realised_pnl"] == pytest.approx(350.0)
+
+
+# --------------------------------------------------------------------------- #
+# Churn-control change endpoint
+# --------------------------------------------------------------------------- #
+
+
+def _churn_url(session_id: object) -> str:
+    return f"/api/v1/paper-trading/sessions/{session_id}/churn-control"
+
+
+def _churn_values(row: object) -> tuple[object, ...]:
+    return (
+        row.churn_control_enabled,  # type: ignore[attr-defined]
+        row.churn_min_trade_usd,  # type: ignore[attr-defined]
+        row.churn_drift_band_pct,  # type: ignore[attr-defined]
+        row.churn_min_holding_days,  # type: ignore[attr-defined]
+    )
+
+
+def test_session_read_reports_churn_control_off_by_default(
+    client: TestClient, db_session: Session
+) -> None:
+    session_id = _seed(db_session)
+    resp = client.get("/api/v1/paper-trading/sessions")
+    item = next(i for i in resp.json()["items"] if i["id"] == str(session_id))
+    assert item["churn_control_enabled"] is False
+    assert item["churn_min_trade_usd"] == 100.0
+    assert item["churn_drift_band_pct"] == 0.02
+    assert item["churn_min_holding_days"] == 5
+
+
+def test_change_churn_control_enables_with_values(
+    client: TestClient, db_session: Session
+) -> None:
+    session_id = _seed(db_session)
+    resp = client.put(
+        _churn_url(session_id),
+        json={
+            "enabled": True,
+            "min_trade_usd": 250,
+            "drift_band_pct": 0.03,
+            "min_holding_days": 7,
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["churn_control_enabled"] is True
+    assert body["churn_min_trade_usd"] == 250.0
+    assert body["churn_drift_band_pct"] == 0.03
+    assert body["churn_min_holding_days"] == 7
+    db_session.expire_all()
+    assert _churn_values(service.get_session(db_session, session_id)) == (
+        True,
+        250.0,
+        0.03,
+        7,
+    )
+
+
+def test_change_churn_control_disables(client: TestClient, db_session: Session) -> None:
+    session_id = _seed(db_session)
+    client.put(_churn_url(session_id), json={"enabled": True, "min_trade_usd": 250})
+    resp = client.put(_churn_url(session_id), json={"enabled": False})
+    assert resp.status_code == 200
+    assert resp.json()["churn_control_enabled"] is False
+    db_session.expire_all()
+    assert service.get_session(db_session, session_id).churn_control_enabled is False
+
+
+def test_change_churn_control_unknown_session_is_404(client: TestClient) -> None:
+    resp = client.put(_churn_url(uuid.uuid4()), json={"enabled": True})
+    assert resp.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"enabled": True, "min_holding_days": -1},
+        {"enabled": True, "min_holding_days": 366},
+        {"enabled": True, "min_holding_days": 2.5},
+        {"enabled": True, "drift_band_pct": 0.8},
+        {"enabled": True, "min_trade_usd": -5},
+        {"enabled": True, "min_trade_usd": 1_000_001},
+    ],
+)
+def test_change_churn_control_out_of_range_is_422_and_unchanged(
+    client: TestClient, db_session: Session, payload: dict[str, object]
+) -> None:
+    session_id = _seed(db_session)
+    resp = client.put(_churn_url(session_id), json=payload)
+    assert resp.status_code == 422
+    db_session.expire_all()
+    assert _churn_values(service.get_session(db_session, session_id)) == (
+        False,
+        100.0,
+        0.02,
+        5,
+    )
+
+
+def test_change_churn_control_admin_on_other_users_session_is_403(
+    client: TestClient, db_session: Session
+) -> None:
+    from cadence.accounts.service import Account, current_account
+
+    session_id = _seed(db_session)
+    app.dependency_overrides[current_account] = lambda: Account(
+        user_id=uuid.uuid4(), username="root", is_admin=True
+    )
+    resp = client.put(_churn_url(session_id), json={"enabled": True})
+    assert resp.status_code == 403
+    db_session.expire_all()
+    assert service.get_session(db_session, session_id).churn_control_enabled is False

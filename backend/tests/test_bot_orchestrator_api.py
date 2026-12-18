@@ -73,6 +73,7 @@ def test_create_and_read(client: TestClient) -> None:
     assert body["value"] == 10_000.0
     assert body["allocated_capital"] == 0.0
     assert body["max_parallel_bots"] == 3
+    assert body["idle_retire_days"] == 14
     assert body["cadence"] == "daily"
     assert body["bots"] == []
     assert body["last_run"] is None
@@ -85,6 +86,28 @@ def test_create_and_read(client: TestClient) -> None:
 def test_create_invalid_config_422(client: TestClient) -> None:
     resp = client.post(_BASE, json={"label": "Tiny", "capital": 1_000.0})
     assert resp.status_code == 422
+
+
+@pytest.mark.parametrize("idle_retire_days", [-1, 366, 2.5, "soon"])
+def test_create_invalid_idle_retire_days_422(
+    client: TestClient, idle_retire_days: object
+) -> None:
+    resp = client.post(
+        _BASE,
+        json={"label": "Core", "capital": 10_000.0, "idle_retire_days": idle_retire_days},
+    )
+    assert resp.status_code == 422
+    assert client.get(_BASE).json()["total"] == 0
+
+
+def test_idle_retire_days_round_trips(client: TestClient) -> None:
+    off = _create(client, label="Patient", idle_retire_days=0)
+    month = _create(client, label="Monthly", idle_retire_days=30)
+
+    assert off["idle_retire_days"] == 0
+    assert client.get(f"{_BASE}/{month['id']}").json()["idle_retire_days"] == 30
+    listed = {o["label"]: o["idle_retire_days"] for o in client.get(_BASE).json()["items"]}
+    assert listed == {"Patient": 0, "Monthly": 30}
 
 
 def test_list_hides_archived_unless_requested(client: TestClient) -> None:

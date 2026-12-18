@@ -68,7 +68,7 @@ def test_prompt_includes_every_section() -> None:
     assert '"free_capital":7000.0' in prompt
     assert "donchian_turtle_algo25" in prompt
     assert '"bot_id":"b-1"' in prompt
-    assert ORCHESTRATOR_PROMPT_VERSION >= 3
+    assert ORCHESTRATOR_PROMPT_VERSION == 4
     assert '"style":"breakout"' in prompt
     assert prompt.index("## Strategies") < prompt.index("## Presets")
 
@@ -172,3 +172,10 @@ def test_production_agent_returns_sdk_usage(monkeypatch: pytest.MonkeyPatch) -> 
 
 def test_usage_from_sdk_handles_missing_usage() -> None:
     assert usage_from_sdk(None) is None
+
+
+def test_instructions_mention_idle_bots() -> None:
+    from cadence.bot_orchestrator.agent import _AGENT_INSTRUCTIONS
+
+    assert "days since its last trade" in _AGENT_INSTRUCTIONS
+    assert "idle_retire_days" in _AGENT_INSTRUCTIONS

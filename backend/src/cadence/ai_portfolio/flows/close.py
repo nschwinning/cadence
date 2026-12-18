@@ -1,8 +1,10 @@
 """Close flow: liquidate a session's open positions and stop it, synchronously.
 
-Runs inline (no agent/web search): fully sells every held position regardless of
-market hours, records the sells and realized P&L against a ``close`` event, moves
-the session to ``stopped``, and returns the terminal event.
+Runs inline (no agent/web search): fully sells every held position, records the
+sells and realized P&L against a ``close`` event, moves the session to
+``stopped``, and returns the terminal event. A close is refused while the equity
+market is closed and the session's ledger holds an equity — such sells could
+only queue for the next open.
 """
 
 from __future__ import annotations
@@ -10,6 +12,8 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
 
@@ -36,15 +40,69 @@ from cadence.ai_portfolio.notifications import (
 )
 from cadence.assets import service as assets_service
 from cadence.broker.base import Broker
-from cadence.broker.models import Position
+from cadence.broker.models import AssetClass, Position
 from cadence.notify.base import Notifier
 from cadence.orders.models import OrderOwnerKind
 from cadence.orders.reconcile import reconcile_orders
 from cadence.paper_trading import service as paper_service
 from cadence.paper_trading.constants import RunStatus, SessionStatus
+from cadence.paper_trading.models import SessionPosition
 from cadence.portfolios import service as portfolios_service
 
 logger = logging.getLogger(__name__)
+
+MARKET_CLOSED_MESSAGE = "The market is closed — close this portfolio during market hours"
+
+
+def close_blocked_by_market(
+    ledger: Iterable[SessionPosition],
+    asset_classes: Mapping[str, AssetClass],
+    market_open: bool,
+) -> bool:
+    """Whether a close must be refused: market closed and an equity is held.
+
+    Tickers missing from ``asset_classes`` count as equities (the executor's
+    default), so an unknown holding never lets an unfillable sell through.
+    """
+    if market_open:
+        return False
+    return any(
+        entry.quantity
+        and asset_classes.get(entry.ticker, AssetClass.EQUITY) is AssetClass.EQUITY
+        for entry in ledger
+    )
+
+
+@dataclass(frozen=True)
+class CloseReadiness:
+    """Whether a session's close would currently be allowed, and why."""
+
+    market_open: bool
+    holds_equities: bool
+    can_close_now: bool
+
+
+def close_readiness(
+    session: Session, session_id: uuid.UUID, broker: Broker
+) -> CloseReadiness:
+    """Report whether a session can be closed right now, read-only.
+
+    Uses the same clock rule and ledger classification as :func:`close_session`
+    but never reconciles orders, so it has no side effects; the close itself
+    re-checks after reconciling.
+
+    Raises:
+        SessionNotFoundError: if the session does not exist.
+    """
+    paper_service.get_session(session, session_id)
+    ledger = paper_service.list_open_positions(session, session_id)
+    asset_classes = _asset_class_map(assets_service.list_assets(session))
+    market_open = paper_service._market_is_open(broker)
+    return CloseReadiness(
+        market_open=market_open,
+        holds_equities=close_blocked_by_market(ledger, asset_classes, market_open=False),
+        can_close_now=not close_blocked_by_market(ledger, asset_classes, market_open),
+    )
 
 
 def close_session(
@@ -56,15 +114,21 @@ def close_session(
     """Liquidate all of a session's open positions and stop it, synchronously.
 
     Unlike build/rebalance this runs inline (no agent, no web search, so it's
-    fast): every position the session holds is fully sold — regardless of market
-    hours — the sells and their realized P&L are recorded against a ``close``
-    event, and the session is moved to ``stopped`` so it is excluded from further
-    rebalances and the daily fan-out. Returns the terminal event.
+    fast): every position the session holds is fully sold, the sells and their
+    realized P&L are recorded against a ``close`` event, and the session is moved
+    to ``stopped`` so it is excluded from further rebalances and the daily fan-out.
+    Returns the terminal event.
+
+    Before anything is persisted, the session's journaled orders are reconciled
+    so the ledger reflects its true holdings, then the market guard runs: while
+    the equity market is closed, a ledger holding any equity refuses the close.
+    An unreadable market clock counts as open (the valuation's default).
 
     Raises:
         SessionNotFoundError: if the session does not exist.
         SessionNotEligibleError: if the session is not an active AI-managed session,
-            or a rebalance is still in flight for it.
+            a rebalance is still in flight for it, or the equity market is closed
+            while the session holds an equity position.
     """
     t0 = time.monotonic()
     session_row = paper_service.get_session(session, session_id)
@@ -77,6 +141,29 @@ def close_session(
             "a rebalance is in progress; wait for it to finish before closing"
         )
 
+    # Book any order an earlier run sent but never recorded, so both the market
+    # guard and the liquidation read the session's true holdings.
+    reconcile_orders(
+        session, broker, owner_kind=OrderOwnerKind.AI_SESSION, owner_id=session_row.id
+    )
+    # The session's ledger is the source of truth for what it holds; liquidate
+    # exactly its open positions (no account-wide intersection).
+    ledger = paper_service.list_open_positions(session, session_id)
+    asset_classes = _asset_class_map(assets_service.list_assets(session))
+    if close_blocked_by_market(
+        ledger, asset_classes, paper_service._market_is_open(broker)
+    ):
+        raise SessionNotEligibleError(MARKET_CLOSED_MESSAGE)
+    positions = {
+        entry.ticker: Position(
+            symbol=entry.ticker,
+            quantity=entry.quantity,
+            avg_cost=entry.avg_cost,
+        )
+        for entry in ledger
+        if entry.quantity
+    }
+
     event = create_close_event(session, session_id)
     event.status = EventStatus.RUNNING.value
     session.commit()
@@ -84,25 +171,6 @@ def close_session(
     try:
         portfolio = portfolios_service.get_portfolio(session, session_row.portfolio_id)
 
-        # Book any order an earlier run sent but never recorded, so the ledger read
-        # below is the session's true holdings.
-        reconcile_orders(
-            session, broker, owner_kind=OrderOwnerKind.AI_SESSION, owner_id=session_row.id
-        )
-        # The session's ledger is the source of truth for what it holds; liquidate
-        # exactly its open positions (no account-wide intersection).
-        ledger = paper_service.list_open_positions(session, session_id)
-        positions = {
-            entry.ticker: Position(
-                symbol=entry.ticker,
-                quantity=entry.quantity,
-                avg_cost=entry.avg_cost,
-            )
-            for entry in ledger
-            if entry.quantity
-        }
-
-        asset_classes = _asset_class_map(assets_service.list_assets(session))
         executor = AIPortfolioExecutor(
             broker,
             session_row.allocated_capital,

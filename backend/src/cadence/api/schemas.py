@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 from enum import Enum
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -25,6 +25,11 @@ from cadence.savings_plans.constants import PaymentOutcome, SavingsPlanFrequency
 from cadence.savings_plans.errors import InvalidSavingsPlanError
 from cadence.savings_plans.schedule import SavingsPlanTerms, validate_terms
 from cadence.strategy_bots.constants import BotValueResolution
+
+# Churn-control bounds, shared by the build request and the post-build change.
+ChurnMinTradeUsd = Annotated[float, Field(ge=0, le=1_000_000)]
+ChurnDriftBand = Annotated[float, Field(ge=0, le=0.5)]
+ChurnMinHoldingDays = Annotated[int, Field(ge=0, le=365)]
 
 
 class ServiceStatus(str, Enum):
@@ -490,6 +495,11 @@ class PaperTradingSessionRead(BaseModel):
     # Whether the session's candidate universe includes watchlist-membership assets
     # (frozen at build time). False for sessions built before this option existed.
     include_watchlist: bool
+    # Churn control (editable after build). Off with defaults for older sessions.
+    churn_control_enabled: bool = False
+    churn_min_trade_usd: float = 100.0
+    churn_drift_band_pct: float = 0.02
+    churn_min_holding_days: int = 5
     # The live money triple, marked to market at request time (all-time / ``Max``
     # basis). Not ORM columns — the router computes them from current quotes via
     # ``session_pnl_triple`` and assigns them after validation, so they default to 0
@@ -1027,6 +1037,15 @@ class SessionBenchmarkChangeRequest(BaseModel):
     benchmark: str = Field(..., description="A benchmark id from the catalog")
 
 
+class SessionChurnControlChangeRequest(BaseModel):
+    """Request body for changing a session's churn-control settings."""
+
+    enabled: bool
+    min_trade_usd: ChurnMinTradeUsd = 100.0
+    drift_band_pct: ChurnDriftBand = 0.02
+    min_holding_days: ChurnMinHoldingDays = 5
+
+
 class SessionCapitalIncreaseRequest(BaseModel):
     """Request body for increasing a session's capital (increase-only)."""
 
@@ -1194,6 +1213,16 @@ class AIPortfolioBuildRequest(BaseModel):
         "When enabled, each rebalance assembles candidates from the union of universe- "
         "and watchlist-membership assets. Defaults to off (opt-in).",
     )
+    churn_control_enabled: bool = Field(
+        default=False,
+        description="Opt this portfolio into churn control: rebalances hold back "
+        "orders below the minimum trade size, inside the drift band, or selling a "
+        "position younger than the minimum holding period. Editable after build. "
+        "Defaults to off (opt-in).",
+    )
+    churn_min_trade_usd: ChurnMinTradeUsd = 100.0
+    churn_drift_band_pct: ChurnDriftBand = 0.02
+    churn_min_holding_days: ChurnMinHoldingDays = 5
     rebalance_cadence: RebalanceCadence = Field(
         default=RebalanceCadence.DAILY,
         description="How often the session is automatically rebalanced: 'daily', "
@@ -1353,6 +1382,8 @@ class AIPortfolioEventRead(BaseModel):
     # The AI model that produced this run (a model-catalog id); null for historical
     # events and runs that failed before reaching the agent.
     model: str | None = None
+    # Orders churn control held back on this run (from ``run_stats``); null when none.
+    churn_holds: list[dict[str, Any]] | None = None
     error: str | None
     duration_ms: int | None
     created_at: datetime
@@ -1375,6 +1406,16 @@ class AIPortfolioEventListResponse(BaseModel):
 
     items: list[AIPortfolioEventRead]
     total: int
+
+
+class CloseReadinessRead(BaseModel):
+    """Whether an AI session can be closed right now (equity-market guard)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    market_open: bool
+    holds_equities: bool
+    can_close_now: bool
 
 
 class AIPortfolioRunDetail(BaseModel):
@@ -1740,6 +1781,41 @@ class DashboardAiCostsRead(BaseModel):
     portfolios: list[DashboardPortfolioAiCostRead]
     orchestrators: list[DashboardOrchestratorAiCostRead] = []
     total_ai_cost_usd: float | None
+
+
+class DashboardOverlapPairRead(BaseModel):
+    """Weight overlap (fraction 0–1) between two AI portfolios' current holdings."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    a_id: str
+    a_label: str
+    b_id: str
+    b_label: str
+    overlap: float
+    shared_count: int
+    shared_tickers: list[str]
+
+
+class DashboardCommonHoldingRead(BaseModel):
+    """A ticker held by at least two AI portfolios."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    ticker: str
+    holder_count: int
+    combined_market_value: float
+
+
+class DashboardHoldingsOverlapRead(BaseModel):
+    """Holdings overlap across the caller's active AI portfolios (current holdings)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    portfolio_count: int
+    invested_portfolio_count: int
+    pairs: list[DashboardOverlapPairRead]
+    common_holdings: list[DashboardCommonHoldingRead]
 
 
 # --- System status -----------------------------------------------------------
@@ -2413,6 +2489,8 @@ class BotOrchestratorCreateRequest(BaseModel):
     max_parallel_bots: int = 3
     max_bot_share: float = 0.5
     max_tickers_per_bot: int = 5
+    #: Whole days without a trade after which a flat bot is retired; 0 = never.
+    idle_retire_days: int = Field(default=14, ge=0, le=365)
     cadence: str = "daily"
     model: str | None = None
     benchmark: str = "SP500"
@@ -2485,6 +2563,7 @@ class BotOrchestratorRead(BaseModel):
     max_parallel_bots: int
     max_bot_share: float
     max_tickers_per_bot: int
+    idle_retire_days: int
     cadence: str
     model: str
     benchmark: str

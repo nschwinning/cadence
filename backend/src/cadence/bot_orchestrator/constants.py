@@ -68,6 +68,10 @@ MIN_TICKERS_PER_BOT = 1
 MAX_TICKERS_PER_BOT = 10
 DEFAULT_MAX_TICKERS_PER_BOT = 5
 
+#: Whole days without a trade after which a flat bot is retired; 0 turns it off.
+DEFAULT_IDLE_RETIRE_DAYS = 14
+MAX_IDLE_RETIRE_DAYS = 365
+
 #: Indices whose stored daily closes feed the briefing's market technicals.
 BRIEFING_INDICES: tuple[Benchmark, ...] = (
     Benchmark.SP500,

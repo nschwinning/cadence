@@ -2,9 +2,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, type ReactNode } from 'react';
-import { apiClient } from './client';
+import { apiClient, REQUEST_TIMEOUT_MS } from './client';
 import {
+  CLOSE_REQUEST_TIMEOUT_MS,
   aiPortfolioKeys,
+  closeSession,
   isTerminalEventStatus,
   useBuildStatus,
   useCloseSession,
@@ -20,6 +22,7 @@ vi.mock('./client', () => ({
     get: vi.fn(),
     post: vi.fn(),
   },
+  REQUEST_TIMEOUT_MS: 20_000,
 }));
 
 const mockedGet = vi.mocked(apiClient.get);
@@ -201,5 +204,22 @@ describe('session mutations refresh every dependent view', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: aiPortfolioKeys.all });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: paperTradingKeys.all });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: dashboardKeys.all });
+  });
+});
+
+describe('closeSession', () => {
+  it('posts with the close-specific timeout, longer than the shared default', async () => {
+    mockedPost.mockResolvedValue({
+      data: { event: makeEvent('succeeded'), trades: [], closed_positions: [] },
+    });
+
+    await closeSession('sess-1');
+
+    expect(mockedPost).toHaveBeenCalledWith(
+      '/api/v1/ai-portfolio/sessions/sess-1/close',
+      {},
+      { timeout: CLOSE_REQUEST_TIMEOUT_MS },
+    );
+    expect(CLOSE_REQUEST_TIMEOUT_MS).toBeGreaterThan(REQUEST_TIMEOUT_MS);
   });
 });

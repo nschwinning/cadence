@@ -3,7 +3,12 @@ import { renderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, type ReactNode } from 'react';
 import { apiClient } from './client';
-import { useDashboardOverview } from './dashboard';
+import {
+  HOLDINGS_OVERLAP_REFRESH_MS,
+  getDashboardHoldingsOverlap,
+  useDashboardHoldingsOverlap,
+  useDashboardOverview,
+} from './dashboard';
 
 // Mock the shared axios client rather than the network.
 vi.mock('./client', () => ({
@@ -51,5 +56,43 @@ describe('useDashboardOverview live ~30s refresh', () => {
     expect(mockedGet).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(30_000);
     expect(mockedGet).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('holdings overlap', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('fetches /api/v1/dashboard/holdings-overlap', async () => {
+    mockedGet.mockResolvedValue({ data: { pairs: [] } });
+
+    const data = await getDashboardHoldingsOverlap();
+
+    expect(mockedGet).toHaveBeenCalledWith('/api/v1/dashboard/holdings-overlap');
+    expect(data).toEqual({ pairs: [] });
+  });
+
+  it('refreshes every 5 minutes, not every 30s', async () => {
+    vi.useFakeTimers();
+    mockedGet.mockResolvedValue({ data: {} });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+
+    renderHook(() => useDashboardHoldingsOverlap(), {
+      wrapper: wrapper(queryClient),
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mockedGet).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(HOLDINGS_OVERLAP_REFRESH_MS - 1_000);
+    expect(mockedGet).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(mockedGet).toHaveBeenCalledTimes(2);
   });
 });

@@ -134,6 +134,13 @@ class AIPortfolioEvent(Base):
         nullable=False,
     )
 
+    @property
+    def churn_holds(self) -> list[dict[str, Any]] | None:
+        """The orders churn control held back on this run (the only exposed slice of ``run_stats``)."""
+        churn = (self.run_stats or {}).get("churn") or {}
+        holds: list[dict[str, Any]] | None = churn.get("holds")
+        return holds
+
 
 class RebalancePrompt(Base):
     """A versioned prompt for the AI rebalance agent.

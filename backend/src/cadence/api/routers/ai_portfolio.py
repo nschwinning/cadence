@@ -35,7 +35,11 @@ from cadence.ai_portfolio.errors import (
 )
 from cadence.ai_portfolio.service import AIBuildParams
 from cadence.api.cron_auth import require_valid_cron_token
-from cadence.api.keys import KeyResolverDep, get_session_broker
+from cadence.api.keys import (
+    KeyResolverDep,
+    get_session_broker,
+    get_session_read_broker,
+)
 from cadence.api.ownership import ActSession, ReadEvent, ReadSession
 from cadence.api.routers.assets import get_market_data_provider
 from cadence.api.schemas import (
@@ -54,6 +58,7 @@ from cadence.api.schemas import (
     AIRebalanceResponse,
     AIStopLossScanResponse,
     ClosedPositionRead,
+    CloseReadinessRead,
     PaperTradeRead,
     SkippedOwnerRead,
 )
@@ -95,6 +100,7 @@ DbSession = Annotated[Session, Depends(get_db)]
 Agent = Annotated[AIPortfolioAgent, Depends(get_ai_portfolio_agent)]
 JobRunner = Annotated[AIPortfolioJobRunner, Depends(get_ai_job_runner)]
 SessionBrokerDep = Annotated[Broker, Depends(get_session_broker)]
+SessionReadBrokerDep = Annotated[Broker, Depends(get_session_read_broker)]
 Provider = Annotated[MarketDataProvider, Depends(get_market_data_provider)]
 
 
@@ -141,6 +147,10 @@ def build_ai_portfolio_endpoint(
         use_price_ml=payload.use_price_ml,
         use_news_sentiment=payload.use_news_sentiment,
         include_watchlist=payload.include_watchlist,
+        churn_control_enabled=payload.churn_control_enabled,
+        churn_min_trade_usd=payload.churn_min_trade_usd,
+        churn_drift_band_pct=payload.churn_drift_band_pct,
+        churn_min_holding_days=payload.churn_min_holding_days,
         rebalance_cadence=payload.rebalance_cadence.value,
         savings_plan=None if payload.savings_plan is None else payload.savings_plan.to_terms(),
     )
@@ -249,6 +259,28 @@ def close_session_endpoint(
         closed_positions=[ClosedPositionRead.model_validate(c) for c in closed],
         rebalance_prompt_version=_resolve_prompt_version(db, event.session_id),
     )
+
+
+@router.get(
+    "/sessions/{session_id}/close-readiness",
+    response_model=CloseReadinessRead,
+    dependencies=[ReadSession],
+)
+def close_readiness_endpoint(
+    session_id: uuid.UUID,
+    db: DbSession,
+    broker: SessionReadBrokerDep,
+) -> CloseReadinessRead:
+    """Whether a close would be allowed right now (no side effects, no reconcile)."""
+    from cadence.ai_portfolio import service as ai_service
+
+    try:
+        readiness = ai_service.close_readiness(db, session_id, broker)
+    except SessionNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    return CloseReadinessRead.model_validate(readiness)
 
 
 def _session_clients(

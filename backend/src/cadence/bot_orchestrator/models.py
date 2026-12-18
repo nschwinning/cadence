@@ -92,6 +92,10 @@ class BotOrchestrator(Base):
     # Max share (0, 1] of the orchestrator's value a single bot may receive.
     max_bot_share: Mapped[float] = mapped_column(Float, nullable=False)
     max_tickers_per_bot: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Whole days without a trade after which a flat bot is retired; 0 = off.
+    idle_retire_days: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="14"
+    )
     # A RebalanceCadence value (daily / weekly / monthly).
     cadence: Mapped[str] = mapped_column(Text, nullable=False)
     # An AIModel value used for every decision run.

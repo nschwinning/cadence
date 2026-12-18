@@ -11,6 +11,7 @@ import type {
   AIPortfolioRunDetail,
   AIPortfolioRunListResponse,
   AIRebalanceResponse,
+  CloseReadiness,
 } from '../types/api';
 
 /** Optional filters for the AI runs history list. */
@@ -25,6 +26,16 @@ export interface AIRunsQuery {
 
 /** How often (ms) to poll an in-progress build/rebalance event. */
 const POLL_INTERVAL_MS = 1500;
+
+/**
+ * Client timeout for a close. The server may wait up to 30 s for sell fills on
+ * top of reconcile/quotes/submissions, so the shared default would report a
+ * close as failed while it is still completing.
+ */
+export const CLOSE_REQUEST_TIMEOUT_MS = 90_000;
+
+/** How often (ms) to recheck whether a session can be closed right now. */
+const CLOSE_READINESS_REFETCH_MS = 60_000;
 
 /**
  * Whether an AI event has reached a terminal status. Terminal events no longer
@@ -52,6 +63,8 @@ export const aiPortfolioKeys = {
   runs: (query: AIRunsQuery) => ['ai-portfolio', 'runs', query] as const,
   runDetail: (eventId: string) =>
     ['ai-portfolio', 'runs', 'detail', eventId] as const,
+  closeReadiness: (sessionId: string) =>
+    ['ai-portfolio', 'session', sessionId, 'close-readiness'] as const,
 };
 
 /**
@@ -109,6 +122,17 @@ export async function closeSession(
   const { data } = await apiClient.post<AIPortfolioRunDetail>(
     `/api/v1/ai-portfolio/sessions/${encodeURIComponent(sessionId)}/close`,
     {},
+    { timeout: CLOSE_REQUEST_TIMEOUT_MS },
+  );
+  return data;
+}
+
+/** Fetch whether a session can be closed right now (market open / holds stocks). */
+export async function fetchCloseReadiness(
+  sessionId: string,
+): Promise<CloseReadiness> {
+  const { data } = await apiClient.get<CloseReadiness>(
+    `/api/v1/ai-portfolio/sessions/${encodeURIComponent(sessionId)}/close-readiness`,
   );
   return data;
 }
@@ -198,10 +222,26 @@ export function useCloseSession(sessionId: string) {
         queryKey: aiPortfolioKeys.sessionEventsPrefix(sessionId),
       });
       queryClient.invalidateQueries({ queryKey: aiPortfolioKeys.all });
+      queryClient.invalidateQueries({
+        queryKey: aiPortfolioKeys.closeReadiness(sessionId),
+      });
       // Closing stops the session and liquidates it, which also moves the
       // dashboard leaderboard/equity curve — refresh every dependent view.
       invalidateSessionDependents(queryClient);
     },
+  });
+}
+
+/**
+ * React Query hook reading a session's close readiness, rechecked every minute
+ * so the close control re-enables once the market opens.
+ */
+export function useCloseReadiness(sessionId: string, enabled: boolean) {
+  return useQuery<CloseReadiness>({
+    queryKey: aiPortfolioKeys.closeReadiness(sessionId),
+    queryFn: () => fetchCloseReadiness(sessionId),
+    enabled: enabled && sessionId.length > 0,
+    refetchInterval: CLOSE_READINESS_REFETCH_MS,
   });
 }
 

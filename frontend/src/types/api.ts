@@ -474,6 +474,18 @@ export interface PaperTradingSession {
    */
   include_watchlist: boolean;
   /**
+   * Whether churn control holds back small, recent or within-band rebalance orders.
+   * Editable after build; takes effect from the next rebalance. False for sessions
+   * built before this option existed.
+   */
+  churn_control_enabled: boolean;
+  /** Minimum order notional in dollars; 0 turns the rule off. */
+  churn_min_trade_usd: number;
+  /** Drift band as a weight fraction (e.g. `0.02` = 2 points); 0 turns the rule off. */
+  churn_drift_band_pct: number;
+  /** Minimum days a position is held before it may be sold; 0 turns the rule off. */
+  churn_min_holding_days: number;
+  /**
    * Live net-asset value (cash plus open positions marked to current quotes, net of
    * fees), computed at request time. Point-in-time, not range-scoped.
    */
@@ -822,6 +834,17 @@ export interface AIPortfolioBuildRequest {
    */
   include_watchlist?: boolean;
   /**
+   * Opt this portfolio into churn control, which holds back small, recent or
+   * within-band rebalance orders. Defaults to off at the API; the build form ticks it.
+   */
+  churn_control_enabled?: boolean;
+  /** Minimum order notional in dollars (0–1,000,000; 0 = off). */
+  churn_min_trade_usd?: number;
+  /** Drift band as a weight fraction (0–0.5; 0 = off). */
+  churn_drift_band_pct?: number;
+  /** Minimum holding period in whole days (0–365; 0 = off). */
+  churn_min_holding_days?: number;
+  /**
    * Opt this portfolio into a hard stop-loss (frozen at build time). When
    * enabled, each open position is sold in whole when its market price falls to
    * or below `avg_cost × (1 − stop_loss_pct)`. Defaults to off (opt-in).
@@ -936,6 +959,13 @@ export interface AIPortfolioBuildResponse {
   status: string;
 }
 
+/** Whether an AI session can be closed right now (equity-market guard). */
+export interface CloseReadiness {
+  market_open: boolean;
+  holds_equities: boolean;
+  can_close_now: boolean;
+}
+
 /** Accepted response for a queued (or already-running) rebalance. */
 export interface AIRebalanceResponse {
   event_id: string;
@@ -988,10 +1018,36 @@ export interface AIPortfolioEvent {
    * events and runs that failed before reaching the agent.
    */
   model: string | null;
+  /** Orders churn control held back on this run; null/absent when none. */
+  churn_holds?: ChurnHold[] | null;
   error: string | null;
   duration_ms: number | null;
   created_at: string;
   updated_at: string;
+}
+
+/** The rule that held an order back. */
+export type ChurnHoldRule =
+  | 'min_holding_period'
+  | 'drift_band'
+  | 'min_trade_size'
+  | 'cash_cap';
+
+/** One planned order churn control held back, with the notional it would have had. */
+export interface ChurnHold {
+  ticker: string;
+  side: string;
+  rule: ChurnHoldRule;
+  notional: number;
+}
+
+/** Body of `PUT /paper-trading/sessions/{id}/churn-control`. */
+export interface SessionChurnControlChange {
+  enabled: boolean;
+  min_trade_usd: number;
+  /** Weight fraction (e.g. `0.02` = 2 points). */
+  drift_band_pct: number;
+  min_holding_days: number;
 }
 
 /**
@@ -1320,6 +1376,32 @@ export interface DashboardAiCosts {
   portfolios: DashboardPortfolioAiCost[];
   orchestrators: DashboardOrchestratorAiCost[];
   total_ai_cost_usd: number | null;
+}
+
+/** Weight overlap between two AI portfolios' current holdings. `overlap` is a 0–1 fraction. */
+export interface DashboardOverlapPair {
+  a_id: string;
+  a_label: string;
+  b_id: string;
+  b_label: string;
+  overlap: number;
+  shared_count: number;
+  shared_tickers: string[];
+}
+
+/** A ticker held by at least two AI portfolios. */
+export interface DashboardCommonHolding {
+  ticker: string;
+  holder_count: number;
+  combined_market_value: number;
+}
+
+/** Holdings overlap across the active AI portfolios (current holdings, range-independent). */
+export interface DashboardHoldingsOverlap {
+  portfolio_count: number;
+  invested_portfolio_count: number;
+  pairs: DashboardOverlapPair[];
+  common_holdings: DashboardCommonHolding[];
 }
 
 // --- Technical-indicator configuration (read-only) -------------------------
@@ -1720,6 +1802,8 @@ export interface BotOrchestratorCreateRequest {
   /** Max share (0, 1] of the orchestrator's value one bot may receive. */
   max_bot_share: number;
   max_tickers_per_bot: number;
+  /** Whole days without a trade after which a flat bot is retired; 0 = never. */
+  idle_retire_days: number;
   cadence: string;
   model?: string | null;
   benchmark: string;
@@ -1727,7 +1811,7 @@ export interface BotOrchestratorCreateRequest {
 
 /** One applied or rejected action recorded on a decision run. */
 export interface OrchestratorAction {
-  kind: 'stop' | 'deploy';
+  kind: 'stop' | 'deploy' | 'retire';
   /** Applied actions: the stopped or deployed bot. */
   bot_id?: string;
   preset_key?: string | null;
@@ -1736,6 +1820,8 @@ export interface OrchestratorAction {
   rationale?: string;
   /** Applied stops carry the AI's reason; rejections carry the validation reason. */
   reason?: string;
+  /** Retire actions: whole days since the bot's last trade (or deploy). */
+  idle_days?: number;
   /** Rejected actions: the AI's original action. */
   action?: Record<string, unknown>;
 }
@@ -1814,6 +1900,7 @@ export interface BotOrchestrator {
   max_parallel_bots: number;
   max_bot_share: number;
   max_tickers_per_bot: number;
+  idle_retire_days: number;
   cadence: string;
   model: string;
   benchmark: string;

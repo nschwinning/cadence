@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
@@ -58,6 +58,10 @@ const session: PaperTradingSession = {
   use_price_ml: false,
   use_news_sentiment: false,
   include_watchlist: false,
+  churn_control_enabled: false,
+  churn_min_trade_usd: 100,
+  churn_drift_band_pct: 0.02,
+  churn_min_holding_days: 5,
   model: 'gpt-5-mini',
   current_value: 100500,
   realised_pnl: 500,
@@ -731,8 +735,8 @@ describe('PaperTradingSessionPage', () => {
 
     expect(screen.getByText('Stop-loss')).toBeInTheDocument();
     // Stop-loss, Risk guardrails, Learning feedback, Company fundamentals, Price ML,
-    // Watchlist assets, News sentiment, and Technical indicators all read "Off" by default.
-    expect(screen.getAllByText('Off')).toHaveLength(8);
+    // Watchlist assets, News sentiment, Technical indicators, and Churn control all read "Off" by default.
+    expect(screen.getAllByText('Off')).toHaveLength(9);
   });
 
   it.each([
@@ -787,8 +791,8 @@ describe('PaperTradingSessionPage', () => {
 
     expect(screen.getByText('Risk guardrails')).toBeInTheDocument();
     // Stop-loss, Risk guardrails, Learning feedback, Company fundamentals, Price ML,
-    // Watchlist assets, News sentiment, and Technical indicators read "Off" by default.
-    expect(screen.getAllByText('Off')).toHaveLength(8);
+    // Watchlist assets, News sentiment, Technical indicators, and Churn control read "Off" by default.
+    expect(screen.getAllByText('Off')).toHaveLength(9);
   });
 
   it('shows the learning-feedback configuration when the session opted in', async () => {
@@ -828,8 +832,8 @@ describe('PaperTradingSessionPage', () => {
 
     expect(screen.getByText('Learning feedback')).toBeInTheDocument();
     // Stop-loss, Risk guardrails, Learning feedback, Company fundamentals, Price ML,
-    // Watchlist assets, News sentiment, and Technical indicators all read "Off".
-    expect(screen.getAllByText('Off')).toHaveLength(8);
+    // Watchlist assets, News sentiment, Technical indicators, and Churn control all read "Off".
+    expect(screen.getAllByText('Off')).toHaveLength(9);
   });
 
   it('shows the company-fundamentals fact tile as On when the session opted in', async () => {
@@ -868,8 +872,8 @@ describe('PaperTradingSessionPage', () => {
 
     expect(screen.getByText('Company fundamentals')).toBeInTheDocument();
     // Stop-loss, Risk guardrails, Learning feedback, Company fundamentals, Price ML,
-    // Watchlist assets, News sentiment, and Technical indicators all read "Off".
-    expect(screen.getAllByText('Off')).toHaveLength(8);
+    // Watchlist assets, News sentiment, Technical indicators, and Churn control all read "Off".
+    expect(screen.getAllByText('Off')).toHaveLength(9);
   });
 
   it('shows the price-ML fact tile as On when the session opted in', async () => {
@@ -908,8 +912,8 @@ describe('PaperTradingSessionPage', () => {
 
     expect(screen.getByText('Price ML')).toBeInTheDocument();
     // Stop-loss, Risk guardrails, Learning feedback, Company fundamentals, Price ML,
-    // Watchlist assets, News sentiment, and Technical indicators all read "Off" by default.
-    expect(screen.getAllByText('Off')).toHaveLength(8);
+    // Watchlist assets, News sentiment, Technical indicators, and Churn control all read "Off" by default.
+    expect(screen.getAllByText('Off')).toHaveLength(9);
   });
 
   it('shows the news-sentiment fact tile as On when the session opted in', async () => {
@@ -948,8 +952,8 @@ describe('PaperTradingSessionPage', () => {
 
     expect(screen.getByText('News sentiment')).toBeInTheDocument();
     // Stop-loss, Risk guardrails, Learning feedback, Company fundamentals, Price ML,
-    // Watchlist assets, News sentiment, and Technical indicators all read "Off" by default.
-    expect(screen.getAllByText('Off')).toHaveLength(8);
+    // Watchlist assets, News sentiment, Technical indicators, and Churn control all read "Off" by default.
+    expect(screen.getAllByText('Off')).toHaveLength(9);
   });
 
   it('renders the rebalance-cadence fact tile with the frozen cadence', async () => {
@@ -1072,8 +1076,8 @@ describe('PaperTradingSessionPage', () => {
 
     expect(screen.getByText('Technical indicators')).toBeInTheDocument();
     // Stop-loss, Risk guardrails, Learning feedback, Company fundamentals, Price ML,
-    // Watchlist assets, News sentiment, and Technical indicators all read "Off" by default.
-    expect(screen.getAllByText('Off')).toHaveLength(8);
+    // Watchlist assets, News sentiment, Technical indicators, and Churn control all read "Off" by default.
+    expect(screen.getAllByText('Off')).toHaveLength(9);
   });
 
   it("shows the session's frozen model resolved to its catalog display name", async () => {
@@ -1618,6 +1622,107 @@ describe('PaperTradingSessionPage', () => {
       await screen.findByRole('heading', { name: 'Aggressive Jolly Wozniak' });
       expect(await screen.findByText('GPT-5 Mini (retired)')).toBeInTheDocument();
       expect(screen.queryByLabelText('Model')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('churn control', () => {
+    function installChurnGet(
+      sessionOverride: PaperTradingSession,
+      meUserId: string | null = null,
+    ) {
+      installGet(() => 'running');
+      const base = mockedGet.getMockImplementation()!;
+      mockedGet.mockImplementation((url: string, ...rest: unknown[]) => {
+        if (url.endsWith('/paper-trading/sessions')) {
+          return Promise.resolve({ data: { items: [sessionOverride], total: 1 } });
+        }
+        if (meUserId && url.endsWith('/api/v1/me')) {
+          return Promise.resolve({ data: { user_id: meUserId } });
+        }
+        return (base as (u: string, ...r: unknown[]) => Promise<unknown>)(url, ...rest);
+      });
+    }
+
+    const optedIn: PaperTradingSession = {
+      ...session,
+      churn_control_enabled: true,
+      churn_min_trade_usd: 250,
+      churn_drift_band_pct: 0.02,
+      churn_min_holding_days: 0,
+    };
+
+    it('shows the rules, with a rule set to 0 shown as off', async () => {
+      installChurnGet(optedIn);
+      renderPage(<PaperTradingSessionPage />);
+
+      const rules = await screen.findByTestId('churn-control-rules');
+      expect(rules).toHaveTextContent('Min trade: $250');
+      expect(rules).toHaveTextContent('Drift band: 2 pts');
+      expect(rules).toHaveTextContent('Min holding: off');
+    });
+
+    it('enables churn control on an opted-out session via the editor', async () => {
+      installChurnGet(session);
+      mockedPut.mockResolvedValue({ data: { ...session, churn_control_enabled: true } });
+      const user = userEvent.setup();
+      renderPage(<PaperTradingSessionPage />);
+
+      await user.click(await screen.findByRole('button', { name: 'Edit' }));
+      expect(screen.getByText(/Changes apply from the next rebalance/)).toBeInTheDocument();
+      await user.click(screen.getByRole('checkbox', { name: 'Reduce churn' }));
+      expect(screen.getByLabelText('Minimum trade ($)')).toHaveValue(100);
+      await user.clear(screen.getByLabelText('Drift band (points)'));
+      await user.type(screen.getByLabelText('Drift band (points)'), '3');
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+
+      expect(mockedPut).toHaveBeenCalledWith(
+        '/api/v1/paper-trading/sessions/s1/churn-control',
+        {
+          enabled: true,
+          min_trade_usd: 100,
+          drift_band_pct: 0.03,
+          min_holding_days: 5,
+        },
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument(),
+      );
+    });
+
+    it('blocks saving an out-of-range value', async () => {
+      installChurnGet(optedIn);
+      const user = userEvent.setup();
+      renderPage(<PaperTradingSessionPage />);
+
+      await user.click(await screen.findByRole('button', { name: 'Edit' }));
+      await user.clear(screen.getByLabelText('Minimum holding period (days)'));
+      await user.type(screen.getByLabelText('Minimum holding period (days)'), '400');
+
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    });
+
+    it('shows an error and keeps the editor open when saving fails', async () => {
+      installChurnGet(optedIn);
+      mockedPut.mockRejectedValue(new Error('rejected'));
+      const user = userEvent.setup();
+      renderPage(<PaperTradingSessionPage />);
+
+      await user.click(await screen.findByRole('button', { name: 'Edit' }));
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+
+      expect(
+        await screen.findByText('Could not update churn control.'),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    });
+
+    it('is read-only for a session the user does not own', async () => {
+      installChurnGet({ ...optedIn, owner_user_id: 'someone-else' }, 'me');
+      renderPage(<PaperTradingSessionPage />);
+
+      expect(await screen.findByTestId('session-owner')).toBeInTheDocument();
+      expect(screen.getByTestId('churn-control-rules')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
     });
   });
 });

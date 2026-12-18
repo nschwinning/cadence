@@ -286,6 +286,20 @@ class PaperTradingSession(Base):
     include_watchlist: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+    # Churn control: opt-in rules that hold back small or premature rebalance orders.
+    # Editable after build; a value of 0 disables that individual rule.
+    churn_control_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    churn_min_trade_usd: Mapped[float] = mapped_column(
+        Float, nullable=False, default=100.0, server_default="100"
+    )
+    churn_drift_band_pct: Mapped[float] = mapped_column(
+        Float, nullable=False, default=0.02, server_default="0.02"
+    )
+    churn_min_holding_days: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=5, server_default="5"
+    )
 
     trades: Mapped[list[PaperTrade]] = relationship(
         back_populates="session",

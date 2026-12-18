@@ -26,7 +26,7 @@ from cadence.bot_orchestrator.errors import OrchestratorUnavailableError
 from cadence.config import settings
 
 #: Bumped whenever the instructions or prompt layout change; stored on each run.
-ORCHESTRATOR_PROMPT_VERSION = 3
+ORCHESTRATOR_PROMPT_VERSION = 4
 
 _AGENT_NAME = "BotOrchestratorAgent"
 
@@ -50,6 +50,10 @@ Guidelines:
 - Prefer few, deliberate changes. Doing nothing is often right. Do not churn: avoid
   stopping a bot that has run only a day or two unless it is clearly broken or its
   setup is gone.
+- Each running bot shows its total trades and days since its last trade. Consider
+  stopping a bot that has gone long without trading relative to its strategy's normal
+  pace: idle capital earns nothing. Bots idle for the `idle_retire_days` limit are
+  retired automatically before you decide (0 means never).
 - Each preset names its strategy; the Strategies section explains how each one trades
   and gives its style. Match styles to conditions: trend, momentum and breakout presets
   suit names and sectors in an up-trend regime with healthy breadth; mean-reversion

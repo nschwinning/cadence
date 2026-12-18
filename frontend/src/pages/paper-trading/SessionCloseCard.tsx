@@ -1,18 +1,30 @@
 import { useState } from 'react';
 import axios from 'axios';
 import { Link } from 'react-router-dom';
-import { useCloseSession } from '../../api/aiPortfolio';
+import { useCloseReadiness, useCloseSession } from '../../api/aiPortfolio';
 import type { AIPortfolioRunDetail } from '../../types/api';
 import { formatCurrency } from '../../lib/format';
+
+/** Shown while the market is closed and the portfolio holds stocks. */
+const MARKET_CLOSED_HINT =
+  'Market closed — this portfolio holds stocks; close it during market hours';
 
 /** Map an axios error from the close endpoint to a user-facing message. */
 function closeErrorMessage(error: unknown): string {
   if (axios.isAxiosError(error)) {
+    if (error.code === 'ECONNABORTED') {
+      return 'The close is taking longer than expected — it may still complete; refresh the page to check its status.';
+    }
     switch (error.response?.status) {
       case 404:
         return 'Session not found.';
-      case 409:
-        return 'This session cannot be closed (must be an active AI-managed session with no rebalance in progress).';
+      case 409: {
+        const detail = (error.response.data as { detail?: unknown } | undefined)
+          ?.detail;
+        return typeof detail === 'string' && detail
+          ? detail
+          : 'This session cannot be closed (must be an active AI-managed session with no rebalance in progress).';
+      }
       default:
         break;
     }
@@ -66,6 +78,9 @@ export function useCloseAction(sessionId: string, status: string | undefined) {
   const [confirming, setConfirming] = useState(false);
   const isActive = status === 'active';
   const done = close.isSuccess;
+  const readiness = useCloseReadiness(sessionId, isActive && !done);
+  // Only a definite "no" blocks; while loading/errored the server decides.
+  const marketBlocked = isActive && readiness.data?.can_close_now === false;
 
   const handleConfirm = () => {
     close.mutate(undefined, { onSuccess: () => setConfirming(false) });
@@ -75,6 +90,7 @@ export function useCloseAction(sessionId: string, status: string | undefined) {
   const canTrigger = !confirming && !done;
   const hasFeedback =
     (!isActive && !done) ||
+    (marketBlocked && !confirming && !done) ||
     confirming ||
     close.isError ||
     (done && Boolean(close.data));
@@ -86,6 +102,7 @@ export function useCloseAction(sessionId: string, status: string | undefined) {
     setConfirming,
     isActive,
     done,
+    marketBlocked,
     canTrigger,
     hasFeedback,
     handleConfirm,
@@ -96,13 +113,14 @@ export type CloseAction = ReturnType<typeof useCloseAction>;
 
 /** The "Close portfolio" trigger, sized to sit in the session header's corner. */
 export function CloseButton({ action }: { action: CloseAction }) {
-  const { close, isActive, canTrigger, setConfirming } = action;
+  const { close, isActive, marketBlocked, canTrigger, setConfirming } = action;
   if (!canTrigger) return null;
   return (
     <button
       type="button"
       onClick={() => setConfirming(true)}
-      disabled={!isActive || close.isPending}
+      disabled={!isActive || marketBlocked || close.isPending}
+      title={marketBlocked ? MARKET_CLOSED_HINT : undefined}
       className="rounded border border-red-300 bg-white px-4 py-2 font-medium text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
     >
       Close portfolio
@@ -119,6 +137,7 @@ export function CloseFeedback({ action }: { action: CloseAction }) {
     setConfirming,
     isActive,
     done,
+    marketBlocked,
     handleConfirm,
   } = action;
   return (
@@ -128,6 +147,10 @@ export function CloseFeedback({ action }: { action: CloseAction }) {
           Only an active portfolio can be closed
           {status ? ` (this one is ${status})` : ''}.
         </p>
+      )}
+
+      {marketBlocked && !confirming && !done && (
+        <p className="text-sm text-slate-500">{MARKET_CLOSED_HINT}</p>
       )}
 
       {confirming && (

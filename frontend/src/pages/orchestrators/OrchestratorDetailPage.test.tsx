@@ -67,6 +67,7 @@ const detail: BotOrchestratorDetail = {
   max_parallel_bots: 3,
   max_bot_share: 0.5,
   max_tickers_per_bot: 5,
+  idle_retire_days: 14,
   cadence: 'daily',
   model: 'gpt-6-luna',
   benchmark: 'SP500',
@@ -194,6 +195,54 @@ describe('OrchestratorDetailPage', () => {
     expect(
       screen.getByText(/Rejected: Deploy ma_crossover_algo6 on XOM/),
     ).toHaveTextContent('exceeds the free capital');
+  });
+
+  it('shows the idle-retirement threshold, or off when 0', async () => {
+    mockedGet.mockImplementation(routeGet());
+    const { unmount } = renderDetail();
+    expect(await screen.findByText('after 14 days')).toBeInTheDocument();
+    expect(screen.getByText('Idle retirement')).toBeInTheDocument();
+    unmount();
+
+    mockedGet.mockImplementation(routeGet({ idle_retire_days: 0 }));
+    renderDetail();
+    await screen.findByRole('heading', { name: 'Core rotation' });
+    const fact = screen.getByText('Idle retirement').parentElement as HTMLElement;
+    expect(within(fact).getByText('off')).toBeInTheDocument();
+  });
+
+  it('renders a retire action in the run history', async () => {
+    const retireRun: OrchestratorRunSummary = {
+      ...partialRun,
+      status: 'succeeded',
+      applied: [
+        {
+          kind: 'retire',
+          bot_id: 'b9',
+          preset_key: 'rsi_mean_reversion_algo16',
+          tickers: ['KO'],
+          idle_days: 15,
+          reason: 'no trades for 15 days',
+        },
+      ],
+      rejected: [],
+    };
+    mockedGet.mockImplementation((url: string) => {
+      if (url.endsWith('/runs'))
+        return Promise.resolve({ data: { items: [retireRun], total: 1 } });
+      return routeGet({ last_run: retireRun })(url);
+    });
+    const user = userEvent.setup();
+    renderDetail();
+
+    await screen.findByText('1 applied · 0 rejected');
+    await user.click(screen.getByRole('button', { name: 'Show details' }));
+
+    expect(
+      screen.getByText(
+        /Retired \(idle\) rsi_mean_reversion_algo16 on KO — no trades for 15 days/,
+      ),
+    ).toBeInTheDocument();
   });
 
   it('starts a manual run and shows it as in progress', async () => {

@@ -15,6 +15,15 @@ import {
   draftToInput,
   type SavingsPlanDraft,
 } from '../../lib/savingsPlan';
+import {
+  DEFAULT_CHURN_DRAFT,
+  MAX_CHURN_DRIFT_BAND_POINTS,
+  MAX_CHURN_MIN_HOLDING_DAYS,
+  MAX_CHURN_MIN_TRADE_USD,
+  churnDraftErrors,
+  churnDraftToValues,
+  type ChurnDraft,
+} from '../../lib/churnControl';
 
 /** Default benchmark id preselected in the build form (S&P 500). */
 const DEFAULT_BENCHMARK = 'SP500';
@@ -206,6 +215,8 @@ export function BuildAIPortfolioCard() {
   ].filter(Boolean).length;
   const showManySignalsHint = enabledSignalCount >= MANY_SIGNALS_THRESHOLD;
   const [includeWatchlist, setIncludeWatchlist] = useState(false);
+  const [churnEnabled, setChurnEnabled] = useState(true);
+  const [churnDraft, setChurnDraft] = useState<ChurnDraft>(DEFAULT_CHURN_DRAFT);
   const [stopLossEnabled, setStopLossEnabled] = useState(false);
   const [stopLossPct, setStopLossPct] = useState('15');
   const [guardrailsEnabled, setGuardrailsEnabled] = useState(false);
@@ -284,13 +295,18 @@ export function BuildAIPortfolioCard() {
   const savingsPlanInput = savingsPlanEnabled ? draftToInput(savingsPlanDraft) : null;
   const savingsPlanValid = !savingsPlanEnabled || savingsPlanInput !== null;
 
+  const churnValues = churnEnabled ? churnDraftToValues(churnDraft) : null;
+  const churnValid = !churnEnabled || churnValues !== null;
+  const churnErrors = churnDraftErrors(churnDraft);
+
   const canSubmit =
     capitalValid &&
     cadenceValid &&
     stopLossValid &&
     guardrailsValid &&
     learningWindowValid &&
-    savingsPlanValid;
+    savingsPlanValid &&
+    churnValid;
 
   // Per-field invalid flags drive the inline red hints (only surfaced once the
   // relevant toggle is on so untouched, hidden fields never look erroneous).
@@ -335,6 +351,14 @@ export function BuildAIPortfolioCard() {
         use_price_ml: usePriceMl,
         use_news_sentiment: useNewsSentiment,
         include_watchlist: includeWatchlist,
+        churn_control_enabled: churnEnabled,
+        ...(churnValues
+          ? {
+              churn_min_trade_usd: churnValues.min_trade_usd,
+              churn_drift_band_pct: churnValues.drift_band_pct,
+              churn_min_holding_days: churnValues.min_holding_days,
+            }
+          : {}),
         stop_loss_enabled: stopLossEnabled,
         stop_loss_pct: stopLossEnabled ? stopLossFraction : null,
         risk_guardrails_enabled: guardrailsEnabled,
@@ -655,6 +679,71 @@ export function BuildAIPortfolioCard() {
                     When enabled, the build and every rebalance also consider your
                     watchlist assets as candidates, not just the tradable universe.
                   </p>
+                </div>
+
+                {/* Churn control: hold back small, recent or within-band orders. */}
+                <div className={CONTROL_CARD_CLASS}>
+                  <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={churnEnabled}
+                      onChange={(e) => setChurnEnabled(e.target.checked)}
+                      aria-expanded={churnEnabled}
+                      aria-controls="ai-churn-panel"
+                      className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    Reduce churn
+                  </label>
+                  <p className="text-xs text-slate-500">
+                    Rebalances skip orders that are too small, that only nudge a
+                    position already close to its target, or that sell a position
+                    bought only days ago. Set a rule to 0 to turn it off. You can
+                    change this later on the portfolio page.
+                  </p>
+                  {churnEnabled && (
+                    <div
+                      id="ai-churn-panel"
+                      className="mt-1 border-l-2 border-slate-100 pl-3"
+                    >
+                      <div className="grid grid-cols-1 gap-3">
+                        <NumberField
+                          id="ai-churn-min-trade"
+                          label="Minimum trade ($)"
+                          unit="$"
+                          unitSide="prefix"
+                          min={0}
+                          max={MAX_CHURN_MIN_TRADE_USD}
+                          step={1}
+                          value={churnDraft.minTradeUsd}
+                          onChange={(v) => setChurnDraft({ ...churnDraft, minTradeUsd: v })}
+                          hint="Orders below this amount are skipped; full exits always go through."
+                          invalid={churnErrors.minTradeUsd}
+                        />
+                        <NumberField
+                          id="ai-churn-drift-band"
+                          label="Drift band (points)"
+                          min={0}
+                          max={MAX_CHURN_DRIFT_BAND_POINTS}
+                          step={0.5}
+                          value={churnDraft.driftBandPoints}
+                          onChange={(v) => setChurnDraft({ ...churnDraft, driftBandPoints: v })}
+                          hint="A holding within this many percentage points of its target is left alone (0–50)."
+                          invalid={churnErrors.driftBandPoints}
+                        />
+                        <NumberField
+                          id="ai-churn-min-holding"
+                          label="Minimum holding period (days)"
+                          min={0}
+                          max={MAX_CHURN_MIN_HOLDING_DAYS}
+                          step={1}
+                          value={churnDraft.minHoldingDays}
+                          onChange={(v) => setChurnDraft({ ...churnDraft, minHoldingDays: v })}
+                          hint="Positions are not sold within this many days of opening (whole days, 0–365)."
+                          invalid={churnErrors.minHoldingDays}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Hard stop-loss. */}

@@ -42,6 +42,7 @@ from cadence.ai_portfolio.errors import (
     RebalancePromptNotFoundError,
     SessionNotEligibleError,
 )
+from cadence.ai_portfolio.executor import ChurnControl
 from cadence.ai_portfolio.flows import rebalance
 from cadence.ai_portfolio.models import AIPortfolioEvent, RebalancePrompt
 from cadence.ai_portfolio.service import AIBuildParams
@@ -422,6 +423,28 @@ def test_ai_build_params_watchlist_round_trip() -> None:
     # A legacy payload with no key degrades to opted out.
     legacy = AIBuildParams.from_payload({"allocated_capital": 1.0})
     assert legacy.include_watchlist is False
+
+
+def test_ai_build_params_churn_round_trip() -> None:
+    # The churn-control opt-in and values survive to_payload -> from_payload.
+    default = AIBuildParams(allocated_capital=1.0)
+    assert default.churn_control_enabled is False
+    params = AIBuildParams(
+        allocated_capital=50_000.0,
+        churn_control_enabled=True,
+        churn_min_trade_usd=250.0,
+        churn_drift_band_pct=0.03,
+        churn_min_holding_days=7,
+    )
+    assert AIBuildParams.from_payload(params.to_payload()) == params
+    # A legacy payload with no keys degrades to opted out with the defaults.
+    legacy = AIBuildParams.from_payload({"allocated_capital": 1.0})
+    assert legacy.churn_control_enabled is False
+    assert (
+        legacy.churn_min_trade_usd,
+        legacy.churn_drift_band_pct,
+        legacy.churn_min_holding_days,
+    ) == (100.0, 0.02, 5)
 
 
 def test_ai_build_params_model_round_trip() -> None:
@@ -2094,10 +2117,11 @@ def test_close_session_liquidates_all_positions_and_stops(
     assert all(t.signal_type == "ai_close_sell" for t in trades)
 
 
-def test_close_session_liquidates_equities_when_market_closed(
+def test_close_session_refuses_equities_when_market_closed(
     db_session: Session,
 ) -> None:
-    # A close ignores market hours: equities are sold even when closed.
+    # Equity sells can't fill while the market is closed, so the close is refused
+    # and the session stays active with its holdings untouched.
     provider = _seed_universe(db_session, "AAPL", "MSFT")
     # Seed the opening allocation while the market is open (the initial rebalance
     # would otherwise defer an all-equity allocation), then close with it shut.
@@ -2105,11 +2129,13 @@ def test_close_session_liquidates_equities_when_market_closed(
     session_id, _ = _seed_session(db_session, broker, provider)
     broker.set_market_open(False)
 
-    event = service.close_session(db_session, session_id, broker)
+    with pytest.raises(SessionNotEligibleError, match="market is closed"):
+        service.close_session(db_session, session_id, broker)
 
-    assert event.status == EventStatus.SUCCEEDED.value
-    closed = paper_service.get_closed_positions(db_session, session_id, limit=100)
-    assert {c.ticker for c in closed} == {"AAPL", "MSFT", "NVDA"}
+    assert paper_service.get_session(db_session, session_id).status == (
+        SessionStatus.ACTIVE.value
+    )
+    assert paper_service.get_closed_positions(db_session, session_id, limit=100) == []
 
 
 def test_close_session_rejects_non_ai_session(db_session: Session) -> None:
@@ -4973,3 +4999,134 @@ def test_run_rebalance_event_class_cap_applies_only_to_two_class_scope(
         assert position.quantity == pytest.approx(
             int(50_000 * invested / 2 / price), abs=2
         )
+
+
+# --------------------------------------------------------------------------- #
+# Churn control wiring
+# --------------------------------------------------------------------------- #
+
+
+def _capture_churn(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
+    """Patch the executor so tests can read the churn inputs the flow passes."""
+    captured: dict[str, object] = {}
+    real_exec = rebalance.AIPortfolioExecutor
+
+    class _CapturingExecutor(real_exec):  # type: ignore[valid-type, misc]
+        def execute_rebalance(self, *args: object, **kwargs: object):  # type: ignore[override, no-untyped-def]
+            captured["churn"] = kwargs.get("churn")
+            captured["opened_at"] = kwargs.get("opened_at")
+            return super().execute_rebalance(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(rebalance, "AIPortfolioExecutor", _CapturingExecutor)
+    return captured
+
+
+def _enable_churn(db_session: Session, session_id: object, **values: object) -> None:
+    rules: dict[str, object] = {
+        "min_trade_usd": 100.0,
+        "drift_band_pct": 0.02,
+        "min_holding_days": 5,
+    }
+    rules.update(values)
+    paper_service.change_session_churn_control(
+        db_session, session_id, enabled=True, **rules  # type: ignore[arg-type]
+    )
+
+
+def test_run_rebalance_event_passes_churn_for_opted_in_session(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = _seed_universe(db_session, "AAPL", "MSFT")
+    broker = StubBroker()
+    session_id, _ = _seed_session(db_session, broker, provider)
+    _enable_churn(db_session, session_id, min_trade_usd=250.0)
+
+    captured = _capture_churn(monkeypatch)
+    rb_event = service.create_rebalance_event(db_session, session_id)
+    service.run_rebalance_event(
+        db_session, rb_event.id, _noop_rebalance(), broker, provider
+    )
+
+    churn = captured["churn"]
+    assert isinstance(churn, ChurnControl)
+    assert (churn.min_trade_usd, churn.drift_band, churn.min_holding_days) == (
+        250.0,
+        0.02,
+        5,
+    )
+    opened_at = captured["opened_at"]
+    assert isinstance(opened_at, dict)
+    assert set(opened_at) == {"AAPL", "MSFT", "NVDA"}
+
+
+def test_run_rebalance_event_opted_out_session_passes_no_churn(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = _seed_universe(db_session, "AAPL", "MSFT")
+    broker = StubBroker()
+    session_id, _ = _seed_session(db_session, broker, provider)
+
+    captured = _capture_churn(monkeypatch)
+    rb_event = service.create_rebalance_event(db_session, session_id)
+    service.run_rebalance_event(
+        db_session, rb_event.id, _noop_rebalance(), broker, provider
+    )
+
+    assert captured["churn"] is None
+    assert service.get_event(db_session, rb_event.id).churn_holds is None
+
+
+def test_run_rebalance_event_crypto_only_passes_churn(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broker = StubBroker()
+    session_id, _ = _seed_mixed_session(db_session, broker)
+    _enable_churn(db_session, session_id)
+
+    captured = _capture_churn(monkeypatch)
+    rb_event = service.create_rebalance_event(db_session, session_id)
+    service.run_rebalance_event(
+        db_session,
+        rb_event.id,
+        FakeAIPortfolioAgent(rebalance_result=_single_target("BTC-USD", 1.0)),
+        broker,
+        _provider(),
+        crypto_only=True,
+    )
+
+    assert isinstance(captured["churn"], ChurnControl)
+    assert set(captured["opened_at"]) == {"BTC-USD"}  # type: ignore[arg-type]
+
+
+def test_run_rebalance_event_records_churn_holds_and_succeeds(
+    db_session: Session,
+) -> None:
+    # A huge minimum trade size holds the AAPL/MSFT top-ups; the NVDA full exit is
+    # exempt and executes, so the run succeeds with the holds in run_stats.
+    provider = _seed_universe(db_session, "AAPL", "MSFT")
+    broker = StubBroker()
+    session_id, _ = _seed_session(db_session, broker, provider)
+    _enable_churn(
+        db_session,
+        session_id,
+        min_trade_usd=1_000_000.0,
+        drift_band_pct=0.0,
+        min_holding_days=0,
+    )
+
+    rb_event = service.create_rebalance_event(db_session, session_id)
+    service.run_rebalance_event(
+        db_session, rb_event.id, _rebalance_to_aapl_msft(), broker, provider
+    )
+
+    event = service.get_event(db_session, rb_event.id)
+    assert event.status == EventStatus.SUCCEEDED.value
+    assert [(a["ticker"], a["side"]) for a in event.actions_taken] == [("NVDA", "sell")]
+    churn = event.run_stats["churn"]
+    assert {(h["ticker"], h["side"], h["rule"]) for h in churn["holds"]} == {
+        ("AAPL", "long", "min_trade_size"),
+        ("MSFT", "long", "min_trade_size"),
+    }
+    assert churn["counts"] == {"min_trade_size": 2}
+    assert event.churn_holds == churn["holds"]
+    assert event.run_stats["orders"]["total"] == 1

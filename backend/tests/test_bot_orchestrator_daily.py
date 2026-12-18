@@ -102,6 +102,14 @@ def test_message_started_and_stopped_lines() -> None:
     ) in message
 
 
+def test_message_labels_idle_stops() -> None:
+    message = daily.orchestrator_daily_message(
+        _figures(stopped=[StoppedBot("MA Crossover (Algo 6) on KO", "idle", 0.0)])
+    )
+
+    assert "Stopped: MA Crossover (Algo 6) on KO — idle (+0.00%)" in message
+
+
 def test_message_caps_long_lists() -> None:
     started = [StartedBot(f"Bot {i}", 1_000.0) for i in range(7)]
     message = daily.orchestrator_daily_message(_figures(started=started))

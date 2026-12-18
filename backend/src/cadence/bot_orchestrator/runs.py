@@ -468,8 +468,12 @@ def execute_run(
         return run
 
     research: list[dict[str, Any]] = []
+    retired: list[dict[str, Any]] = []
     try:
         service.settle_returned_capital(db, orchestrator)
+        # Committed on its own so a failed AI decision never undoes a retirement.
+        retired = service.retire_idle_bots(db, orchestrator, now=run_now)
+        db.commit()
         briefing = build_briefing(
             db, orchestrator, now=run_now, resolve_sentiment=resolve_sentiment
         )
@@ -487,6 +491,7 @@ def execute_run(
     except OrchestratorUnavailableError as exc:
         # The briefing and any research made before the failure stay on the run.
         run.research = research
+        run.applied = retired or None
         _finish(db, run, OrchestratorRunStatus.FAILED, started=started, error=str(exc))
         _notify_failure(notifier, run, orchestrator)
         return run
@@ -497,12 +502,13 @@ def execute_run(
         run = get_run(db, run_id)
         orchestrator = service.get_orchestrator(db, run.orchestrator_id)
         run.research = research
+        run.applied = retired or None
         _finish(db, run, OrchestratorRunStatus.FAILED, started=started, error=message)
         _notify_failure(notifier, run, orchestrator)
         return run
 
     status, error = _outcome(decision, applied, rejected)
-    run.applied = applied
+    run.applied = retired + applied
     run.rejected = rejected
     run.research = research
     _finish(db, run, status, started=started, error=error)
@@ -517,7 +523,10 @@ def execute_run(
 def _describe(action: dict[str, Any]) -> str:
     """An applied action's bot display name (older runs: 'Preset on TICKERS')."""
     if action.get("bot_name"):
-        return str(action["bot_name"])
+        name = str(action["bot_name"])
+        if action.get("kind") == "retire" and action.get("idle_days") is not None:
+            return f"{name} (no trades for {action['idle_days']} days)"
+        return name
     key = action.get("preset_key")
     try:
         name = presets.get_preset(key).display_name if key else "custom bot"
@@ -544,11 +553,14 @@ def _notify_summary(
     applied = run.applied or []
     deployed = [_describe(a) for a in applied if a["kind"] == "deploy"]
     stopped = [_describe(a) for a in applied if a["kind"] == "stop"]
+    retired = [_describe(a) for a in applied if a["kind"] == "retire"]
     parts = []
     if deployed:
         parts.append("Deployed: " + "; ".join(deployed) + ".")
     if stopped:
         parts.append("Stopped: " + "; ".join(stopped) + ".")
+    if retired:
+        parts.append("Retired (idle): " + "; ".join(retired) + ".")
     if run.rejected:
         parts.append(f"{len(run.rejected)} action(s) rejected.")
     if not parts:

@@ -12,6 +12,7 @@ import {
   useBenchmarks,
   useModels,
   useChangeSessionBenchmark,
+  useChangeSessionChurnControl,
   useChangeSessionModel,
   useChangeSessionScope,
   useIncreaseSessionCapital,
@@ -42,6 +43,16 @@ import { Pagination } from '../../components/Pagination';
 import { OrdersPanel } from '../../components/orders/OrdersPanel';
 import { StatTile } from '../../components/dashboard/StatTile';
 import { formatCurrency, formatPercent, formatQuantity } from '../../lib/format';
+import {
+  MAX_CHURN_DRIFT_BAND_POINTS,
+  MAX_CHURN_MIN_HOLDING_DAYS,
+  MAX_CHURN_MIN_TRADE_USD,
+  churnDraftErrors,
+  churnDraftFromSession,
+  churnDraftToValues,
+  churnRuleLines,
+  type ChurnDraft,
+} from '../../lib/churnControl';
 import type {
   AIPortfolioEvent,
   ClosedPosition,
@@ -780,6 +791,9 @@ function SessionHeader({
           </dd>
         </div>
         <div>
+          <ChurnControlSetting session={session} canAct={canAct} />
+        </div>
+        <div>
           <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
             Learning feedback
           </dt>
@@ -1385,6 +1399,171 @@ function CapitalIncreaser({ sessionId, canAct }: { sessionId: string; canAct: bo
       {mutation.isError && (
         <p role="alert" className="mt-1 text-xs text-red-700">
           Could not add capital.
+        </p>
+      )}
+    </form>
+  );
+}
+
+/** The session's churn-control rules, with an inline editor for those who may act. */
+function ChurnControlSetting({
+  session,
+  canAct,
+}: {
+  session: PaperTradingSession;
+  canAct: boolean;
+}) {
+  const [editing, setEditing] = useState(false);
+  return (
+    <>
+      <dt className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+        Churn control
+        {canAct && !editing && (
+          <button
+            type="button"
+            className="text-xs font-medium normal-case tracking-normal text-slate-700 underline hover:text-slate-900"
+            onClick={() => setEditing(true)}
+          >
+            Edit
+          </button>
+        )}
+      </dt>
+      <dd className="text-sm text-slate-900">
+        {editing ? (
+          <ChurnControlEditor session={session} onDone={() => setEditing(false)} />
+        ) : session.churn_control_enabled ? (
+          <ul className="space-y-0.5" data-testid="churn-control-rules">
+            {churnRuleLines(session).map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        ) : (
+          'Off'
+        )}
+      </dd>
+    </>
+  );
+}
+
+/**
+ * Inline editor for the churn-control opt-in and its three rules, pre-filled from
+ * the session. Invalid values block saving; closes on a successful save.
+ */
+function ChurnControlEditor({
+  session,
+  onDone,
+}: {
+  session: PaperTradingSession;
+  onDone: () => void;
+}) {
+  const [enabled, setEnabled] = useState(session.churn_control_enabled);
+  const [draft, setDraft] = useState<ChurnDraft>(() => churnDraftFromSession(session));
+  const mutation = useChangeSessionChurnControl(session.id);
+  const errors = churnDraftErrors(draft);
+  const values = churnDraftToValues(draft);
+  const canSave = !mutation.isPending && (!enabled || values !== null);
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!canSave) return;
+    const stored = {
+      min_trade_usd: session.churn_min_trade_usd,
+      drift_band_pct: session.churn_drift_band_pct,
+      min_holding_days: session.churn_min_holding_days,
+    };
+    mutation.mutate({ enabled, ...(values ?? stored) }, { onSuccess: onDone });
+  }
+
+  const fields: {
+    key: keyof ChurnDraft;
+    id: string;
+    label: string;
+    max: number;
+    step: string;
+  }[] = [
+    {
+      key: 'minTradeUsd',
+      id: 'churn-edit-min-trade',
+      label: 'Minimum trade ($)',
+      max: MAX_CHURN_MIN_TRADE_USD,
+      step: 'any',
+    },
+    {
+      key: 'driftBandPoints',
+      id: 'churn-edit-drift-band',
+      label: 'Drift band (points)',
+      max: MAX_CHURN_DRIFT_BAND_POINTS,
+      step: '0.5',
+    },
+    {
+      key: 'minHoldingDays',
+      id: 'churn-edit-min-holding',
+      label: 'Minimum holding period (days)',
+      max: MAX_CHURN_MIN_HOLDING_DAYS,
+      step: '1',
+    },
+  ];
+
+  return (
+    <form onSubmit={handleSubmit} className="mt-1 space-y-2">
+      <label className="flex items-center gap-2 text-sm text-slate-900">
+        <input
+          type="checkbox"
+          checked={enabled}
+          disabled={mutation.isPending}
+          onChange={(e) => setEnabled(e.target.checked)}
+        />
+        Reduce churn
+      </label>
+      {enabled &&
+        fields.map((field) => (
+          <div key={field.id}>
+            <label htmlFor={field.id} className="block text-xs text-slate-600">
+              {field.label}
+            </label>
+            <input
+              id={field.id}
+              type="number"
+              min="0"
+              max={field.max}
+              step={field.step}
+              inputMode="decimal"
+              aria-invalid={errors[field.key]}
+              className="mt-0.5 block w-full rounded border border-slate-300 bg-white px-2 py-1 text-sm text-slate-900 disabled:opacity-60 aria-[invalid=true]:border-red-500"
+              value={draft[field.key]}
+              disabled={mutation.isPending}
+              onChange={(e) => setDraft({ ...draft, [field.key]: e.target.value })}
+            />
+          </div>
+        ))}
+      <p className="text-xs text-slate-500">
+        Changes apply from the next rebalance. Set a rule to 0 to turn it off.
+      </p>
+      <div className="flex gap-2">
+        <button
+          type="submit"
+          className="rounded bg-slate-900 px-2 py-1 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-60"
+          disabled={!canSave}
+        >
+          Save
+        </button>
+        <button
+          type="button"
+          className="rounded border border-slate-300 px-2 py-1 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+          disabled={mutation.isPending}
+          onClick={onDone}
+        >
+          Cancel
+        </button>
+      </div>
+      {mutation.isPending && (
+        <p role="status" aria-live="polite" className="text-xs text-slate-500">
+          Saving…
+        </p>
+      )}
+      {mutation.isError && (
+        <p role="alert" className="text-xs text-red-700">
+          Could not update churn control.
         </p>
       )}
     </form>
