@@ -14,6 +14,8 @@ from tests.test_auth import auth_on  # noqa: F401  (fixture)
 from tests.test_user_ownership import (  # noqa: F401  (fixtures)
     _admin,
     _alice,
+    _bob,
+    _SameTransaction,
     alice_data,
     asset,
     users,
@@ -30,6 +32,7 @@ from cadence.credentials import service as credentials
 from cadence.credentials.constants import Provider, VerifyStatus
 from cadence.credentials.context import current_run_keys
 from cadence.credentials.service import AlpacaKeys, KeySet
+from cadence.orders.models import BrokerOrder
 from cadence.portfolios.models import Portfolio
 from cadence.strategy_bots.models import BotSession
 
@@ -176,6 +179,7 @@ _CRON_JOBS = [
     "/api/v1/bots/tick",
     "/api/v1/bots/snapshot-daily",
     "/api/v1/bot-orchestrators/run-due",
+    "/api/v1/savings-plans/book-due",
 ]
 
 
@@ -189,26 +193,40 @@ def bob_data(
     from cadence.bot_orchestrator import service as orchestrator_service
     from cadence.paper_trading.models import PaperTradingSession
     from cadence.portfolios import service as portfolios_service
+    from cadence.savings_plans import service as savings_service
+    from cadence.savings_plans.constants import SavingsPlanFrequency
+    from cadence.savings_plans.schedule import SavingsPlanTerms, today_et
     from cadence.strategy_bots import service as bot_service
 
     owner = users["bob"]
     portfolio = portfolios_service.create_portfolio(
         db_session, name="Bob P", stocks=["AAPL"], owner_user_id=owner
     )
-    db_session.add(
-        PaperTradingSession(
-            portfolio_id=portfolio.id,
-            strategy_key="ai_buy_hold",
-            rebalance_prompt_version=1,
-            crypto_rebalance_prompt_version=1,
-            status="active",
-            schedule_mode="DAILY_REBALANCING",
-        )
+    bob_session = PaperTradingSession(
+        portfolio_id=portfolio.id,
+        strategy_key="ai_buy_hold",
+        rebalance_prompt_version=1,
+        crypto_rebalance_prompt_version=1,
+        status="active",
+        schedule_mode="DAILY_REBALANCING",
     )
-    # Enrol Alice's session in daily rebalancing too, so the rebalance jobs see both.
+    db_session.add(bob_session)
+    db_session.flush()
+    savings_service.add_plan(
+        db_session,
+        bob_session,
+        SavingsPlanTerms(amount=50.0, frequency=SavingsPlanFrequency.WEEKLY, weekday=0),
+        today=today_et(),
+    )
+    # Enrol Alice's session in daily rebalancing too, so the rebalance jobs see both,
+    # and make both savings plans due today.
     alice_session = db_session.get(PaperTradingSession, alice_data["session_id"])
     assert alice_session is not None
     alice_session.schedule_mode = "DAILY_REBALANCING"
+    for row in (alice_session, bob_session):
+        plan = savings_service.get_plan_or_none(db_session, row.id)
+        assert plan is not None
+        plan.next_payment_date = today_et()
     bot_service.create_bot_session(
         db_session,
         strategy_key="ma_crossover",
@@ -261,12 +279,12 @@ def test_cron_jobs_run_each_owner_on_their_own_keys(
     assert users["alice"] in fake_clients.broker_calls
 
 
-# Admin page: the admin's own account -------------------------------------------------
+# Account page: the caller's own account ----------------------------------------------
 def test_admin_without_keys_sees_the_broker_unavailable(
     client: TestClient, fake_clients: FakeClients
 ) -> None:
     fake_clients.keys[LEGACY_OWNER_ID] = KeySet(owner=LEGACY_OWNER_ID)
-    body = client.get("/api/v1/admin/account").json()
+    body = client.get("/api/v1/account").json()
     assert (body["broker_available"], body["reason"]) == (False, "missing Alpaca keys")
 
 
@@ -290,8 +308,54 @@ def test_other_users_holdings_do_not_count_for_the_admin(
     admin_broker.buy("AAPL", 5)
     fake_clients.brokers[users["root"]] = admin_broker
 
-    body = client.get("/api/v1/admin/account", headers=_admin()).json()
+    body = client.get("/api/v1/account", headers=_admin()).json()
 
     [row] = [p for p in body["positions"] if p["symbol"] == "AAPL"]
     assert (row["status"], row["orphan_quantity"]) == ("orphan", 5)
     assert users["alice"] not in fake_clients.broker_calls
+
+
+def test_two_users_see_their_own_accounts(
+    client: TestClient,
+    fake_clients: FakeClients,
+    users: dict[str, uuid.UUID],  # noqa: F811
+) -> None:
+    alice_broker, bob_broker = StubBroker(), StubBroker()
+    alice_broker.buy("AAPL", 3)
+    bob_broker.buy("MSFT", 7)
+    fake_clients.brokers[users["alice"]] = alice_broker
+    fake_clients.brokers[users["bob"]] = bob_broker
+
+    alice = client.get("/api/v1/account", headers=_alice()).json()
+    bob = client.get("/api/v1/account", headers=_bob()).json()
+
+    assert [(p["symbol"], p["broker_quantity"]) for p in alice["positions"]] == [("AAPL", 3)]
+    assert [(p["symbol"], p["broker_quantity"]) for p in bob["positions"]] == [("MSFT", 7)]
+
+
+def test_trader_flattens_on_their_own_account(
+    client: TestClient,
+    db_session: Session,
+    fake_clients: FakeClients,
+    users: dict[str, uuid.UUID],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from cadence.orders import journal
+
+    monkeypatch.setattr(journal, "session_factory", lambda: _SameTransaction(db_session))
+    alice_broker = StubBroker()
+    alice_broker.buy("AAPL", 3)
+    fake_clients.brokers[users["alice"]] = alice_broker
+
+    resp = client.post("/api/v1/account/flatten-orphans", json={}, headers=_alice())
+
+    assert resp.status_code == 200, resp.text
+    assert [o["result"] for o in resp.json()["outcomes"]] == ["sold"]
+    assert alice_broker.get_positions() == []
+    assert users["root"] not in fake_clients.broker_calls
+    [row] = db_session.execute(select(BrokerOrder)).scalars()
+    assert row.account_user_id == users["alice"]
+
+
+def test_the_admin_account_endpoint_is_gone(client: TestClient) -> None:
+    assert client.get("/api/v1/admin/account", headers=_admin()).status_code == 404

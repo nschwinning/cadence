@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useAdminAccount } from '../../api/admin';
+import { useAccount } from '../../api/account';
 import { useMigrateModels, useModels } from '../../api/paperTrading';
 import { formatRelativeTime } from '../../lib/format';
 import type {
@@ -19,9 +19,9 @@ interface Consistency {
   unresolved: number;
 }
 
-/** Counts of account inconsistencies from the Admin account data, or null if unreadable. */
+/** Counts of account inconsistencies from the Account page data, or null if unreadable. */
 function useConsistency(): { counts: Consistency | null; pending: boolean } {
-  const { data, isPending, isError } = useAdminAccount();
+  const { data, isPending, isError } = useAccount();
   if (isPending) return { counts: null, pending: true };
   if (isError || !data?.broker_available) return { counts: null, pending: false };
   const positions = data.positions ?? [];
@@ -150,7 +150,7 @@ function CountChip({ value, label }: { value: number; label: string }) {
 
 /**
  * Health — everything on the dashboard that needs the operator's attention without
- * opening a bot or the Admin page: whether the strategy-bot tick is running (stale or
+ * opening a bot or the Account page: whether the strategy-bot tick is running (stale or
  * crashed), which bots are failing (with their error), and whether the broker account
  * still matches Cadence's records (orphans, shortfalls, shorts, unresolved orders).
  * Range- and selection-independent.
@@ -287,10 +287,10 @@ export function HealthSection({
           </p>
         )}
         <Link
-          to="/admin"
+          to="/account"
           className="text-sm font-medium text-emerald-700 hover:text-emerald-800 hover:underline"
         >
-          Admin →
+          Account →
         </Link>
       </div>
     </div>

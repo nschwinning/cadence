@@ -91,23 +91,21 @@ quantity, order type, status and submission time.
 
 ### Requirement: Positions comparison with orphan detection
 
-The account overview SHALL compare, per symbol, the quantity the broker account holds against
-the quantity Cadence tracks. The Cadence-tracked quantity SHALL be the sum over the signed-in
-admin's own AI portfolios' open ledger positions (regardless of the portfolio's status) and the
-admin's own strategy bots' open positions (regardless of the bot's status, so stopped bots not
-yet flattened still count); other users' holdings live in their own broker accounts and SHALL
-NOT count. Symbols SHALL be matched in the broker's symbol format so that, for example, a class
-share or a crypto pair held under different spellings is treated as one symbol. Each row SHALL
-carry the broker quantity, the Cadence quantity, and a classification:
+The account overview SHALL compare, per symbol, the quantity the broker account holds against the quantity Cadence tracks.
+
+The Cadence-tracked quantity SHALL be the sum of:
+
+- the signed-in user's own AI portfolios' open ledger positions, regardless of the portfolio's status;
+- the user's own strategy bots' open positions, regardless of the bot's status, so stopped bots not yet flattened still count.
+
+Other users' holdings live in their own broker accounts and SHALL NOT count. Symbols SHALL be matched in the broker's symbol format, so that, for example, a class share or a crypto pair held under different spellings is treated as one symbol. Each row SHALL carry the broker quantity, the Cadence quantity, and a classification:
 
 - **matched** — the quantities agree within a small tolerance;
-- **orphan** — the broker holds more than Cadence tracks; the **orphan quantity** is the
-  excess (broker − Cadence);
+- **orphan** — the broker holds more than Cadence tracks; the **orphan quantity** is the excess (broker − Cadence);
 - **shortfall** — Cadence tracks more than the broker holds;
 - **short** — the broker holds a negative quantity.
 
-A row whose symbol has an open order SHALL be marked as having a pending order. Only orphan
-rows without a pending order SHALL be flattenable.
+A row whose symbol has an open order SHALL be marked as having a pending order. Only orphan rows without a pending order SHALL be flattenable.
 
 #### Scenario: Symbol owned entirely outside Cadence
 
@@ -116,14 +114,12 @@ rows without a pending order SHALL be flattenable.
 
 #### Scenario: Symbol shared with Cadence
 
-- **WHEN** the broker holds 15 shares of a symbol and Cadence sessions and bots together
-  track 10
+- **WHEN** the broker holds 15 shares of a symbol and Cadence sessions and bots together track 10
 - **THEN** the row SHALL be classified orphan with an orphan quantity of 5
 
 #### Scenario: Stopped bot positions still count as Cadence's
 
-- **WHEN** a stopped bot still holds 4 shares of a symbol awaiting flattening and the broker
-  holds 4 shares
+- **WHEN** a stopped bot still holds 4 shares of a symbol awaiting flattening and the broker holds 4 shares
 - **THEN** the row SHALL be classified matched, not orphan
 
 #### Scenario: Cadence tracks more than the account holds
@@ -138,8 +134,7 @@ rows without a pending order SHALL be flattenable.
 
 #### Scenario: Other users' holdings do not count
 
-- **WHEN** another user's bot holds 5 shares of a symbol and the admin's account holds 5 shares
-  of it that none of the admin's own sessions or bots track
+- **WHEN** another user's bot holds 5 shares of a symbol and the signed-in user's account holds 5 shares of it that none of the user's own sessions or bots track
 - **THEN** the row SHALL be classified orphan with an orphan quantity of 5
 
 ### Requirement: Flatten orphan positions
@@ -281,23 +276,32 @@ minimum", sending no order.
 - **WHEN** a restore would buy 0.0226 SOL worth about $3
 - **THEN** no order SHALL be sent and SOL SHALL be reported as skipped below the $10 minimum
 
-### Requirement: The admin's own brokerage account
+### Requirement: Each user's own brokerage account
 
-The Admin area's account overview, committed-cash check, open orders, positions comparison,
-unresolved orders, and the flatten, restore, reconcile and write-off actions SHALL work on the
-signed-in admin's own Alpaca account, using the admin's own keys and the admin's own Cadence
-sessions, bots and orchestrators. An admin without Alpaca keys SHALL see the broker reported as
-unavailable with the reason "missing Alpaca keys". No admin action SHALL read or trade another
-user's brokerage account.
+The account overview, committed-cash check, open orders, positions comparison, unresolved orders, orders log, discrepancy attribution, and the flatten, restore, reconcile and write-off actions SHALL be available to every signed-in user. Each user's view SHALL work on that user's own Alpaca account, using the user's own keys and the user's own Cadence sessions, bots and orchestrators.
 
-#### Scenario: Admin flattens on their own account
+- Reading SHALL need only the viewer role.
+- Flatten, restore, write-off, reconcile and assignment actions SHALL need the trader role.
+- Neither SHALL need the administrator role.
+- A user without Alpaca keys SHALL see the broker reported as unavailable with the reason "missing Alpaca keys".
+- No request SHALL read or trade another user's brokerage account.
 
-- **WHEN** an admin flattens an orphan position
-- **THEN** the sell order SHALL be placed with the admin's own Alpaca keys and recorded against
-  the admin's account
+#### Scenario: Trader flattens on their own account
 
-#### Scenario: Admin without keys
+- **WHEN** a trader flattens an orphan position
+- **THEN** the sell order SHALL be placed with the trader's own Alpaca keys and recorded against the trader's account
 
-- **WHEN** an admin without Alpaca keys opens the Admin area
-- **THEN** the broker SHALL be reported as unavailable with the reason "missing Alpaca keys", and
-  the platform keys section SHALL still be usable
+#### Scenario: Viewer sees but cannot act
+
+- **WHEN** a user with only the viewer role opens their account overview and then requests a flatten
+- **THEN** the overview SHALL be returned and the flatten SHALL be refused as forbidden
+
+#### Scenario: User without keys
+
+- **WHEN** a user without Alpaca keys opens their account overview
+- **THEN** the broker SHALL be reported as unavailable with the reason "missing Alpaca keys"
+
+#### Scenario: Two users see separate accounts
+
+- **WHEN** two users with their own Alpaca keys each open their account overview
+- **THEN** each SHALL see only their own account's figures, positions and orders

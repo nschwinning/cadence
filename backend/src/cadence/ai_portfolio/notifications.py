@@ -201,8 +201,15 @@ def _stop_loss_message(
     shares: float,
     exit_price: float,
     realized_pnl: float,
+    *,
+    pending: bool = False,
 ) -> str:
     """Build the push body for a single stop-out."""
+    if pending:
+        return (
+            f"{label}: stop-loss triggered\n"
+            f"SELL {shares:g} {ticker} sent, awaiting fill (~${exit_price:,.2f})"
+        )
     return (
         f"{label}: stop-loss triggered\n"
         f"SELL {shares:g} {ticker} @ ${exit_price:,.2f}\n"

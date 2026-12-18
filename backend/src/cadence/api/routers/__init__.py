@@ -1,5 +1,6 @@
 """Router aggregation. Each resource exposes a ``<name>_router``."""
 
+from cadence.api.routers.account import router as account_router
 from cadence.api.routers.admin import router as admin_router
 from cadence.api.routers.ai_portfolio import router as ai_portfolio_router
 from cadence.api.routers.assets import router as assets_router
@@ -15,6 +16,10 @@ from cadence.api.routers.paper_trading import router as paper_trading_router
 from cadence.api.routers.portfolios import router as portfolios_router
 from cadence.api.routers.price_ml import router as price_ml_router
 from cadence.api.routers.recommendations import router as recommendations_router
+from cadence.api.routers.savings_plans import router as savings_plans_router
+from cadence.api.routers.savings_plans import (
+    session_router as savings_plan_session_router,
+)
 from cadence.api.routers.system import me_router
 from cadence.api.routers.system import router as system_router
 from cadence.api.routers.technical_indicators import (
@@ -22,6 +27,7 @@ from cadence.api.routers.technical_indicators import (
 )
 
 __all__ = [
+    "account_router",
     "admin_router",
     "ai_portfolio_router",
     "assets_router",
@@ -36,6 +42,8 @@ __all__ = [
     "portfolios_router",
     "price_ml_router",
     "recommendations_router",
+    "savings_plan_session_router",
+    "savings_plans_router",
     "system_router",
     "technical_indicators_router",
 ]

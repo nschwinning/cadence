@@ -10,7 +10,7 @@ implementations.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from enum import Enum
 from typing import Any, Literal
 
@@ -117,6 +117,22 @@ class Order:
             OrderStatus.CANCELLED,
             OrderStatus.REJECTED,
         )
+
+
+@dataclass(frozen=True)
+class AccountActivity:
+    """A non-trade account activity the broker reports, e.g. a split or spin-off.
+
+    ``quantity`` is the signed share change the broker reports for the symbol (positive
+    for shares received), or ``None`` when the broker does not report one.
+    """
+
+    activity_id: str
+    activity_type: str
+    day: date | None
+    symbol: str | None
+    quantity: float | None
+    description: str
 
 
 @dataclass

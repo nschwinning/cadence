@@ -238,6 +238,18 @@ describe('PaperTradingSessionPage', () => {
     expect(screen.getByRole('heading', { name: 'Runs' })).toBeInTheDocument();
   });
 
+  it("shows the portfolio's own orders panel", async () => {
+    installGet(() => 'running');
+
+    renderPage(<PaperTradingSessionPage />);
+
+    expect(await screen.findByRole('heading', { name: 'Orders' })).toBeInTheDocument();
+    expect(await screen.findByText('No orders yet.')).toBeInTheDocument();
+    expect(mockedGet).toHaveBeenCalledWith('/api/v1/paper-trading/sessions/s1/orders', {
+      params: { limit: 20, offset: 0 },
+    });
+  });
+
   it('drops the redundant header Total P&L stat (the KPI row carries the triple)', async () => {
     installGet(() => 'running');
 

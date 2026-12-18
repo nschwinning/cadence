@@ -65,6 +65,8 @@ from cadence.credentials.constants import provider_for_model
 from cadence.credentials.errors import MissingKeysError
 from cadence.credentials.jobs import OwnerClients, OwnerJobs
 from cadence.database import get_db
+from cadence.orders.models import OrderOwnerKind
+from cadence.orders.reconcile import reconcile_orders
 from cadence.paper_trading import service as paper_service
 from cadence.paper_trading.constants import (
     REBALANCING_SCHEDULE_MODES,
@@ -140,6 +142,7 @@ def build_ai_portfolio_endpoint(
         use_news_sentiment=payload.use_news_sentiment,
         include_watchlist=payload.include_watchlist,
         rebalance_cadence=payload.rebalance_cadence.value,
+        savings_plan=None if payload.savings_plan is None else payload.savings_plan.to_terms(),
     )
     # Refuse before anything is written when the caller lacks the keys the build needs.
     keys = resolver.keys(account.user_id)
@@ -456,18 +459,22 @@ def reconcile_daily(
 
     Guarded by the ``X-Cron-Token`` header. Runs synchronously: for each session it
     re-fetches non-terminal orders and updates their stored status/fill; one
-    session's failure is logged and skipped so the batch always completes. Returns
-    how many sessions were reconciled and how many trades were updated in total.
+    session's failure is logged and skipped so the batch always completes. Then, per
+    brokerage account, it books the AI orders a run left unbooked. Returns how many
+    sessions were reconciled, trades updated and order records booked.
     """
     sessions = paper_service.list_sessions(db, include_archived=True, limit=500)
 
     sessions_reconciled = 0
     trades_reconciled = 0
     jobs = OwnerJobs(resolver)
+    owners: dict[uuid.UUID, OwnerClients] = {}
     for session_row in sessions:
-        clients = jobs.clients(session_owner_id(db, session_row.id))
+        owner = session_owner_id(db, session_row.id)
+        clients = jobs.clients(owner)
         if clients is None:  # the owner's orders wait for a later pass
             continue
+        owners.setdefault(owner, clients)
         try:
             result = paper_service.reconcile_session_orders(
                 db, clients.broker, session_row.id
@@ -480,9 +487,26 @@ def reconcile_daily(
         sessions_reconciled += 1
         trades_reconciled += result.trades_reconciled
 
+    # Book AI orders a run left unbooked, once per brokerage account.
+    orders_booked = 0
+    for owner, clients in owners.items():
+        try:
+            orders_booked += reconcile_orders(
+                db,
+                clients.broker,
+                owner_kind=OrderOwnerKind.AI_SESSION,
+                account_user_id=owner,
+            ).booked
+        except Exception:  # one account can't abort the batch
+            db.rollback()
+            logger.warning(
+                "reconcile-daily: order journal for owner %s failed", owner, exc_info=True
+            )
+
     return AIDailyReconcileResponse(
         sessions_reconciled=sessions_reconciled,
         trades_reconciled=trades_reconciled,
+        orders_booked=orders_booked,
         skipped_owners=_skipped(jobs),
     )
 

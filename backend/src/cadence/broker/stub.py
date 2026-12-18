@@ -14,6 +14,7 @@ from datetime import UTC, date, datetime
 
 from cadence.broker.base import OrderError
 from cadence.broker.models import (
+    AccountActivity,
     AccountInfo,
     AccountMode,
     AssetClass,
@@ -26,7 +27,7 @@ from cadence.broker.models import (
     Quote,
     TimeInForce,
 )
-from cadence.broker.symbols import to_alpaca_symbol
+from cadence.broker.symbols import symbol_key, to_alpaca_symbol
 
 DEFAULT_CASH = 100_000.0
 
@@ -54,6 +55,8 @@ class StubBroker:
         self._orders: dict[str, Order] = {}
         self._realized_pnl = 0.0
         self._order_seq = 0
+        #: Non-trade activities (splits, spin-offs, …) tests can seed.
+        self.activities: list[AccountActivity] = []
 
     # Account / positions -------------------------------------------------
     def get_account_info(self) -> AccountInfo:
@@ -251,6 +254,28 @@ class StubBroker:
         if symbol:
             orders = [o for o in orders if o.symbol == symbol]
         return orders
+
+    def list_orders(self, symbol: str, after: datetime, status: str = "all") -> list[Order]:
+        """Orders for ``symbol`` (any spelling) submitted after ``after``, oldest first."""
+        key = symbol_key(symbol)
+        orders = [
+            o
+            for o in self._orders.values()
+            if symbol_key(o.symbol) == key
+            and (o.submitted_at is None or o.submitted_at > after)
+            and (status != "open" or o.status == OrderStatus.SUBMITTED)
+        ]
+        return sorted(orders, key=lambda o: o.submitted_at or after)
+
+    def list_account_activities(
+        self, activity_types: list[str], after: datetime
+    ) -> list[AccountActivity]:
+        """The seeded activities of ``activity_types`` dated on or after ``after``."""
+        return [
+            a
+            for a in self.activities
+            if a.activity_type in activity_types and (a.day is None or a.day >= after.date())
+        ]
 
     # Convenience helpers -------------------------------------------------
     def buy(

@@ -13,6 +13,7 @@ import {
 } from '../../api/bots';
 import { useBenchmarks } from '../../api/paperTrading';
 import { BotValueChart } from './BotValueChart';
+import { OrdersPanel } from '../../components/orders/OrdersPanel';
 import { StatTile } from '../../components/dashboard/StatTile';
 import { Panel } from '../paper-trading/PaperTradingSessionPage';
 import {
@@ -967,6 +968,7 @@ export function BotSessionPage() {
       <PositionsPanel sessionId={id} />
       <BotValueChart sessionId={id} />
       <TradesPanel sessionId={id} />
+      <OrdersPanel owner="bot" ownerId={id} />
     </section>
   );
 }

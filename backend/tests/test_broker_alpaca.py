@@ -644,3 +644,102 @@ def test_requests_use_short_connect_timeout() -> None:
     broker.is_market_open()
     connect, read = session.calls[0]["timeout"]
     assert connect <= 5 and read >= connect
+
+
+# --- order and activity listings -------------------------------------------------
+class _PagedSession(FakeSession):
+    """Serves queued pages per endpoint suffix, in order."""
+
+    def __init__(self, pages: dict[str, list[Any]]) -> None:
+        super().__init__({})
+        self._pages = pages
+
+    def request(self, method: str, url: str, **kwargs: Any) -> FakeResponse:
+        self.calls.append({"method": method, "url": url, **kwargs})
+        for suffix, queue in self._pages.items():
+            if url.endswith(suffix):
+                return FakeResponse(queue.pop(0))
+        raise AssertionError(f"Unexpected request: {method} {url}")
+
+
+def _paged_broker(pages: dict[str, list[Any]]) -> tuple[AlpacaBroker, _PagedSession]:
+    session = _PagedSession(pages)
+    return AlpacaBroker(api_key="k", secret_key="s", paper=True, session=session), session
+
+
+def _listed(i: int, symbol: str = "AAPL", asset_class: str = "us_equity") -> dict[str, Any]:
+    return {
+        "id": f"o{i}",
+        "client_order_id": f"c{i}",
+        "symbol": symbol,
+        "asset_class": asset_class,
+        "side": "buy",
+        "qty": "1",
+        "filled_qty": "1",
+        "filled_avg_price": "10",
+        "type": "market",
+        "time_in_force": "day",
+        "status": "filled",
+        "submitted_at": f"2026-01-01T00:{i // 60:02d}:{i % 60:02d}Z",
+    }
+
+
+def test_list_orders_pages_until_a_short_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    from datetime import UTC, datetime
+
+    from cadence.broker import alpaca
+
+    monkeypatch.setattr(alpaca, "ORDERS_PAGE_SIZE", 2)
+    broker, session = _paged_broker(
+        {"/v2/orders": [[_listed(1), _listed(2)], [_listed(3)]]}
+    )
+
+    orders = broker.list_orders("AAPL", datetime(2025, 12, 1, tzinfo=UTC))
+
+    assert [o.client_order_id for o in orders] == ["c1", "c2", "c3"]
+    first, second = (call["params"] for call in session.calls)
+    assert (first["status"], first["symbols"], first["direction"]) == ("all", "AAPL", "asc")
+    assert second["after"] == "2026-01-01T00:00:02+00:00"
+
+
+def test_list_orders_maps_crypto_symbols() -> None:
+    from datetime import UTC, datetime
+
+    broker, _ = _paged_broker({"/v2/orders": [[_listed(1, "BTC/USD", "crypto")]]})
+
+    [order] = broker.list_orders("BTC/USD", datetime(2025, 12, 1, tzinfo=UTC))
+
+    assert (order.symbol, order.asset_class) == ("BTC-USD", AssetClass.CRYPTO)
+
+
+def test_list_account_activities_pages_and_ignores_other_types(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC, datetime
+
+    from cadence.broker import alpaca
+
+    monkeypatch.setattr(alpaca, "ACTIVITIES_PAGE_SIZE", 2)
+    split = {
+        "id": "a1",
+        "activity_type": "SPLIT",
+        "date": "2026-03-02",
+        "symbol": "NVDA",
+        "qty": "10",
+        "description": "2:1 split",
+    }
+    other = {"id": "a2", "activity_type": "DIV", "date": "2026-03-03", "symbol": "NVDA"}
+    spin = {"id": "a3", "activity_type": "SPIN", "date": "2026-03-04", "symbol": "RNA"}
+    broker, session = _paged_broker({"/v2/account/activities": [[split, other], [spin]]})
+
+    activities = broker.list_account_activities(
+        ["SPLIT", "SPIN"], datetime(2026, 1, 1, tzinfo=UTC)
+    )
+
+    assert [(a.activity_type, a.symbol, a.quantity) for a in activities] == [
+        ("SPLIT", "NVDA", 10.0),
+        ("SPIN", "RNA", None),
+    ]
+    assert activities[0].day == date(2026, 3, 2)
+    assert session.calls[0]["params"]["activity_types"] == "SPLIT,SPIN"
+    assert session.calls[1]["params"]["page_token"] == "a2"

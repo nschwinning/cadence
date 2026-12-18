@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { AccountStateTile } from './AccountStateTile';
 import { apiClient } from '../../api/client';
-import type { AdminAccount, AdminPosition } from '../../types/api';
+import type { Account, AccountPosition } from '../../types/api';
 
 vi.mock('../../api/client', () => ({
   apiClient: { get: vi.fn(), post: vi.fn() },
@@ -12,7 +12,7 @@ vi.mock('../../api/client', () => ({
 
 const mockedGet = vi.mocked(apiClient.get);
 
-function short(symbol: string): AdminPosition {
+function short(symbol: string): AccountPosition {
   return {
     symbol,
     asset_class: 'equity',
@@ -27,15 +27,17 @@ function short(symbol: string): AdminPosition {
     restore_quantity: 10,
     write_off_eligible: false,
     write_off_quantity: 0,
+    likely_source: null,
+    assignment: null,
   };
 }
 
 function account(
   free: number,
-  positions: AdminPosition[] = [],
+  positions: AccountPosition[] = [],
   shortProceeds = 0,
   buyingPower = 100000,
-): AdminAccount {
+): Account {
   return {
     broker_available: true,
     reason: null,
@@ -55,7 +57,7 @@ function account(
   };
 }
 
-function renderTile(data: AdminAccount | Error) {
+function renderTile(data: Account | Error) {
   if (data instanceof Error) mockedGet.mockRejectedValue(data);
   else mockedGet.mockResolvedValue({ data });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -71,15 +73,15 @@ function renderTile(data: AdminAccount | Error) {
 describe('AccountStateTile', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('shows free capital and context with no warning on a healthy account', async () => {
+  it('shows free capital and context with no warning on a healthy account, linking to Account', async () => {
     renderTile(account(25000));
 
     expect(await screen.findByTestId('free-capital')).toHaveTextContent('$25,000.00');
     expect(screen.getByText(/committed by Cadence \$75,000\.00/)).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.queryByRole('note')).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Admin →' })).toHaveAttribute('href', '/admin');
-    expect(mockedGet).toHaveBeenCalledWith('/api/v1/admin/account');
+    expect(screen.getByRole('link', { name: 'Account →' })).toHaveAttribute('href', '/account');
+    expect(mockedGet).toHaveBeenCalledWith('/api/v1/account');
   });
 
   it('warns amber when free capital is below $1,000', async () => {

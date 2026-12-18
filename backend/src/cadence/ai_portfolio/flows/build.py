@@ -47,6 +47,8 @@ from cadence.paper_trading.constants import (
 )
 from cadence.portfolios import service as portfolios_service
 from cadence.portfolios.constants import PortfolioSource
+from cadence.savings_plans import service as savings_service
+from cadence.savings_plans.schedule import today_et
 from cadence.utils.name_generator import generate_unique_name
 
 logger = logging.getLogger(__name__)
@@ -162,6 +164,10 @@ def run_build_event(
             "build_event_id": str(event.id),
             "portfolio_id": str(portfolio.id),
         }
+        if params.savings_plan is not None:
+            savings_service.add_plan(
+                session, session_row, params.savings_plan, today=today_et()
+            )
         event.session_id = session_row.id
         event.portfolio_id = portfolio.id
         session.commit()

@@ -9,6 +9,12 @@ import { portfolioKeys } from '../../api/portfolios';
 import { useUsableModels } from '../../api/credentials';
 import { invalidateSessionDependents, useBenchmarks } from '../../api/paperTrading';
 import type { AIEventStatus } from '../../types/api';
+import { SavingsPlanFields } from '../../components/SavingsPlanFields';
+import {
+  EMPTY_SAVINGS_PLAN_DRAFT,
+  draftToInput,
+  type SavingsPlanDraft,
+} from '../../lib/savingsPlan';
 
 /** Default benchmark id preselected in the build form (S&P 500). */
 const DEFAULT_BENCHMARK = 'SP500';
@@ -209,6 +215,10 @@ export function BuildAIPortfolioCard() {
   const [maxInvestedPct, setMaxInvestedPct] = useState('95');
   const [learningFeedbackEnabled, setLearningFeedbackEnabled] = useState(false);
   const [learningWindow, setLearningWindow] = useState('5');
+  const [savingsPlanEnabled, setSavingsPlanEnabled] = useState(false);
+  const [savingsPlanDraft, setSavingsPlanDraft] = useState<SavingsPlanDraft>(
+    EMPTY_SAVINGS_PLAN_DRAFT,
+  );
   const [benchmark, setBenchmark] = useState<string>(DEFAULT_BENCHMARK);
   const [model, setModel] = useState<string>(DEFAULT_MODEL);
   const [eventId, setEventId] = useState<string | null>(null);
@@ -269,12 +279,16 @@ export function BuildAIPortfolioCard() {
   // Enrollment cadence must be explicitly chosen (no default) before building.
   const cadenceValid = cadence !== '';
 
+  const savingsPlanInput = savingsPlanEnabled ? draftToInput(savingsPlanDraft) : null;
+  const savingsPlanValid = !savingsPlanEnabled || savingsPlanInput !== null;
+
   const canSubmit =
     capitalValid &&
     cadenceValid &&
     stopLossValid &&
     guardrailsValid &&
-    learningWindowValid;
+    learningWindowValid &&
+    savingsPlanValid;
 
   // Per-field invalid flags drive the inline red hints (only surfaced once the
   // relevant toggle is on so untouched, hidden fields never look erroneous).
@@ -328,6 +342,7 @@ export function BuildAIPortfolioCard() {
         learning_feedback_window: learningFeedbackEnabled
           ? learningWindowValue
           : null,
+        ...(savingsPlanInput ? { savings_plan: savingsPlanInput } : {}),
       },
       { onSuccess: (res) => setEventId(res.event_id) },
     );
@@ -789,6 +804,39 @@ export function BuildAIPortfolioCard() {
                           invalid={maxInvestedInvalid}
                         />
                       </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Recurring contribution (savings plan). */}
+                <div className={CONTROL_CARD_CLASS}>
+                  <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={savingsPlanEnabled}
+                      onChange={(e) => setSavingsPlanEnabled(e.target.checked)}
+                      aria-expanded={savingsPlanEnabled}
+                      aria-controls="ai-savings-plan-panel"
+                      className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    Add a savings plan
+                  </label>
+                  <p className="text-xs text-slate-500">
+                    Adds a fixed amount weekly or monthly. Each payment is added as
+                    cash and invested at the portfolio&apos;s next scheduled
+                    rebalance. A payment is skipped when your account lacks free
+                    capital.
+                  </p>
+                  {savingsPlanEnabled && (
+                    <div
+                      id="ai-savings-plan-panel"
+                      className="mt-1 border-l-2 border-slate-100 pl-3"
+                    >
+                      <SavingsPlanFields
+                        idPrefix="ai-savings-plan"
+                        value={savingsPlanDraft}
+                        onChange={setSavingsPlanDraft}
+                      />
                     </div>
                   )}
                 </div>

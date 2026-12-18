@@ -472,7 +472,7 @@ def test_missing_keys_on_a_route(
     client: TestClient, fake_clients: FakeClients
 ) -> None:
     fake_clients.keys[LEGACY_OWNER_ID] = service.KeySet(owner=LEGACY_OWNER_ID)
-    resp = client.post("/api/v1/admin/reconcile-orders")
+    resp = client.post("/api/v1/account/reconcile-orders")
     assert resp.status_code == 409
     assert resp.json()["missing"] == ["alpaca"]
 

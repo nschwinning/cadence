@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
@@ -741,5 +741,86 @@ describe('BuildAIPortfolioCard', () => {
         use_news_sentiment: true,
       }),
     );
+  });
+});
+
+describe('BuildAIPortfolioCard savings plan', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockedPost.mockResolvedValue({ data: { event_id: 'evt-1', status: 'queued' } });
+    mockedGet.mockImplementation(routeGet(() => 'running'));
+  });
+
+  function planPanel() {
+    return within(screen.getByRole('group', { name: 'Frequency' }));
+  }
+
+  it('is off by default and the build carries no plan', async () => {
+    const user = userEvent.setup();
+    renderWithClient(<BuildAIPortfolioCard />);
+
+    expect(screen.getByRole('checkbox', { name: 'Add a savings plan' })).not.toBeChecked();
+    expect(screen.queryByLabelText('Amount ($)')).not.toBeInTheDocument();
+
+    await chooseCadence(user);
+    await user.click(screen.getByRole('button', { name: 'Build portfolio' }));
+
+    const payload = mockedPost.mock.calls[0][1] as Record<string, unknown>;
+    expect(payload).not.toHaveProperty('savings_plan');
+  });
+
+  it('explains that payments are invested at the next scheduled rebalance', () => {
+    renderWithClient(<BuildAIPortfolioCard />);
+    expect(
+      screen.getByText(/invested at the portfolio.s next scheduled\s+rebalance/),
+    ).toBeInTheDocument();
+  });
+
+  it('builds with a $50 monthly plan on day 1', async () => {
+    const user = userEvent.setup();
+    renderWithClient(<BuildAIPortfolioCard />);
+
+    await user.click(screen.getByRole('checkbox', { name: 'Add a savings plan' }));
+    await user.type(screen.getByLabelText('Amount ($)'), '50');
+    await user.click(planPanel().getByRole('radio', { name: 'Monthly' }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Day of month' }), '1');
+    await chooseCadence(user);
+    await user.click(screen.getByRole('button', { name: 'Build portfolio' }));
+
+    expect(mockedPost).toHaveBeenCalledWith(
+      '/api/v1/ai-portfolio/build',
+      expect.objectContaining({
+        savings_plan: { amount: 50, frequency: 'monthly', day_of_month: 1 },
+      }),
+    );
+  });
+
+  it('shows the weekday picker after switching from Monthly to Weekly', async () => {
+    const user = userEvent.setup();
+    renderWithClient(<BuildAIPortfolioCard />);
+
+    await user.click(screen.getByRole('checkbox', { name: 'Add a savings plan' }));
+    expect(screen.getByRole('combobox', { name: 'Day of month' })).toBeInTheDocument();
+
+    await user.click(planPanel().getByRole('radio', { name: 'Weekly' }));
+
+    expect(screen.queryByRole('combobox', { name: 'Day of month' })).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Weekday' })).toBeInTheDocument();
+  });
+
+  it('blocks the build while the plan amount is $0', async () => {
+    const user = userEvent.setup();
+    renderWithClient(<BuildAIPortfolioCard />);
+
+    await chooseCadence(user);
+    await user.click(screen.getByRole('checkbox', { name: 'Add a savings plan' }));
+    await user.type(screen.getByLabelText('Amount ($)'), '0');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Day of month' }), '1');
+
+    expect(screen.getByRole('button', { name: 'Build portfolio' })).toBeDisabled();
+
+    // Turning the section off again lifts the block and sends no plan.
+    await user.click(screen.getByRole('checkbox', { name: 'Add a savings plan' }));
+    expect(screen.getByRole('button', { name: 'Build portfolio' })).toBeEnabled();
   });
 });

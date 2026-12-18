@@ -8,7 +8,9 @@ from cadence.ai_portfolio.agent import AITargetAllocation
 from cadence.ai_portfolio.executor import (
     AIPortfolioExecutor,
     GuardrailCaps,
+    TradeResult,
     _OrderIntent,
+    booking_quantity,
     enforce_guardrails,
 )
 from cadence.broker.base import OrderError
@@ -1274,3 +1276,148 @@ def test_executed_trades_carry_their_client_order_id() -> None:
     assert result.executed is True
     assert result.client_order_id is not None
     assert broker.get_order_by_client_id(result.client_order_id) is not None
+
+
+# --------------------------------------------------------------------------- #
+# Broker-confirmed fills (fix-ai-book-filled-quantity)
+# --------------------------------------------------------------------------- #
+
+
+class _PartialBuyBroker(StubBroker):
+    """Buys return SUBMITTED; the first ``get_order`` poll fills ``fill_ratio`` of them."""
+
+    def __init__(self, *, fill_ratio: float, fill_price: float = 42.0) -> None:
+        super().__init__()
+        self._ratio = fill_ratio
+        self._fill_price = fill_price
+
+    def buy(self, symbol, quantity, order_type=OrderType.MARKET, limit_price=None,
+            time_in_force=TimeInForce.DAY, asset_class=AssetClass.EQUITY,
+            client_order_id=None):  # type: ignore[override]
+        oid = self._next_order_id()
+        order = Order(symbol=symbol, side=OrderSide.BUY, quantity=quantity,
+                      asset_class=asset_class, order_id=oid,
+                      client_order_id=client_order_id,
+                      status=OrderStatus.SUBMITTED, filled_price=None)
+        self._orders[oid] = order
+        return order
+
+    def get_order(self, order_id):  # type: ignore[override]
+        order = self._orders.get(order_id)
+        if order is not None and order.status == OrderStatus.SUBMITTED:
+            order.status = OrderStatus.FILLED
+            order.filled_quantity = order.quantity * self._ratio
+            order.filled_price = self._fill_price
+        return order
+
+
+def _fast_fill_wait(monkeypatch: pytest.MonkeyPatch, timeout: float = 5.0) -> None:
+    monkeypatch.setattr(settings, "REBALANCE_SELL_FILL_TIMEOUT_SECONDS", timeout)
+    monkeypatch.setattr(settings, "REBALANCE_SELL_FILL_POLL_SECONDS", 0.0)
+
+
+def test_rebalance_refreshes_sells_after_the_fill_wait(monkeypatch) -> None:
+    _fast_fill_wait(monkeypatch)
+    broker = _AsyncBroker(polls_to_settle=1, settle=True)
+    broker._positions["AAA"] = Position(symbol="AAA", quantity=20, avg_cost=10.0)
+    positions = {p.symbol: p for p in broker.get_positions()}
+    executor = AIPortfolioExecutor(broker, allocated_capital=100_000)
+
+    results = executor.execute_rebalance(
+        targets=[_target("YYY", 1.0)], current_positions=positions
+    )
+
+    sell = {r.ticker: r for r in results}["AAA"]
+    assert sell.order_status == OrderStatus.FILLED
+    assert sell.filled_price == 50.0
+    assert sell.price == 50.0
+    assert booking_quantity(sell) == 20  # FILLED without a reported qty -> requested
+
+
+def test_rebalance_refreshes_buys_with_their_filled_quantity(monkeypatch) -> None:
+    _fast_fill_wait(monkeypatch)
+    broker = _PartialBuyBroker(fill_ratio=0.6)
+    price = broker.get_quote("YYY").last
+    executor = AIPortfolioExecutor(broker, allocated_capital=100_000)
+
+    [buy] = executor.execute_rebalance(
+        targets=[_target("YYY", 1.0)], current_positions={}, base_capital=10 * price
+    )
+
+    assert buy.executed is True and buy.shares == 10
+    assert buy.order_status == OrderStatus.FILLED
+    assert buy.filled_quantity == pytest.approx(6.0)
+    assert buy.filled_price == 42.0
+    assert booking_quantity(buy) == pytest.approx(6.0)
+
+
+def test_unfilled_order_keeps_its_working_status(monkeypatch) -> None:
+    _fast_fill_wait(monkeypatch, timeout=0.05)
+    broker = _AsyncBroker(settle=False)
+    broker._positions["AAA"] = Position(symbol="AAA", quantity=20, avg_cost=10.0)
+    positions = {p.symbol: p for p in broker.get_positions()}
+    executor = AIPortfolioExecutor(broker, allocated_capital=100_000)
+
+    results = executor.execute_rebalance(targets=[], current_positions=positions)
+
+    [sell] = results
+    assert sell.executed is True
+    assert sell.order_status == OrderStatus.SUBMITTED
+    assert booking_quantity(sell) is None
+
+
+@pytest.mark.parametrize(
+    ("executed", "status", "filled_qty", "expected"),
+    [
+        (True, OrderStatus.FILLED, 6.0, 6.0),
+        (True, OrderStatus.FILLED, 0.0, 10.0),
+        (True, OrderStatus.PARTIALLY_FILLED, 6.0, None),
+        (True, OrderStatus.SUBMITTED, 0.0, None),
+        (True, OrderStatus.CANCELLED, 4.0, None),
+        (False, OrderStatus.FILLED, 10.0, None),
+    ],
+)
+def test_booking_quantity(executed, status, filled_qty, expected) -> None:
+    tr = TradeResult(
+        ticker="AAA", side="long", shares=10, price=1.0, executed=executed,
+        reason="", order_status=status, filled_quantity=filled_qty,
+    )
+    assert booking_quantity(tr) == expected
+
+
+def test_rebalance_skips_blocked_ticker_and_holds_its_weight_as_cash() -> None:
+    broker = StubBroker()
+    price = broker.get_quote("AAA").last
+    base = 100 * price
+    broker.buy("AAA", 80)  # holding worth 80% of base; target is only 50%
+    positions = {p.symbol: p for p in broker.get_positions()}
+    executor = AIPortfolioExecutor(broker, allocated_capital=base)
+
+    results = executor.execute_rebalance(
+        targets=[_target("AAA", 0.5), _target("YYY", 0.5)],
+        current_positions=positions,
+        base_capital=base,
+        blocked=frozenset({"AAA"}),
+    )
+
+    by = {r.ticker: r for r in results}
+    assert by["AAA"].executed is False
+    assert by["AAA"].reason == "earlier order still open"
+    assert broker.get_position("AAA").quantity == 80  # type: ignore[union-attr]
+    # The held 80% stays out, so at most the remaining 20% is deployed.
+    assert _deployed(results) <= 0.2 * base + 1e-6
+
+
+def test_execute_close_refreshes_its_sells(monkeypatch) -> None:
+    _fast_fill_wait(monkeypatch)
+    broker = _AsyncBroker(polls_to_settle=1, settle=True)
+    broker._positions["AAA"] = Position(symbol="AAA", quantity=5, avg_cost=10.0)
+    executor = AIPortfolioExecutor(broker, allocated_capital=100_000)
+
+    [result] = executor.execute_close(
+        {"AAA": Position(symbol="AAA", quantity=5, avg_cost=10.0)}
+    )
+
+    assert result.executed is True
+    assert result.order_status == OrderStatus.FILLED
+    assert result.filled_price == 50.0

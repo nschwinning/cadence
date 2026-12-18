@@ -1,4 +1,4 @@
-"""Tests for the broker-account admin: reconciliation, cash check and orphan flattening."""
+"""Tests for the brokerage account: reconciliation, cash check, flatten and restore."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from cadence.admin import service
 from cadence.api.app import app
 from cadence.api.keys import get_broker
 from cadence.assets.models import Asset
@@ -15,6 +14,7 @@ from cadence.bot_orchestrator import service as orchestrator_service
 from cadence.broker.base import Broker, ConnectionError, OrderError
 from cadence.broker.models import AssetClass, Order, OrderType, Position, TimeInForce
 from cadence.broker.stub import StubBroker
+from cadence.broker_account import service
 from cadence.paper_trading import service as paper_trading_service
 from cadence.paper_trading.constants import Benchmark
 from cadence.paper_trading.models import PaperTrade, PaperTradingSession, SessionPosition
@@ -402,7 +402,7 @@ def _use_broker(broker: Broker) -> None:
 def test_account_endpoint_shape(client: TestClient, db_session: Session) -> None:
     _use_broker(_broker(("XOM", 10)))
 
-    body = client.get("/api/v1/admin/account").json()
+    body = client.get("/api/v1/account").json()
 
     assert body["broker_available"] is True
     assert body["account"]["cash"] > 0
@@ -415,7 +415,7 @@ def test_account_endpoint_shape(client: TestClient, db_session: Session) -> None
 def test_account_endpoint_reports_unavailable_broker(client: TestClient) -> None:
     _use_broker(_DownBroker())
 
-    response = client.get("/api/v1/admin/account")
+    response = client.get("/api/v1/account")
 
     assert response.status_code == 200
     body = response.json()
@@ -427,8 +427,8 @@ def test_flatten_endpoint_single_and_all(client: TestClient) -> None:
     broker = _broker(("XOM", 10), ("CVX", 2))
     _use_broker(broker)
 
-    single = client.post("/api/v1/admin/flatten-orphans", json={"symbol": "XOM"}).json()
-    rest = client.post("/api/v1/admin/flatten-orphans", json={}).json()
+    single = client.post("/api/v1/account/flatten-orphans", json={"symbol": "XOM"}).json()
+    rest = client.post("/api/v1/account/flatten-orphans", json={}).json()
 
     assert [(o["symbol"], o["result"], o["quantity"]) for o in single["outcomes"]] == [
         ("XOM", "sold", 10)
@@ -439,7 +439,7 @@ def test_flatten_endpoint_single_and_all(client: TestClient) -> None:
 def test_flatten_endpoint_rejects_a_client_quantity(client: TestClient) -> None:
     _use_broker(_broker(("XOM", 10)))
 
-    response = client.post("/api/v1/admin/flatten-orphans", json={"symbol": "XOM", "quantity": 10})
+    response = client.post("/api/v1/account/flatten-orphans", json={"symbol": "XOM", "quantity": 10})
 
     assert response.status_code == 422
 
@@ -451,7 +451,7 @@ def test_flatten_endpoint_503_when_broker_unreadable(client: TestClient) -> None
 
     _use_broker(_Unreadable())
 
-    response = client.post("/api/v1/admin/flatten-orphans", json={})
+    response = client.post("/api/v1/account/flatten-orphans", json={})
 
     assert response.status_code == 503
 
@@ -620,17 +620,17 @@ def test_restore_and_reconcile_endpoints(client: TestClient, db_session: Session
     _ledger(db_session, _ai_session(db_session), "NVDA", 10, 100.0)
     _use_broker(_broker(("NVDA", 6)))
 
-    restore = client.post("/api/v1/admin/restore-positions", json={"symbol": None})
-    reconcile = client.post("/api/v1/admin/reconcile-orders")
+    restore = client.post("/api/v1/account/restore-positions", json={"symbol": None})
+    reconcile = client.post("/api/v1/account/reconcile-orders")
     rejected = client.post(
-        "/api/v1/admin/restore-positions", json={"symbol": "NVDA", "quantity": 1}
+        "/api/v1/account/restore-positions", json={"symbol": "NVDA", "quantity": 1}
     )
 
     assert restore.status_code == 200
     assert restore.json()["outcomes"][0]["result"] == "bought"
     assert reconcile.json() == {"booked": 0, "closed": 0, "remaining": 0}
     assert rejected.status_code == 422
-    body = client.get("/api/v1/admin/account").json()
+    body = client.get("/api/v1/account").json()
     assert body["unresolved_orders"] == []
     assert {"reported_cash", "short_proceeds"} <= body["cash_check"].keys()
     assert {"restorable", "restore_quantity"} <= body["positions"][0].keys()

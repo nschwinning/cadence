@@ -267,19 +267,25 @@ class ExecutionEngine:
         if order.status is not OrderStatus.FILLED or order.filled_price is None:
             return EngineOutcome(action="noop")
 
+        trade_qty = order.filled_quantity or float(shares)
         trade = book_entry_fill(
             self._db,
             bot,
             asset_id=asset_id,
             ticker=ticker,
             symbol=symbol,
-            quantity=order.filled_quantity or float(shares),
+            quantity=trade_qty,
             price=order.filled_price,
             order=order,
             now=now,
             reason=reason,
         )
-        journal.mark_booked(self._db, order.client_order_id or "")
+        journal.mark_booked(
+            self._db,
+            order.client_order_id or "",
+            booked_quantity=trade_qty,
+            broker_status=order.status.value,
+        )
         return EngineOutcome(action="enter", trade=trade)
 
     def exit(
@@ -322,17 +328,23 @@ class ExecutionEngine:
         if order.status is not OrderStatus.FILLED or order.filled_price is None:
             return EngineOutcome(action="noop")
 
+        sold = order.filled_quantity or quantity
         trade = book_exit_fill(
             self._db,
             bot,
             ticker=position.ticker,
             symbol=position.alpaca_symbol,
-            quantity=order.filled_quantity or quantity,
+            quantity=sold,
             price=order.filled_price,
             order=order,
             reason=reason,
         )
-        journal.mark_booked(self._db, order.client_order_id or "")
+        journal.mark_booked(
+            self._db,
+            order.client_order_id or "",
+            booked_quantity=sold,
+            broker_status=order.status.value,
+        )
         return EngineOutcome(action="exit", trade=trade)
 
     def _submit_and_poll(self, order: Order) -> Order:

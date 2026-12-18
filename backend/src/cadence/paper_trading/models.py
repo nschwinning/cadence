@@ -50,6 +50,7 @@ from cadence.paper_trading.constants import (
     ScheduleMode,
     SessionStatus,
 )
+from cadence.savings_plans.models import SessionSavingsPlan
 
 if TYPE_CHECKING:
     from cadence.portfolios.models import Portfolio
@@ -318,6 +319,12 @@ class PaperTradingSession(Base):
     )
     capital_events: Mapped[list[SessionCapitalEvent]] = relationship(
         back_populates="session",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    savings_plan: Mapped[SessionSavingsPlan | None] = relationship(
+        uselist=False,
+        lazy="selectin",
         cascade="all, delete-orphan",
         passive_deletes=True,
     )

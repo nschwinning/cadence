@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from cadence.ai_portfolio.agent import GuardrailInstruction
 from cadence.ai_portfolio.constants import EventStatus
-from cadence.ai_portfolio.executor import GuardrailCaps, TradeResult
+from cadence.ai_portfolio.executor import GuardrailCaps, TradeResult, booking_quantity
 from cadence.ai_portfolio.models import AIPortfolioEvent
 from cadence.assets import service as assets_service
 from cadence.assets.category import AssetCategory, AssetScope, scope_categories
@@ -578,7 +578,7 @@ def _record_trades(
     event_id: uuid.UUID,
     asset_classes: dict[str, AssetClass],
 ) -> int:
-    """Persist each executed trade + open its ledger entry; return the count.
+    """Persist each filled trade + open its ledger entry; return the booked count.
 
     Build trades are opening buys, so each executed fill opens or increases the
     session's ledger entry at the filled price (the cost basis). ``asset_classes``
@@ -587,15 +587,16 @@ def _record_trades(
     """
     executed = 0
     for tr in trade_results:
-        if not tr.executed:
-            continue
+        qty = booking_quantity(tr)
+        if qty is None:
+            continue  # unfilled: the journal reconciler books the actual fill later
         paper_service.book_fill(
             session,
             session_id=session_id,
             ticker=tr.ticker,
             side=_order_action(tr.side),
-            quantity=tr.shares,
-            price=tr.price or 0.0,
+            quantity=qty,
+            price=tr.filled_price or tr.price or 0.0,
             filled_price=tr.filled_price,
             signal_type=f"{signal_prefix}_{tr.side}",
             asset_class=asset_classes.get(tr.ticker, AssetClass.EQUITY),
@@ -619,7 +620,9 @@ def _apply_rebalance_trades(
 ) -> tuple[int, float]:
     """Record rebalance trades + closed positions; return (executed, realized_pnl).
 
-    Every executed fill updates the session's open-position ledger. Sells (side
+    Every broker-confirmed fill updates the session's open-position ledger at its
+    filled quantity; a sent but unfilled order counts as executed but is left to the
+    journal reconciler. Sells (side
     ``"sell"``) that reduce or close a long record a closed position for the sold
     quantity, using the ledger entry's weighted-average cost as the entry price and
     its opened date as the entry date — read *before* the sell decrements the
@@ -637,6 +640,10 @@ def _apply_rebalance_trades(
     for tr in trade_results:
         if not tr.executed:
             continue
+        executed += 1
+        qty = booking_quantity(tr)
+        if qty is None:
+            continue  # sent but unfilled: the journal reconciler books the actual fill
         # A sell that reduces/closes a long records its realised P&L from the ledger
         # basis; trade, closed position, ledger change and journal mark commit together.
         realized_pnl_total += paper_service.book_fill(
@@ -644,8 +651,8 @@ def _apply_rebalance_trades(
             session_id=session_id,
             ticker=tr.ticker,
             side=_order_action(tr.side),
-            quantity=tr.shares,
-            price=tr.price or 0.0,
+            quantity=qty,
+            price=tr.filled_price or tr.price or 0.0,
             filled_price=tr.filled_price,
             signal_type=f"{signal_prefix}_{tr.side}",
             asset_class=asset_classes.get(tr.ticker, AssetClass.EQUITY),
@@ -655,7 +662,6 @@ def _apply_rebalance_trades(
             client_order_id=tr.client_order_id,
             now=now,
         )
-        executed += 1
 
     return executed, realized_pnl_total
 

@@ -55,9 +55,91 @@ def test_intent_survives_the_callers_rollback(db_session: Session) -> None:
 def test_mark_booked_twice_raises(db_session: Session) -> None:
     order = _gateway(StubBroker()).buy("AAPL", 1, purpose="entry")
 
-    journal.mark_booked(db_session, order.client_order_id or "")
+    journal.mark_booked(
+        db_session, order.client_order_id or "", booked_quantity=1, broker_status="filled"
+    )
     with pytest.raises(journal.AlreadyBookedError):
-        journal.mark_booked(db_session, order.client_order_id or "")
+        journal.mark_booked(
+            db_session, order.client_order_id or "", booked_quantity=1, broker_status="filled"
+        )
+
+
+def test_mark_booked_stores_the_quantity_and_settles_a_final_status(
+    db_session: Session,
+) -> None:
+    order = _gateway(StubBroker()).buy("AAPL", 4, purpose="entry")
+
+    journal.mark_booked(
+        db_session, order.client_order_id or "", booked_quantity=4, broker_status="filled"
+    )
+
+    [row] = _rows(db_session)
+    assert (row.booked_quantity, row.state) == (4, JournalState.RESOLVED.value)
+    assert row.settled_at is not None
+
+
+def test_mark_booked_on_a_working_order_stays_unsettled(db_session: Session) -> None:
+    order = _gateway(StubBroker()).buy("AAPL", 4, purpose="entry")
+
+    journal.mark_booked(
+        db_session, order.client_order_id or "", booked_quantity=4, broker_status="submitted"
+    )
+
+    [row] = _rows(db_session)
+    assert (row.booked_quantity, row.settled_at) == (4, None)
+
+
+def _drift_row(
+    db: Session, *, booked: float | None, filled: float, settled: bool, kind: str = "bot"
+) -> BrokerOrder:
+    row = BrokerOrder(
+        client_order_id=journal.new_client_order_id(OrderOwnerKind.BOT),
+        owner_kind=kind,
+        owner_id=uuid.uuid4(),
+        ticker="AAPL",
+        broker_symbol="AAPL",
+        asset_class="us_equity",
+        side="buy",
+        quantity=10,
+        purpose="entry",
+        state=JournalState.RESOLVED.value,
+        lease_until=datetime.now(UTC),
+        booked_at=datetime.now(UTC),
+        booked_quantity=booked,
+        filled_quantity=filled,
+        settled_at=datetime.now(UTC) if settled else None,
+    )
+    db.add(row)
+    db.flush()
+    return row
+
+
+@pytest.mark.parametrize(
+    ("booked", "filled", "settled", "kind", "expected"),
+    [
+        (10, 6, True, "bot", True),
+        (10, 10, True, "bot", False),
+        (10, 10.00001, True, "bot", False),
+        (10, 6, False, "bot", False),
+        (None, 6, True, "bot", False),
+        (0, 2, True, "admin", False),
+    ],
+)
+def test_fill_drift(
+    db_session: Session,
+    booked: float | None,
+    filled: float,
+    settled: bool,
+    kind: str,
+    expected: bool,
+) -> None:
+    row = _drift_row(db_session, booked=booked, filled=filled, settled=settled, kind=kind)
+
+    assert journal.has_drift(row) is expected
+    in_sql = db_session.execute(
+        select(BrokerOrder.id).where(BrokerOrder.id == row.id, journal.order_drift_expr())
+    ).scalar_one_or_none()
+    assert (in_sql is not None) is expected
 
 
 def test_client_order_ids_are_unique() -> None:

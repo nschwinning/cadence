@@ -23,6 +23,7 @@ import requests
 
 from cadence.broker.base import BrokerError, ConnectionError, OrderError
 from cadence.broker.models import (
+    AccountActivity,
     AccountInfo,
     AccountMode,
     AssetClass,
@@ -43,6 +44,11 @@ logger = logging.getLogger(__name__)
 PAPER_BASE_URL = "https://paper-api.alpaca.markets"
 LIVE_BASE_URL = "https://api.alpaca.markets"
 DATA_BASE_URL = "https://data.alpaca.markets"
+#: Page sizes of the order and activity listings (Alpaca's maximums).
+ORDERS_PAGE_SIZE = 500
+ACTIVITIES_PAGE_SIZE = 100
+#: Safety bound on pages fetched per listing.
+MAX_PAGES = 20
 
 
 #: Connect/read timeouts for brokerage HTTP calls (a dead endpoint fails in seconds).
@@ -409,6 +415,76 @@ class AlpacaBroker:
             params["symbols"] = symbol
         results = self._request("GET", "/v2/orders", params=params) or []
         return [self._parse_order(o) for o in results]
+
+    def list_orders(self, symbol: str, after: datetime, status: str = "all") -> list[Order]:
+        """Orders for ``symbol`` submitted after ``after``, oldest first, all pages."""
+        orders: list[Order] = []
+        cursor = after
+        for _ in range(MAX_PAGES):
+            page = (
+                self._request(
+                    "GET",
+                    "/v2/orders",
+                    params={
+                        "status": status,
+                        "symbols": symbol,
+                        "after": cursor.isoformat(),
+                        "direction": "asc",
+                        "limit": ORDERS_PAGE_SIZE,
+                        "nested": "false",
+                    },
+                )
+                or []
+            )
+            orders.extend(self._parse_listed_order(o) for o in page)
+            last = _parse_iso(page[-1].get("submitted_at")) if page else None
+            if len(page) < ORDERS_PAGE_SIZE or last is None or last <= cursor:
+                break
+            cursor = last
+        return orders
+
+    @classmethod
+    def _parse_listed_order(cls, data: dict[str, Any]) -> Order:
+        order = cls._parse_order(data)
+        if "crypto" in str(data.get("asset_class") or "").lower():
+            order.asset_class = AssetClass.CRYPTO
+            order.symbol = to_canonical_symbol(order.symbol, AssetClass.CRYPTO)
+        return order
+
+    def list_account_activities(
+        self, activity_types: list[str], after: datetime
+    ) -> list[AccountActivity]:
+        """Account activities of ``activity_types`` after ``after``, oldest first, all pages."""
+        wanted = set(activity_types)
+        activities: list[AccountActivity] = []
+        params: dict[str, Any] = {
+            "activity_types": ",".join(activity_types),
+            "after": after.isoformat(),
+            "direction": "asc",
+            "page_size": ACTIVITIES_PAGE_SIZE,
+        }
+        for _ in range(MAX_PAGES):
+            page = self._request("GET", "/v2/account/activities", params=params) or []
+            activities.extend(
+                self._parse_activity(a) for a in page if a.get("activity_type") in wanted
+            )
+            if len(page) < ACTIVITIES_PAGE_SIZE or not page[-1].get("id"):
+                break
+            params["page_token"] = page[-1]["id"]
+        return activities
+
+    @staticmethod
+    def _parse_activity(data: dict[str, Any]) -> AccountActivity:
+        raw_day = data.get("date")
+        qty = data.get("qty")
+        return AccountActivity(
+            activity_id=str(data.get("id") or ""),
+            activity_type=str(data.get("activity_type") or ""),
+            day=date.fromisoformat(raw_day[:10]) if raw_day else None,
+            symbol=data.get("symbol"),
+            quantity=float(qty) if qty not in (None, "") else None,
+            description=str(data.get("description") or ""),
+        )
 
     # Market data ---------------------------------------------------------
     def get_quote(

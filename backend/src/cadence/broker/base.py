@@ -10,10 +10,11 @@ assets domain hides market-data access behind ``MarketDataProvider``.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Protocol, runtime_checkable
 
 from cadence.broker.models import (
+    AccountActivity,
     AccountInfo,
     AssetClass,
     BrokerAsset,
@@ -105,6 +106,19 @@ class Broker(Protocol):
 
     def get_open_orders(self, symbol: str | None = None) -> list[Order]:
         """Return open orders, optionally filtered by ``symbol``."""
+        ...
+
+    def list_orders(self, symbol: str, after: datetime, status: str = "all") -> list[Order]:
+        """Return the orders for ``symbol`` submitted after ``after``, oldest first."""
+        ...
+
+    def list_account_activities(
+        self, activity_types: list[str], after: datetime
+    ) -> list[AccountActivity]:
+        """Return the account activities of ``activity_types`` after ``after``, oldest first.
+
+        Activities of any other type are dropped.
+        """
         ...
 
     # Convenience helpers

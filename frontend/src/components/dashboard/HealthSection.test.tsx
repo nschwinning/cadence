@@ -6,9 +6,9 @@ import { MemoryRouter } from 'react-router-dom';
 import { HealthSection } from './HealthSection';
 import { apiClient } from '../../api/client';
 import type {
-  AdminAccount,
-  AdminPosition,
-  AdminPositionStatus,
+  Account,
+  AccountPosition,
+  AccountPositionStatus,
   DashboardAutomationSummary,
   DashboardTickHealth,
 } from '../../types/api';
@@ -34,7 +34,7 @@ const healthyTicks: DashboardTickHealth = {
   failing_bots: [],
 };
 
-function row(symbol: string, status: AdminPositionStatus): AdminPosition {
+function row(symbol: string, status: AccountPositionStatus): AccountPosition {
   return {
     symbol,
     asset_class: 'equity',
@@ -49,10 +49,12 @@ function row(symbol: string, status: AdminPositionStatus): AdminPosition {
     restore_quantity: 0,
     write_off_eligible: false,
     write_off_quantity: 0,
+    likely_source: null,
+    assignment: null,
   };
 }
 
-function account(positions: AdminPosition[] = [], unresolved = 0): AdminAccount {
+function account(positions: AccountPosition[] = [], unresolved = 0): Account {
   return {
     broker_available: true,
     reason: null,
@@ -85,7 +87,7 @@ function account(positions: AdminPosition[] = [], unresolved = 0): AdminAccount 
 
 function renderHealth(
   ticks: DashboardTickHealth,
-  data: AdminAccount | Error = account(),
+  data: Account | Error = account(),
   automation?: DashboardAutomationSummary,
 ) {
   mockedGet.mockImplementation((url: string) => {
@@ -164,7 +166,7 @@ describe('HealthSection', () => {
     ).toHaveAttribute('href', '/bots/b1');
   });
 
-  it('counts account inconsistencies and links to Admin', async () => {
+  it('counts account inconsistencies and links to the Account page', async () => {
     renderHealth(
       healthyTicks,
       account([row('TSLA', 'short'), row('NVDA', 'short'), row('AAPL', 'matched')], 1),
@@ -174,7 +176,7 @@ describe('HealthSection', () => {
     expect(line).toHaveTextContent('2 shorts');
     expect(line).toHaveTextContent('1 unresolved orders');
     expect(line).toHaveTextContent('0 orphans');
-    expect(screen.getByRole('link', { name: 'Admin →' })).toHaveAttribute('href', '/admin');
+    expect(screen.getByRole('link', { name: 'Account →' })).toHaveAttribute('href', '/account');
     expect(screen.queryByText('All healthy')).not.toBeInTheDocument();
   });
 

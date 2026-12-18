@@ -35,6 +35,8 @@ from cadence.api.schemas import (
     BotTradeRead,
     BotValueHistoryResponse,
     BotValuePointRead,
+    OrderEntryRead,
+    OrderListResponse,
     SkippedOwnerRead,
 )
 from cadence.bot_orchestrator import daily as orchestrator_daily
@@ -45,6 +47,8 @@ from cadence.credentials.jobs import OwnerJobs
 from cadence.credentials.resolver import KeyResolver
 from cadence.credentials.service import PLATFORM
 from cadence.database import get_db
+from cadence.orders import tracking
+from cadence.orders.models import OrderOwnerKind
 from cadence.strategy_bots import presets, registry, service
 from cadence.strategy_bots.constants import BotValueResolution
 from cadence.strategy_bots.errors import (
@@ -358,6 +362,28 @@ def list_bot_trades(
     )
     items = [BotTradeRead.model_validate(trade) for trade in trades]
     return BotTradeListResponse(items=items, total=total)
+
+
+@router.get(
+    "/sessions/{session_id}/orders", response_model=OrderListResponse, dependencies=[ReadBot]
+)
+def list_bot_orders(
+    session_id: uuid.UUID,
+    db: DbSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> OrderListResponse:
+    """One page of the bot's journaled orders, newest first (404 if unknown)."""
+    try:
+        service.get_bot_session(db, session_id)
+    except BotSessionNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    entries, total = tracking.list_owner_orders(
+        db, owner_kind=OrderOwnerKind.BOT, owner_id=session_id, limit=limit, offset=offset
+    )
+    return OrderListResponse(
+        items=[OrderEntryRead.model_validate(e) for e in entries], total=total
+    )
 
 
 def _add_ticks(a: service.TickResult, b: service.TickResult) -> service.TickResult:

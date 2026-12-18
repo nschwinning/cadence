@@ -10,10 +10,11 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from tests.fakes import FakeAIPortfolioAgent, FakeMarketDataProvider, ManualExecutor
 
@@ -25,6 +26,7 @@ from cadence.ai_portfolio.agent import (
     PositionSide,
 )
 from cadence.ai_portfolio.background import AIPortfolioJobRunner
+from cadence.ai_portfolio.models import AIPortfolioEvent
 from cadence.api.app import app
 from cadence.api.keys import get_broker
 from cadence.api.routers.ai_portfolio import (
@@ -39,7 +41,11 @@ from cadence.broker.stub import StubBroker
 from cadence.config import settings
 from cadence.paper_trading import service as paper_service
 from cadence.paper_trading.constants import Benchmark
+from cadence.paper_trading.models import PaperTradingSession
 from cadence.portfolios import service as portfolios_service
+from cadence.portfolios.models import Portfolio
+from cadence.savings_plans import service as savings_service
+from cadence.savings_plans.schedule import today_et
 
 
 class _ReconcileBroker:
@@ -1799,3 +1805,75 @@ def test_fetch_benchmarks_survives_asset_ingestion_failure(
     body = resp.json()
     assert body["benchmarks_ingested"] == len(Benchmark)
     assert body["asset_closes_upserted"] == 0
+
+
+# Savings plan at build time -------------------------------------------------------
+def _build_session_id(client: TestClient, executor: ManualExecutor, payload: dict) -> uuid.UUID:
+    resp = client.post("/api/v1/ai-portfolio/build", json=payload)
+    assert resp.status_code == 202, resp.text
+    executor.run_pending()
+    status_body = client.get(
+        f"/api/v1/ai-portfolio/build/status/{resp.json()['event_id']}"
+    ).json()
+    assert status_body["status"] == "succeeded", status_body
+    return uuid.UUID(status_body["session_id"])
+
+
+def test_build_with_a_weekly_savings_plan(client: TestClient, db_session: Session) -> None:
+    executor = ManualExecutor()
+    _seed_universe(db_session, _provider())
+    _wire(db_session, executor)
+    friday = 4
+
+    session_id = _build_session_id(
+        client,
+        executor,
+        {
+            "allocated_capital": 10000,
+            "savings_plan": {"amount": 50, "frequency": "weekly", "weekday": friday},
+        },
+    )
+
+    plan = savings_service.get_plan(db_session, session_id)
+    assert (plan.amount, plan.frequency, plan.weekday, plan.active) == (
+        50.0,
+        "weekly",
+        friday,
+        True,
+    )
+    built_on = today_et()
+    assert plan.next_payment_date.weekday() == friday
+    assert built_on < plan.next_payment_date <= built_on + timedelta(days=7)
+
+
+def test_build_with_an_invalid_savings_plan_creates_nothing(
+    client: TestClient, db_session: Session
+) -> None:
+    executor = ManualExecutor()
+    _seed_universe(db_session, _provider())
+    _wire(db_session, executor)
+
+    resp = client.post(
+        "/api/v1/ai-portfolio/build",
+        json={
+            "allocated_capital": 10000,
+            "savings_plan": {"amount": 50, "frequency": "monthly", "day_of_month": 30},
+        },
+    )
+
+    assert resp.status_code == 422
+    executor.run_pending()
+    for model in (Portfolio, PaperTradingSession, AIPortfolioEvent):
+        assert db_session.execute(select(func.count()).select_from(model)).scalar() == 0
+
+
+def test_build_without_a_savings_plan_has_none(
+    client: TestClient, db_session: Session
+) -> None:
+    executor = ManualExecutor()
+    _seed_universe(db_session, _provider())
+    _wire(db_session, executor)
+
+    session_id = _build_session_id(client, executor, {"allocated_capital": 10000})
+
+    assert savings_service.get_plan_or_none(db_session, session_id) is None

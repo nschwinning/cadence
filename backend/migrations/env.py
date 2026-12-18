@@ -8,6 +8,7 @@ from cadence.accounts import models as _accounts_models  # noqa: F401
 from cadence.ai_portfolio import models as _ai_portfolio_models  # noqa: F401
 from cadence.assets import models as _assets_models  # noqa: F401
 from cadence.bot_orchestrator import models as _bot_orchestrator_models  # noqa: F401
+from cadence.broker_account import models as _broker_account_models  # noqa: F401
 from cadence.config import settings
 from cadence.credentials import models as _credentials_models  # noqa: F401
 from cadence.database import Base
@@ -18,6 +19,7 @@ from cadence.portfolios import models as _portfolios_models  # noqa: F401
 from cadence.price_history import models as _price_history_models  # noqa: F401
 from cadence.price_ml import models as _price_ml_models  # noqa: F401
 from cadence.recommendations import models as _recommendations_models  # noqa: F401
+from cadence.savings_plans import models as _savings_plans_models  # noqa: F401
 from cadence.strategy_bots import models as _strategy_bots_models  # noqa: F401
 from cadence.technical_indicators import models as _technical_indicator_models  # noqa: F401
 

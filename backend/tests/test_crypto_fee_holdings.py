@@ -5,13 +5,13 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from tests.test_admin_account import _ai_session, _broker, _ledger, _row
+from tests.test_broker_account import _ai_session, _broker, _ledger, _row
 
-from cadence.admin import service as admin_service
 from cadence.ai_portfolio.executor import MIN_CRYPTO_NOTIONAL_USD, AIPortfolioExecutor
 from cadence.broker.base import OrderError
 from cadence.broker.models import AssetClass, Order, OrderStatus, Position
 from cadence.broker.stub import StubBroker
+from cadence.broker_account import service as account_service
 from cadence.config import settings
 from cadence.orders import journal
 from cadence.orders.gateway import OrderGateway
@@ -131,10 +131,10 @@ def test_fee_residue_is_written_off_proportionally(db_session: Session) -> None:
     broker = _crypto_broker(("ADA-USD", 997.5))
     orders_before = len(broker.get_open_orders())
 
-    row = _row(admin_service.account_overview(db_session, broker).positions, "ADA-USD")
+    row = _row(account_service.account_overview(db_session, broker).positions, "ADA-USD")
     assert (row.write_off_eligible, row.write_off_quantity, row.restorable) == (True, 2.5, False)
 
-    [outcome] = admin_service.write_off_positions(db_session, broker)
+    [outcome] = account_service.write_off_positions(db_session, broker)
 
     assert (outcome.result, outcome.quantity) == ("written_off", 2.5)
     db_session.expire_all()
@@ -146,7 +146,7 @@ def test_fee_residue_is_written_off_proportionally(db_session: Session) -> None:
     assert ledgers[second.id] == (pytest.approx(399.0), 0.4)
     assert len(broker.get_open_orders()) == orders_before
     assert db_session.execute(select(BrokerOrder)).first() is None
-    after = _row(admin_service.account_overview(db_session, broker).positions, "ADA-USD")
+    after = _row(account_service.account_overview(db_session, broker).positions, "ADA-USD")
     assert after.status == "matched"
 
 
@@ -154,9 +154,9 @@ def test_gap_beyond_tolerance_is_not_written_off(db_session: Session) -> None:
     _ledger(db_session, _ai_session(db_session), "SOL-USD", 10, 150.0)
     broker = _crypto_broker(("SOL-USD", 9.5))
 
-    row = _row(admin_service.account_overview(db_session, broker).positions, "SOL-USD")
+    row = _row(account_service.account_overview(db_session, broker).positions, "SOL-USD")
     assert (row.write_off_eligible, row.restorable) == (False, True)
-    [outcome] = admin_service.write_off_positions(db_session, broker, symbol="SOL-USD")
+    [outcome] = account_service.write_off_positions(db_session, broker, symbol="SOL-USD")
     assert (outcome.result, outcome.reason) == ("skipped", "not_eligible")
 
 
@@ -164,7 +164,7 @@ def test_equity_shortfall_is_never_written_off(db_session: Session) -> None:
     _ledger(db_session, _ai_session(db_session), "AAPL", 100, 100.0)
     broker = _broker(("AAPL", 99.5))
 
-    row = _row(admin_service.account_overview(db_session, broker).positions, "AAPL")
+    row = _row(account_service.account_overview(db_session, broker).positions, "AAPL")
     assert row.write_off_eligible is False
 
 
@@ -172,7 +172,7 @@ def test_tiny_crypto_restore_is_skipped_below_the_minimum(db_session: Session) -
     _ledger(db_session, _ai_session(db_session), "SOL-USD", 0.51, 150.0)
     broker = _crypto_broker(("SOL-USD", 0.5))  # 0.01 SOL short of Cadence: ~2%, worth < $10
 
-    [outcome] = admin_service.restore_positions(db_session, broker)
+    [outcome] = account_service.restore_positions(db_session, broker)
 
     assert (outcome.result, outcome.reason) == ("skipped", "below_minimum")
 
@@ -192,4 +192,4 @@ def test_rejected_admin_order_is_closed_at_once(db_session: Session) -> None:
     [row] = db_session.execute(select(BrokerOrder)).scalars()
     assert row.state == JournalState.RESOLVED.value
     assert journal.list_unresolved(db_session) == []
-    assert admin_service.account_overview(db_session, StubBroker()).unresolved_orders == []
+    assert account_service.account_overview(db_session, StubBroker()).unresolved_orders == []

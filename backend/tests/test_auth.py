@@ -101,8 +101,9 @@ def test_role_hierarchy(raw: Any, expected: set[str]) -> None:
         ("GET", "/api/v1/bots/sessions", "viewer"),
         ("POST", "/api/v1/bots/sessions", "trader"),
         ("DELETE", "/api/v1/portfolios/{portfolio_id}", "trader"),
-        ("GET", "/api/v1/admin/account", "admin"),
-        ("POST", "/api/v1/admin/flatten-orphans", "admin"),
+        ("GET", "/api/v1/account", "viewer"),
+        ("POST", "/api/v1/account/flatten-orphans", "trader"),
+        ("GET", "/api/v1/admin/settings", "admin"),
         ("POST", "/api/v1/assets", "admin"),
         ("DELETE", "/api/v1/assets/{asset_id}", "admin"),
         ("POST", "/api/v1/assets/universe-evaluation/refresh", "admin"),
@@ -110,7 +111,8 @@ def test_role_hierarchy(raw: Any, expected: set[str]) -> None:
         ("GET", "/api/v1/recommendations", "viewer"),
         ("GET", "/api/v1/assets", "viewer"),
         # Router-relative templates (how FastAPI 0.141 reports included routes).
-        ("POST", "/admin/reconcile-orders", "admin"),
+        ("POST", "/account/reconcile-orders", "trader"),
+        ("PUT", "/admin/settings/recommender-model", "admin"),
         ("POST", "/assets", "admin"),
         ("GET", "/assets/{asset_id}", "viewer"),
         ("POST", "/bots/sessions", "trader"),
@@ -166,13 +168,26 @@ def test_user_without_role_is_403(client: TestClient, auth_on: None) -> None:
 
 def test_trader_cannot_use_admin_or_universe(client: TestClient, auth_on: None) -> None:
     trader = _bearer(_token("trader"))
-    assert client.post("/api/v1/admin/reconcile-orders", headers=trader).status_code == 403
+    resp = client.put("/api/v1/admin/settings/recommender-model", json={}, headers=trader)
+    assert resp.status_code == 403
     resp = client.post("/api/v1/assets", json={"ticker": "AAPL"}, headers=trader)
     assert resp.status_code == 403
 
 
 def test_admin_passes_the_role_check(client: TestClient, auth_on: None) -> None:
-    resp = client.post("/api/v1/admin/reconcile-orders", headers=_bearer(_token("admin")))
+    resp = client.get("/api/v1/admin/settings", headers=_bearer(_token("admin")))
+    assert resp.status_code not in (401, 403)
+
+
+def test_viewer_reads_the_account_but_cannot_act(client: TestClient, auth_on: None) -> None:
+    viewer = _bearer(_token("viewer"))
+    assert client.get("/api/v1/account", headers=viewer).status_code not in (401, 403)
+    resp = client.post("/api/v1/account/flatten-orphans", json={}, headers=viewer)
+    assert resp.status_code == 403
+
+
+def test_trader_can_act_on_the_account(client: TestClient, auth_on: None) -> None:
+    resp = client.post("/api/v1/account/reconcile-orders", headers=_bearer(_token("trader")))
     assert resp.status_code not in (401, 403)
 
 

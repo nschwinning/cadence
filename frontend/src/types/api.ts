@@ -396,6 +396,8 @@ export interface PaperTradingSession {
    */
   rebalance_cadence: 'daily' | 'weekly' | 'monthly';
   archived_at: string | null;
+  /** The session's savings plan, or `null` when it has none. */
+  savings_plan?: SavingsPlan | null;
   /** The rebalance-prompt version frozen onto this session at build time. */
   rebalance_prompt_version: number;
   /** The benchmark id this session is compared against (a catalog id, e.g. `SP500`). */
@@ -861,6 +863,49 @@ export interface AIPortfolioBuildRequest {
    * server-side default when enabled without one.
    */
   learning_feedback_window?: number | null;
+  /** Optional recurring contribution created together with the portfolio. */
+  savings_plan?: SavingsPlanInput;
+}
+
+export type SavingsPlanFrequency = 'weekly' | 'monthly';
+
+/** A savings plan's terms; exactly one day field matches the frequency. */
+export interface SavingsPlanInput {
+  amount: number;
+  frequency: SavingsPlanFrequency;
+  /** Monday=0 … Sunday=6 (weekly plans). */
+  weekday?: number | null;
+  /** 1–28 (monthly plans). */
+  day_of_month?: number | null;
+}
+
+/** Replacement terms for a plan, plus whether it is active (not paused). */
+export interface SavingsPlanUpdate extends SavingsPlanInput {
+  active: boolean;
+}
+
+export interface SavingsPlan {
+  id: string;
+  session_id: string;
+  amount: number;
+  frequency: SavingsPlanFrequency;
+  weekday: number | null;
+  day_of_month: number | null;
+  active: boolean;
+  next_payment_date: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type SavingsPlanPaymentOutcome = 'booked' | 'skipped_insufficient_capital';
+
+export interface SavingsPlanPayment {
+  id: string;
+  session_id: string;
+  payment_date: string;
+  amount: number;
+  outcome: SavingsPlanPaymentOutcome;
+  created_at: string;
 }
 
 /**
@@ -1797,10 +1842,10 @@ export interface OrchestratorRunListResponse {
   total: number;
 }
 
-// --- Broker-account admin ---------------------------------------------------
+// --- Brokerage account -------------------------------------------------------
 
 /** Live broker account balances. */
-export interface AdminAccountFigures {
+export interface AccountFigures {
   cash: number;
   /** Margin buying power as the broker reports it (up to 4× equity intraday). */
   buying_power: number;
@@ -1810,19 +1855,19 @@ export interface AdminAccountFigures {
   cash_buying_power: number | null;
 }
 
-export type AdminCashContributorKind = 'portfolio' | 'bot' | 'orchestrator' | 'returning_bot';
+export type AccountCashContributorKind = 'portfolio' | 'bot' | 'orchestrator' | 'returning_bot';
 
 /** One holder of cash Cadence considers committed. */
-export interface AdminCashContributor {
-  kind: AdminCashContributorKind;
+export interface AccountCashContributor {
+  kind: AccountCashContributorKind;
   id: string;
   label: string;
   amount: number;
 }
 
 /** Committed cash vs the account's cash (`difference` = account − committed). */
-export interface AdminCashCheck {
-  contributors: AdminCashContributor[];
+export interface AccountCashCheck {
+  contributors: AccountCashContributor[];
   committed_total: number;
   /** Free cash: the reported cash minus short-sale proceeds. */
   account_cash: number;
@@ -1835,7 +1880,7 @@ export interface AdminCashCheck {
 }
 
 /** An open order in the broker account. */
-export interface AdminOpenOrder {
+export interface AccountOpenOrder {
   order_id: string | null;
   symbol: string;
   side: string;
@@ -1845,17 +1890,17 @@ export interface AdminOpenOrder {
   submitted_at: string | null;
 }
 
-export type AdminPositionStatus = 'matched' | 'orphan' | 'shortfall' | 'short';
+export type AccountPositionStatus = 'matched' | 'orphan' | 'shortfall' | 'short';
 
 /** Broker vs Cadence quantity for one symbol, with its orphan classification. */
-export interface AdminPosition {
+export interface AccountPosition {
   symbol: string;
   asset_class: string;
   broker_quantity: number;
   cadence_quantity: number;
   orphan_quantity: number;
   market_value: number | null;
-  status: AdminPositionStatus;
+  status: AccountPositionStatus;
   pending_order: boolean;
   flattenable: boolean;
   /** Shortfall or short without an open order: buy `restore_quantity` to match Cadence. */
@@ -1864,10 +1909,124 @@ export interface AdminPosition {
   /** Crypto fee residue: Cadence's records can be lowered by `write_off_quantity` (no order). */
   write_off_eligible: boolean;
   write_off_quantity: number;
+  /** Cheap overview guess at the discrepancy's origin; null when matched or unexplained. */
+  likely_source: LikelySource | null;
+  /** The open manual assignment of this discrepancy, if any. */
+  assignment: Assignment | null;
+}
+
+export type LikelySourceKind =
+  | 'owner'
+  | 'correction'
+  | 'untracked'
+  | 'corporate_action'
+  | 'fee_residue'
+  | 'unexplained';
+
+/** Where a discrepancy most likely comes from. */
+export interface LikelySource {
+  kind: LikelySourceKind;
+  label: string;
+  owner_kind?: string | null;
+  owner_id?: string | null;
+}
+
+export type DiscrepancyKind = 'orphan' | 'shortfall' | 'short';
+export type AssignmentOwnerKind = 'ai_session' | 'bot' | 'external';
+
+/** A manual assignment of a discrepancy to an owner (an audit record only). */
+export interface Assignment {
+  id: string;
+  symbol: string;
+  kind: DiscrepancyKind;
+  quantity: number;
+  owner_kind: AssignmentOwnerKind;
+  owner_id: string | null;
+  owner_label: string;
+  note: string | null;
+  created_by: string;
+  created_at: string;
+  closed_at: string | null;
+  closed_reason: 'cleared' | 'superseded' | 'fixed' | 'resolved' | null;
+  /** The current discrepancy differs from the assigned quantity. */
+  changed: boolean;
+}
+
+export interface AssignmentCreate {
+  owner_kind: AssignmentOwnerKind;
+  owner_id?: string | null;
+  note?: string | null;
+}
+
+export type EvidenceKind =
+  | 'fill_drift'
+  | 'pending_order'
+  | 'correction'
+  | 'untracked_order'
+  | 'corporate_action'
+  | 'fee_residue'
+  | 'unexplained';
+
+/** One attribution evidence item; `effect` is in broker-minus-Cadence units. */
+export interface Evidence {
+  kind: EvidenceKind;
+  at: string | null;
+  description: string;
+  effect: number;
+  owner_kind: string | null;
+  owner_id: string | null;
+  owner_label: string | null;
+  reference: string | null;
+}
+
+/** The evidence explaining one symbol's discrepancy and its likely source. */
+export interface Attribution {
+  symbol: string;
+  status: DiscrepancyKind;
+  broker_quantity: number;
+  cadence_quantity: number;
+  discrepancy: number;
+  evidence: Evidence[];
+  likely_source: LikelySource | null;
+  broker_evidence_available: boolean;
+}
+
+/** A symbol's attribution (null when matched), open assignment and history. */
+export interface Discrepancy {
+  symbol: string;
+  attribution: Attribution | null;
+  assignment: Assignment | null;
+  history: Assignment[];
+}
+
+export type OrderDisplayState = 'pending' | 'booked' | 'closed_out';
+
+/** One journaled order: quantities, fill, broker status, display state and drift. */
+export interface OrderEntry {
+  client_order_id: string;
+  created_at: string;
+  ticker: string;
+  side: string;
+  purpose: string;
+  quantity: number;
+  filled_quantity: number | null;
+  booked_quantity: number | null;
+  filled_price: number | null;
+  broker_status: string | null;
+  state: OrderDisplayState;
+  drift: boolean;
+  owner_kind: string;
+  owner_id: string | null;
+  owner_label: string;
+}
+
+export interface OrderListResponse {
+  items: OrderEntry[];
+  total: number;
 }
 
 /** A journaled order not yet booked or closed out. */
-export interface AdminUnresolvedOrder {
+export interface AccountUnresolvedOrder {
   client_order_id: string;
   owner_kind: 'bot' | 'ai_session' | 'admin' | string;
   owner_label: string;
@@ -1880,19 +2039,19 @@ export interface AdminUnresolvedOrder {
   created_at: string;
 }
 
-/** The Admin page payload; sections are empty when the broker is unavailable. */
-export interface AdminAccount {
+/** The Account page payload; sections are empty when the broker is unavailable. */
+export interface Account {
   broker_available: boolean;
   reason: string | null;
-  account: AdminAccountFigures | null;
-  cash_check: AdminCashCheck | null;
-  open_orders: AdminOpenOrder[];
-  positions: AdminPosition[];
-  unresolved_orders: AdminUnresolvedOrder[];
+  account: AccountFigures | null;
+  cash_check: AccountCashCheck | null;
+  open_orders: AccountOpenOrder[];
+  positions: AccountPosition[];
+  unresolved_orders: AccountUnresolvedOrder[];
 }
 
 /** Per-symbol result of a flatten action. */
-export interface AdminFlattenOutcome {
+export interface AccountFlattenOutcome {
   symbol: string;
   result: 'sold' | 'bought' | 'written_off' | 'skipped' | 'failed';
   quantity: number | null;
@@ -1900,12 +2059,12 @@ export interface AdminFlattenOutcome {
   reason: string | null;
 }
 
-export interface AdminFlattenResponse {
-  outcomes: AdminFlattenOutcome[];
+export interface AccountFlattenResponse {
+  outcomes: AccountFlattenOutcome[];
 }
 
 /** Outcome of an on-demand order reconciliation pass. */
-export interface AdminReconcileResult {
+export interface AccountReconcileResult {
   booked: number;
   closed: number;
   remaining: number;

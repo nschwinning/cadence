@@ -491,16 +491,39 @@ def increase_session_capital(
             "capital increase amount must be positive"
         )
     row = get_session(session, session_id)
-    event = SessionCapitalEvent(
-        session_id=row.id,
-        amount=amount,
-        effective_date=datetime.now(tz=UTC).date(),
+    record_capital_contribution(
+        session, row, amount, effective_date=datetime.now(tz=UTC).date()
     )
-    session.add(event)
-    row.allocated_capital += amount
     session.commit()
     session.refresh(row)
     return row
+
+
+def record_capital_contribution(
+    session: Session,
+    row: PaperTradingSession,
+    amount: float,
+    *,
+    effective_date: date,
+) -> SessionCapitalEvent:
+    """Add a capital contribution to ``row`` without committing.
+
+    Appends a :class:`SessionCapitalEvent` and raises ``allocated_capital`` so the
+    caller can make it part of a larger unit of work. The event is flushed so its
+    id is available to the caller.
+
+    Raises:
+        InvalidCapitalChangeError: if ``amount <= 0``.
+    """
+    if amount <= 0:
+        raise InvalidCapitalChangeError("capital increase amount must be positive")
+    event = SessionCapitalEvent(
+        session_id=row.id, amount=amount, effective_date=effective_date
+    )
+    session.add(event)
+    row.allocated_capital += amount
+    session.flush()
+    return event
 
 
 def _liquidate_out_of_scope_positions(
@@ -520,7 +543,7 @@ def _liquidate_out_of_scope_positions(
     rebalance universe filter; tickers absent from the universe default to equity.
     Does nothing when nothing held is out of scope (a widening or no-op change).
     """
-    from cadence.ai_portfolio.executor import AIPortfolioExecutor
+    from cadence.ai_portfolio.executor import AIPortfolioExecutor, booking_quantity
 
     open_positions = [
         p for p in list_open_positions(session, session_row.id) if p.quantity
@@ -584,14 +607,17 @@ def _liquidate_out_of_scope_positions(
         result = next((tr for tr in results if tr.executed), None)
         if result is None:
             continue
+        qty = booking_quantity(result)
+        if qty is None:
+            continue  # unfilled: the journal reconciler books the actual fill later
 
         realized_pnl_total += book_fill(
             session,
             session_id=session_row.id,
             ticker=result.ticker,
             side=OrderSide.SELL,
-            quantity=result.shares,
-            price=result.price or 0.0,
+            quantity=qty,
+            price=result.filled_price or result.price or 0.0,
             filled_price=result.filled_price,
             signal_type=SCOPE_CHANGE_SIGNAL_TYPE,
             asset_class=cls,
@@ -1044,7 +1070,12 @@ def book_fill(
     closes it, so a full exit capped at the account's holding leaves no phantom dust.
     """
     if client_order_id is not None:
-        journal.mark_booked(session, client_order_id)
+        journal.mark_booked(
+            session,
+            client_order_id,
+            booked_quantity=quantity,
+            broker_status=order_status.value,
+        )
     fill_price = filled_price or price
     ledger_quantity = quantity
     if asset_class is AssetClass.CRYPTO:

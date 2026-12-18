@@ -28,6 +28,7 @@ from typing import Any
 from cadence.ai_portfolio.agent import AIPortfolioStock, AITargetAllocation
 from cadence.broker.base import Broker
 from cadence.broker.models import AssetClass, OrderStatus, Position
+from cadence.broker.symbols import symbol_key
 from cadence.config import settings
 from cadence.orders.gateway import OrderGateway, WouldShortError
 from cadence.orders.models import OrderOwnerKind
@@ -238,6 +239,8 @@ class TradeResult:
     filled_price: float | None = None
     # The journal key of the submitted order; booking marks it booked.
     client_order_id: str | None = None
+    # What the broker reports filled so far (refreshed after the fill wait).
+    filled_quantity: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -257,7 +260,22 @@ class TradeResult:
         Superset of :meth:`to_dict` (which omits ``filled_price``); used for the
         run's ``run_stats`` payload, never for the UI-facing ``actions_taken``.
         """
-        return {**self.to_dict(), "filled_price": self.filled_price}
+        return {
+            **self.to_dict(),
+            "filled_price": self.filled_price,
+            "filled_quantity": self.filled_quantity,
+        }
+
+
+def booking_quantity(tr: TradeResult) -> float | None:
+    """The quantity a run may book for ``tr``, or ``None`` to leave it to reconciliation.
+
+    Only a filled order is booked, at the broker's filled quantity (the requested
+    quantity when a broker reports ``FILLED`` without one, as the bot engine does).
+    """
+    if not tr.executed or tr.order_status is not OrderStatus.FILLED:
+        return None
+    return tr.filled_quantity or tr.shares
 
 
 @dataclass(frozen=True)
@@ -573,6 +591,7 @@ class AIPortfolioExecutor:
         crypto_only: bool = False,
         unallocated_cash: float | None = None,
         fractionable: dict[str, bool] | None = None,
+        blocked: frozenset[str] = frozenset(),
     ) -> list[TradeResult]:
         """Trade toward the AI's target weights, delta by delta.
 
@@ -622,6 +641,10 @@ class AIPortfolioExecutor:
         least one sell, or with deployable cash, proceeds. Passing ``None`` (the
         default) disables the check and preserves the prior behaviour for callers
         that do not supply live cash.
+
+        ``blocked`` holds the symbol keys of tickers the session still has an open
+        (unbooked) order for: they are not traded this run and the larger of their
+        target and held weight stays cash.
         """
         self.skipped_noop = False
         classes = asset_classes or {}
@@ -676,14 +699,14 @@ class AIPortfolioExecutor:
         # cross-asset. A ticker the broker cannot price is unexecutable; its weight
         # is redeployed across the executable targets in phase 0b.
         priced: dict[str, tuple[float, AssetClass, Position | None]] = {}
-        closed_equity_weight = 0.0
+        held_out_weight = 0.0
         for ticker in tickers:
             cls = classes.get(ticker, AssetClass.EQUITY)
             pos = current_positions.get(ticker)
             weight = target_weight.get(ticker, 0.0)
 
             if not market_open and cls == AssetClass.EQUITY:
-                closed_equity_weight += weight
+                held_out_weight += weight
                 skips.append(
                     TradeResult(
                         ticker=ticker,
@@ -692,6 +715,30 @@ class AIPortfolioExecutor:
                         price=None,
                         executed=False,
                         reason="equity market closed",
+                    )
+                )
+                continue
+
+            if symbol_key(ticker) in blocked:
+                # A pending exit's value is not free cash yet, so hold out the held
+                # weight too, not just the target.
+                held_value = (
+                    0.0
+                    if pos is None
+                    else pos.market_value
+                    if pos.market_value is not None
+                    else pos.quantity * pos.avg_cost
+                )
+                held_weight = held_value / base if base > 0 else 0.0
+                held_out_weight += max(weight, held_weight)
+                skips.append(
+                    TradeResult(
+                        ticker=ticker,
+                        side="long" if weight > 0 else "sell",
+                        shares=0,
+                        price=None,
+                        executed=False,
+                        reason="earlier order still open",
                     )
                 )
                 continue
@@ -732,9 +779,9 @@ class AIPortfolioExecutor:
         # or too small to fund the minimum tradable amount (one whole share for an
         # equity, the min crypto notional for a crypto) against ``net_base`` — across
         # the targets that CAN be executed, bounded by the reserved cash buffer
-        # (sizing is against ``net_base``). Market-closed equity weight is held out
-        # as cash for this run rather than redeployed cross-asset.
-        deployable_ceiling = max(total_target_weight - closed_equity_weight, 0.0)
+        # (sizing is against ``net_base``). Market-closed equity and blocked-ticker
+        # weight is held out as cash for this run rather than redeployed cross-asset.
+        deployable_ceiling = max(total_target_weight - held_out_weight, 0.0)
         priced_target_weights = {
             t: target_weight[t] for t in priced if target_weight.get(t, 0.0) > 0.0
         }
@@ -818,9 +865,13 @@ class AIPortfolioExecutor:
         # Phase 2: gate the buys on the sells reaching a terminal broker state,
         # then submit all buys at once. On fill-wait timeout, withhold the buys
         # (fail-safe) and record each as not executed; the executed sells stay.
+        # Every submitted order is waited on so only confirmed fills get booked.
+        sells_settled = self._await_fills(sell_results)
         if buy_intents:
-            if self._await_sell_fills(sell_results):
-                results.extend(self._submit_intent(i) for i in buy_intents)
+            if sells_settled:
+                buy_results = [self._submit_intent(i) for i in buy_intents]
+                self._await_fills(buy_results)
+                results.extend(buy_results)
             else:
                 logger.warning(
                     "AI rebalance: sells did not settle within %ss; withholding "
@@ -935,6 +986,7 @@ class AIPortfolioExecutor:
                 order_status=order.status,
                 filled_price=order.filled_price,
                 client_order_id=order.client_order_id,
+                filled_quantity=order.filled_quantity,
             )
 
         reason = (
@@ -952,21 +1004,19 @@ class AIPortfolioExecutor:
             order_status=OrderStatus.REJECTED if rejected else OrderStatus.FILLED,
         )
 
-    def _await_sell_fills(self, sell_results: list[TradeResult]) -> bool:
-        """Poll the broker until every submitted sell is terminal, or timeout.
+    def _await_fills(self, results: list[TradeResult]) -> bool:
+        """Poll the broker until every submitted order is terminal, or timeout.
 
-        Only executed sells carrying an ``order_id`` and a non-terminal status are
-        waited on; a sell with no order id or an already-terminal status (the
-        immediate-fill stub returns ``FILLED``) contributes nothing to wait on, so
-        the gate opens at once. Returns ``True`` when all sells settled within the
-        configured timeout, ``False`` on timeout.
+        Each executed result with an ``order_id`` and a non-terminal status is polled
+        and refreshed in place (status, filled quantity, fill price), so callers book
+        only what the broker confirms. An order the broker no longer reports counts as
+        settled but keeps its last status, leaving it to reconciliation. Returns
+        ``True`` when all settled within the configured timeout, ``False`` on timeout.
         """
         pending = [
-            r.order_id
-            for r in sell_results
-            if r.executed
-            and r.order_id
-            and r.order_status not in _TERMINAL_ORDER_STATUSES
+            r
+            for r in results
+            if r.executed and r.order_id and r.order_status not in _TERMINAL_ORDER_STATUSES
         ]
         if not pending:
             return True  # nothing to wait on => ready
@@ -974,12 +1024,23 @@ class AIPortfolioExecutor:
         deadline = time.monotonic() + settings.REBALANCE_SELL_FILL_TIMEOUT_SECONDS
         poll = max(0.0, settings.REBALANCE_SELL_FILL_POLL_SECONDS)
         while True:
-            still: list[str] = []
-            for order_id in pending:
-                order = self.broker.get_order(order_id)
-                if order is None or order.is_complete:
-                    continue  # unknown or terminal => settled
-                still.append(order_id)
+            still: list[TradeResult] = []
+            for result in pending:
+                try:
+                    order = self.broker.get_order(result.order_id or "")
+                except Exception as exc:  # noqa: BLE001 - retry on the next poll
+                    logger.warning("AI order poll for %s failed: %s", result.ticker, exc)
+                    still.append(result)
+                    continue
+                if order is None:
+                    continue  # unknown => settled; reconciliation books it
+                result.order_status = order.status
+                result.filled_quantity = order.filled_quantity
+                if order.filled_price:
+                    result.filled_price = order.filled_price
+                    result.price = order.filled_price
+                if not order.is_complete:
+                    still.append(result)
             if not still:
                 return True
             if time.monotonic() >= deadline:
@@ -1052,6 +1113,7 @@ class AIPortfolioExecutor:
                         order_status=order.status,
                         filled_price=order.filled_price,
                         client_order_id=order.client_order_id,
+                        filled_quantity=order.filled_quantity,
                     )
                 )
             except Exception as exc:  # noqa: BLE001 - one ticker must not abort the run
@@ -1067,6 +1129,7 @@ class AIPortfolioExecutor:
                     )
                 )
 
+        self._await_fills(results)
         return results
 
     def _plan_equity(

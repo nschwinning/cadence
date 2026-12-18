@@ -27,6 +27,7 @@ from cadence.broker.base import Broker, BrokerError
 from cadence.broker.models import AssetClass, Order, OrderSide
 from cadence.orders import journal
 from cadence.orders.models import (
+    NOT_FOUND_STATUS,
     UNRESOLVED_STATES,
     BrokerOrder,
     JournalState,
@@ -95,7 +96,94 @@ def reconcile_orders(
             closed += 1
         elif outcome == "remaining":
             remaining += 1
+    settle_booked(
+        db, broker, owner_kind=owner_kind, owner_id=owner_id, account_user_id=account_user_id
+    )
     return ReconcileResult(booked=booked, closed=closed, remaining=remaining)
+
+
+#: How many booked-but-unsettled rows one pass looks up at the broker.
+SETTLE_BATCH = 50
+
+
+def settle_booked(
+    db: Session,
+    broker: Broker,
+    *,
+    owner_kind: OrderOwnerKind | None = None,
+    owner_id: uuid.UUID | None = None,
+    account_user_id: uuid.UUID | None = None,
+    limit: int = SETTLE_BATCH,
+) -> int:
+    """Record the final fill of orders booked before the broker finished them.
+
+    Looks up to ``limit`` booked, unsettled rows (oldest first, same scope options as
+    :func:`reconcile_orders`) at the broker. A row whose order is final gets the final
+    status, fill and settlement time; one the broker no longer knows is settled as
+    ``not_found`` with its last known fill. Ledgers are never touched — a difference
+    between booked and filled quantity is only recorded (fill drift). Each row commits
+    on its own; a failed lookup is logged and retried on a later pass. Returns how many
+    rows were settled.
+    """
+    stmt = (
+        select(BrokerOrder.id)
+        .where(BrokerOrder.booked_at.is_not(None))
+        .where(BrokerOrder.settled_at.is_(None))
+        .order_by(BrokerOrder.created_at)
+        .limit(limit)
+    )
+    if owner_kind is not None:
+        stmt = stmt.where(BrokerOrder.owner_kind == owner_kind.value)
+    if owner_id is not None:
+        stmt = stmt.where(BrokerOrder.owner_id == owner_id)
+    if account_user_id is not None:
+        stmt = stmt.where(BrokerOrder.account_user_id == account_user_id)
+    settled = 0
+    for row_id in list(db.execute(stmt).scalars()):
+        try:
+            if _settle_one(db, broker, row_id):
+                settled += 1
+            db.commit()
+        except Exception:
+            db.rollback()
+            _logger.warning("settle: journal row %s failed", row_id, exc_info=True)
+    return settled
+
+
+def _settle_one(db: Session, broker: Broker, row_id: uuid.UUID) -> bool:
+    row = db.execute(
+        select(BrokerOrder)
+        .where(BrokerOrder.id == row_id)
+        .where(BrokerOrder.settled_at.is_(None))
+        .with_for_update(skip_locked=True)
+    ).scalar_one_or_none()
+    if row is None:
+        return False
+    order = broker.get_order_by_client_id(row.client_order_id)
+    now = datetime.now(UTC)
+    if order is None:
+        row.broker_status = NOT_FOUND_STATUS
+        row.settled_at = now
+        return True
+    row.broker_order_id = row.broker_order_id or order.order_id
+    row.broker_status = order.status.value
+    row.filled_quantity = order.filled_quantity
+    row.filled_price = order.filled_price
+    if not order.is_complete:
+        return False
+    row.settled_at = now
+    if journal.has_drift(row):
+        _logger.warning(
+            "settle: %s %s %s booked %s but filled %s (%s %s)",
+            row.side,
+            row.quantity,
+            row.ticker,
+            row.booked_quantity,
+            row.filled_quantity,
+            row.owner_kind,
+            row.owner_id,
+        )
+    return True
 
 
 def _resolve_one(db: Session, broker: Broker, row_id: uuid.UUID) -> str:
@@ -159,12 +247,21 @@ def _book(db: Session, row: BrokerOrder, order: Order) -> None:
     """Book a terminal fill into the row's owner and mark the row booked."""
     kind = OrderOwnerKind(row.owner_kind)
     if kind is OrderOwnerKind.ADMIN or row.owner_id is None:
-        journal.mark_booked(db, row.client_order_id)
+        _mark_booked(db, row, order, 0.0)
         return
     if kind is OrderOwnerKind.BOT:
         _book_bot(db, row, order)
     else:
         _book_ai_session(db, row, order)
+
+
+def _mark_booked(db: Session, row: BrokerOrder, order: Order, booked_quantity: float) -> None:
+    journal.mark_booked(
+        db,
+        row.client_order_id,
+        booked_quantity=booked_quantity,
+        broker_status=order.status.value,
+    )
 
 
 def _book_bot(db: Session, row: BrokerOrder, order: Order) -> None:
@@ -174,9 +271,9 @@ def _book_bot(db: Session, row: BrokerOrder, order: Order) -> None:
     bot = db.get(BotSession, row.owner_id)
     if bot is None:
         _logger.warning("reconcile: bot %s no longer exists; not booking", row.owner_id)
-        journal.mark_booked(db, row.client_order_id)
+        _mark_booked(db, row, order, 0.0)
         return
-    journal.mark_booked(db, row.client_order_id)
+    _mark_booked(db, row, order, order.filled_quantity)
     quantity = order.filled_quantity
     price = order.filled_price or 0.0
     reason = f"{row.purpose}{RECONCILED_SIGNAL_SUFFIX}"
@@ -212,7 +309,7 @@ def _book_ai_session(db: Session, row: BrokerOrder, order: Order) -> None:
 
     if db.get(PaperTradingSession, row.owner_id) is None:
         _logger.warning("reconcile: session %s no longer exists; not booking", row.owner_id)
-        journal.mark_booked(db, row.client_order_id)
+        _mark_booked(db, row, order, 0.0)
         return
     event_id = row.context.get("event_id")
     paper_service.book_fill(

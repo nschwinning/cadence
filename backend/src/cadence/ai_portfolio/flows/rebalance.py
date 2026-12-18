@@ -74,6 +74,7 @@ from cadence.config import settings
 from cadence.news_sentiment import news as news_headlines
 from cadence.news_sentiment import service as news_sentiment_service
 from cadence.notify.base import Notifier
+from cadence.orders import journal
 from cadence.orders.models import OrderOwnerKind
 from cadence.orders.reconcile import reconcile_orders
 from cadence.paper_trading import service as paper_service
@@ -136,6 +137,12 @@ def run_rebalance_event(
         # ledger, so this run plans from the session's true holdings.
         reconcile_orders(
             session, broker, owner_kind=OrderOwnerKind.AI_SESSION, owner_id=session_row.id
+        )
+        # Tickers with an order still open at the broker are not traded this run.
+        blocked = frozenset(
+            journal.unresolved_tickers(
+                session, owner_kind=OrderOwnerKind.AI_SESSION, owner_id=session_row.id
+            )
         )
 
         # Read the scope and risk profile persisted at build. Sessions built before
@@ -674,6 +681,7 @@ def run_rebalance_event(
             crypto_only=crypto_only,
             unallocated_cash=valuation.cash_value,
             fractionable=fractionable,
+            blocked=blocked,
         )
 
         # The executor planned a buy-only run with no deployable cash and submitted

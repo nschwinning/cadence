@@ -42,6 +42,12 @@ class JournalState(StrEnum):
 #: States that still need reconciliation.
 UNRESOLVED_STATES = (JournalState.INTENT.value, JournalState.SUBMITTED.value)
 
+#: Journaled broker statuses after which an order's fill can no longer change (Alpaca's
+#: canceled / expired / replaced all map to ``cancelled``). ``not_found`` marks a booked
+#: order the broker no longer knows.
+FINAL_BROKER_STATUSES = frozenset({"filled", "cancelled", "rejected", "not_found"})
+NOT_FOUND_STATUS = "not_found"
+
 
 class BrokerOrder(Base):
     """One order Cadence decided to send to the broker, recorded before sending."""
@@ -91,6 +97,11 @@ class BrokerOrder(Base):
     # Until then the owner is still working on the order; reconciliation keeps out.
     lease_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     booked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # What the owner booked into its ledger (0 for administrator orders, which have no
+    # ledger); NULL while unbooked, or for history booked before this was recorded.
+    booked_quantity: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # When the broker's fill became final after booking, so booked vs filled is comparable.
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

@@ -11,7 +11,7 @@ the two side by side:
 - **flattening** sells the orphan excess — the shares no Cadence record claims — after
   recomputing it from live data, never from a client-supplied quantity.
 
-Nothing here writes to the database: reads only, plus broker sells for orphans.
+Corrective orders (flatten/restore) are journaled as account corrections.
 """
 
 from __future__ import annotations
@@ -20,9 +20,9 @@ import logging
 import time
 import uuid
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
@@ -34,7 +34,7 @@ from cadence.bot_orchestrator.models import BotOrchestrator
 from cadence.broker.base import Broker, BrokerError
 from cadence.broker.models import AssetClass, Order, OrderStatus, Position
 from cadence.broker.symbols import symbol_key
-from cadence.orders import journal
+from cadence.orders import journal, tracking
 from cadence.orders.gateway import OrderGateway
 from cadence.orders.models import OrderOwnerKind
 from cadence.orders.reconcile import ReconcileResult, reconcile_orders
@@ -44,6 +44,10 @@ from cadence.portfolios.models import Portfolio
 from cadence.strategy_bots.constants import BotSessionStatus
 from cadence.strategy_bots.models import BotPosition, BotSession
 from cadence.strategy_bots.service import bot_display_name
+
+if TYPE_CHECKING:
+    from cadence.broker_account.assignments import AssignmentView
+    from cadence.broker_account.attribution import LikelySource
 
 _logger = logging.getLogger(__name__)
 
@@ -130,6 +134,10 @@ class PositionRow:
     #: ``write_off_quantity`` to the account's holding (no order).
     write_off_eligible: bool = False
     write_off_quantity: float = 0.0
+    #: Journal-only guess at where the discrepancy comes from (mismatched rows only).
+    likely_source: LikelySource | None = None
+    #: The open manual assignment of this discrepancy, if any.
+    assignment: AssignmentView | None = None
 
 
 @dataclass(frozen=True)
@@ -380,6 +388,36 @@ def _open_order(order: Order) -> OpenOrder:
 
 
 # Overview --------------------------------------------------------------------
+def _short_proceeds(positions: list[Position]) -> float:
+    """Absolute market value of the short positions (proceeds owed back)."""
+    return sum(
+        abs(p.market_value or p.quantity * (p.current_price or p.avg_cost))
+        for p in positions
+        if p.quantity < -QUANTITY_EPSILON
+    )
+
+
+def free_capital(db: Session, broker: Broker, *, owner: uuid.UUID) -> float | None:
+    """The owner's free capital, as the dashboard's Broker account tile shows it.
+
+    The cash-check difference capped by the account's buying power (the lower of
+    margin and cash buying power). ``None`` when the broker cannot be read.
+    """
+    try:
+        info = broker.get_account_info()
+        positions = broker.get_positions()
+    except BrokerError:
+        _logger.warning("free capital: broker unavailable", exc_info=True)
+        return None
+    check = committed_cash(
+        db, info.cash_balance, short_proceeds=_short_proceeds(positions), owner=owner
+    )
+    cash_buying_power = (
+        info.cash_buying_power if info.cash_buying_power is not None else info.buying_power
+    )
+    return min(check.difference, min(info.buying_power, cash_buying_power))
+
+
 def account_overview(
     db: Session, broker: Broker, *, owner: uuid.UUID | None = None
 ) -> AccountOverview:
@@ -394,14 +432,10 @@ def account_overview(
         positions = broker.get_positions()
         orders = broker.get_open_orders()
     except BrokerError as exc:
-        _logger.warning("admin account overview: broker unavailable", exc_info=True)
+        _logger.warning("account overview: broker unavailable", exc_info=True)
         return AccountOverview(broker_available=False, reason=str(exc) or "Broker error")
 
-    short_proceeds = sum(
-        abs(p.market_value or p.quantity * (p.current_price or p.avg_cost))
-        for p in positions
-        if p.quantity < -QUANTITY_EPSILON
-    )
+    short_proceeds = _short_proceeds(positions)
     return AccountOverview(
         broker_available=True,
         account=AccountFigures(
@@ -415,9 +449,34 @@ def account_overview(
             db, info.cash_balance, short_proceeds=short_proceeds, owner=owner
         ),
         open_orders=[_open_order(o) for o in orders],
-        positions=compare_positions(positions, _cadence_quantities(db, owner), orders),
+        positions=_explain(
+            db, compare_positions(positions, _cadence_quantities(db, owner), orders), owner
+        ),
         unresolved_orders=unresolved_orders(db, owner),
     )
+
+
+def _explain(db: Session, rows: list[PositionRow], owner: uuid.UUID | None) -> list[PositionRow]:
+    """Add each mismatched row's journal-only likely source and open assignment.
+
+    Also closes the assignments whose symbol is now matched or of another kind.
+    """
+    from cadence.broker_account import assignments, attribution
+
+    mismatched = [r for r in rows if r.status != "matched"]
+    evidence = attribution.journal_evidence(db, owner, {symbol_key(r.symbol) for r in mismatched})
+    assigned = assignments.sync_open(db, owner, rows) if owner is not None else {}
+    explained: list[PositionRow] = []
+    for row in rows:
+        key = symbol_key(row.symbol)
+        if row.status != "matched":
+            row = replace(
+                row,
+                likely_source=attribution.journal_likely_source(row, evidence.get(key, [])),
+                assignment=assigned.get(key),
+            )
+        explained.append(row)
+    return explained
 
 
 def unresolved_orders(db: Session, owner: uuid.UUID | None = None) -> list[UnresolvedOrder]:
@@ -430,23 +489,12 @@ def unresolved_orders(db: Session, owner: uuid.UUID | None = None) -> list[Unres
         for row in journal.list_unresolved(db)
         if owner is None or row.account_user_id == owner
     ]
-    labels: dict[object, str] = {}
-    for row in rows:
-        if row.owner_id is None or row.owner_id in labels:
-            continue
-        if row.owner_kind == OrderOwnerKind.BOT.value:
-            bot = db.get(BotSession, row.owner_id)
-            labels[row.owner_id] = bot_display_name(bot) if bot else str(row.owner_id)
-        elif row.owner_kind == OrderOwnerKind.AI_SESSION.value:
-            ai = db.get(PaperTradingSession, row.owner_id)
-            labels[row.owner_id] = (
-                (ai.portfolio_name or ai.strategy_key) if ai else str(row.owner_id)
-            )
+    labels = tracking.owner_labels(db, rows)
     return [
         UnresolvedOrder(
             client_order_id=row.client_order_id,
             owner_kind=row.owner_kind,
-            owner_label=labels.get(row.owner_id, "Admin"),
+            owner_label=tracking.owner_label(row, labels),
             ticker=row.ticker,
             side=row.side,
             quantity=row.quantity,
@@ -462,7 +510,7 @@ def unresolved_orders(db: Session, owner: uuid.UUID | None = None) -> list[Unres
 def reconcile_now(
     db: Session, broker: Broker, *, owner: uuid.UUID | None = None
 ) -> ReconcileResult:
-    """Run order reconciliation (the Admin "Reconcile now" action).
+    """Run order reconciliation (the Account page's "Reconcile now" action).
 
     ``owner`` limits it to the orders on that user's account, the one ``broker`` reads.
     """
@@ -503,7 +551,7 @@ def restore_positions(
     Mirrors :func:`flatten_orphans`: recomputed at execution, never a caller quantity;
     skips symbols no longer short of Cadence's quantity, with an open order, or equities
     while the market is closed; per-symbol rejections are reported, the rest still run.
-    The purchases are journaled administrator orders and touch no Cadence ledger.
+    The purchases are journaled account corrections and touch no Cadence ledger.
     """
     return _adjust(
         db, broker, symbol=symbol, restore=True, account_user_id=account_user_id
@@ -520,7 +568,7 @@ def _adjust(
 ) -> list[FlattenOutcome]:
     positions = broker.get_positions()
     orders = broker.get_open_orders()
-    # The account is the acting admin's: compare it with their own books only.
+    # The account is the caller's: compare it with their own books only.
     cadence = _cadence_quantities(db, account_user_id)
     rows = compare_positions(positions, cadence, orders)
     by_key = {symbol_key(p.symbol): p for p in positions}
@@ -590,7 +638,7 @@ def _adjust(
             )
         except BrokerError as exc:
             _logger.warning(
-                "admin %s: %s %s rejected", purpose, quantity, broker_symbol, exc_info=True
+                "account %s: %s %s rejected", purpose, quantity, broker_symbol, exc_info=True
             )
             outcomes.append(
                 FlattenOutcome(
@@ -598,7 +646,7 @@ def _adjust(
                 )
             )
             continue
-        _logger.info("admin %s: %s %s (order %s)", purpose, quantity, broker_symbol, order.order_id)
+        _logger.info("account %s: %s %s (order %s)", purpose, quantity, broker_symbol, order.order_id)
         outcomes.append(
             FlattenOutcome(
                 symbol=row.symbol,
@@ -607,7 +655,21 @@ def _adjust(
                 order_id=order.order_id,
             )
         )
+    _close_fixed(db, account_user_id, outcomes)
     return outcomes
+
+
+def _close_fixed(
+    db: Session, account_user_id: uuid.UUID | None, outcomes: list[FlattenOutcome]
+) -> None:
+    """Close the open assignments of the symbols an action acted on (reason ``fixed``)."""
+    from cadence.broker_account import assignments
+
+    acted = [o.symbol for o in outcomes if o.result in ("sold", "bought", "written_off")]
+    if account_user_id is None or not acted:
+        return
+    assignments.close_fixed(db, account_user_id, acted)
+    db.commit()
 
 
 def _restore_short(
@@ -639,7 +701,7 @@ def _restore_short(
             ),
         )
     except BrokerError as exc:
-        _logger.warning("admin restore: cover of %s %s rejected", cover, broker_symbol)
+        _logger.warning("account restore: cover of %s %s rejected", cover, broker_symbol)
         return FlattenOutcome(symbol=row.symbol, result="failed", quantity=cover, reason=str(exc))
     if long_part <= QUANTITY_EPSILON:
         return FlattenOutcome(
@@ -665,7 +727,7 @@ def _restore_short(
             broker_symbol=broker_symbol,
         )
     except BrokerError as exc:
-        _logger.warning("admin restore: buying %s %s rejected", long_part, broker_symbol)
+        _logger.warning("account restore: buying %s %s rejected", long_part, broker_symbol)
         return FlattenOutcome(
             symbol=row.symbol,
             result="failed",
@@ -673,7 +735,7 @@ def _restore_short(
             order_id=covered.order_id,
             reason=f"covered {cover:g}; buying the remaining {long_part:g} failed: {exc}",
         )
-    _logger.info("admin restore: covered %s and bought %s %s", cover, long_part, broker_symbol)
+    _logger.info("account restore: covered %s and bought %s %s", cover, long_part, broker_symbol)
     return FlattenOutcome(
         symbol=row.symbol,
         result="bought",
@@ -760,7 +822,7 @@ def write_off_positions(
             remaining -= share
         db.commit()
         _logger.info(
-            "admin write-off: lowered %s by %s across %d ledgers",
+            "account write-off: lowered %s by %s across %d ledgers",
             row.symbol,
             row.write_off_quantity,
             len(ledgers),
@@ -768,9 +830,10 @@ def write_off_positions(
         outcomes.append(
             FlattenOutcome(symbol=row.symbol, result="written_off", quantity=row.write_off_quantity)
         )
+    _close_fixed(db, owner, outcomes)
     return outcomes
 
 
 def _skipped(symbol: str, reason: str) -> FlattenOutcome:
-    _logger.info("admin: skipped %s (%s)", symbol, reason)
+    _logger.info("account: skipped %s (%s)", symbol, reason)
     return FlattenOutcome(symbol=symbol, result="skipped", reason=reason)

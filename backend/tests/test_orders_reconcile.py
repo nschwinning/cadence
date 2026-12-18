@@ -9,18 +9,19 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from tests.test_admin_account import _ai_session
+from tests.test_broker_account import _ai_session
 from tests.test_user_ownership import _SameTransaction
 
 from cadence.accounts.models import LEGACY_OWNER_ID, User
 from cadence.assets.models import Asset
 from cadence.broker.base import BrokerError
-from cadence.broker.models import Order, OrderStatus
+from cadence.broker.models import AssetClass, Order, OrderSide, OrderStatus
 from cadence.broker.stub import StubBroker
 from cadence.orders import journal
 from cadence.orders.gateway import OrderGateway
-from cadence.orders.models import BrokerOrder, JournalState, OrderOwnerKind
-from cadence.orders.reconcile import reconcile_orders
+from cadence.orders.models import NOT_FOUND_STATUS, BrokerOrder, JournalState, OrderOwnerKind
+from cadence.orders.reconcile import reconcile_orders, settle_booked
+from cadence.paper_trading import service as paper_service
 from cadence.paper_trading.models import PaperTrade, SessionPosition
 from cadence.strategy_bots import service as bot_service
 from cadence.strategy_bots.models import BotSession, BotTrade
@@ -248,7 +249,9 @@ def test_caller_booking_after_reconciliation_is_refused(db_session: Session) -> 
     reconcile_orders(db_session, broker, now=_LATER)
 
     with pytest.raises(journal.AlreadyBookedError):
-        journal.mark_booked(db_session, order.client_order_id or "")
+        journal.mark_booked(
+            db_session, order.client_order_id or "", booked_quantity=1, broker_status="filled"
+        )
 
 
 # --- AI-portfolio fills -------------------------------------------------------
@@ -268,6 +271,105 @@ def test_ai_session_fill_lost_to_a_failed_run_is_booked_once(db_session: Session
     [trade] = db_session.execute(select(PaperTrade)).scalars()
     assert trade.signal_type == "ai_rebalance_buy_reconciled"
     assert reconcile_orders(db_session, broker, now=_LATER).booked == 0
+
+
+# --- settle: booked before the broker finished ------------------------------------
+def _ai_buy_booked_while_working(
+    db: Session, broker: _WorkingBroker, quantity: float = 10
+) -> tuple[Any, str]:
+    row = _ai_session(db, capital=10_000.0)
+    order = OrderGateway(broker, owner_kind=OrderOwnerKind.AI_SESSION, owner_id=row.id).buy(
+        "MSFT", quantity, purpose="ai_rebalance_buy"
+    )
+    client_id = order.client_order_id or ""
+    paper_service.book_fill(
+        db,
+        session_id=row.id,
+        ticker="MSFT",
+        side=OrderSide.BUY,
+        quantity=quantity,
+        price=100.0,
+        filled_price=None,
+        signal_type="ai_rebalance_buy",
+        asset_class=AssetClass.EQUITY,
+        order_id=order.order_id,
+        order_status=order.status,
+        client_order_id=client_id,
+    )
+    return row, client_id
+
+
+def test_ai_buy_booked_while_accepted_records_the_requested_quantity(
+    db_session: Session,
+) -> None:
+    _, client_id = _ai_buy_booked_while_working(db_session, _WorkingBroker())
+
+    row = _row(db_session, client_id)
+    assert (row.booked_quantity, row.settled_at) == (10, None)
+    assert not journal.has_drift(row)
+
+
+def test_cancel_after_a_partial_fill_is_settled_with_drift(db_session: Session) -> None:
+    broker = _WorkingBroker()
+    _, client_id = _ai_buy_booked_while_working(db_session, broker)
+    broker.settle(client_id, status=OrderStatus.CANCELLED, qty=6, price=100.0)
+
+    reconcile_orders(db_session, broker, now=_LATER)
+
+    row = _row(db_session, client_id)
+    assert row.settled_at is not None
+    assert (row.broker_status, row.filled_quantity, row.booked_quantity) == ("cancelled", 6, 10)
+    assert journal.has_drift(row)
+    # The ledger keeps what was booked: drift is recorded, never corrected.
+    [position] = db_session.execute(select(SessionPosition)).scalars()
+    assert position.quantity == 10
+    assert len(list(db_session.execute(select(PaperTrade)).scalars())) == 1
+
+
+def test_open_booked_order_stays_unsettled(db_session: Session) -> None:
+    broker = _WorkingBroker()
+    _, client_id = _ai_buy_booked_while_working(db_session, broker)
+
+    assert settle_booked(db_session, broker) == 0
+
+    assert _row(db_session, client_id).settled_at is None
+
+
+def test_booked_order_unknown_to_the_broker_is_settled_as_not_found(
+    db_session: Session,
+) -> None:
+    broker = _WorkingBroker()
+    _, client_id = _ai_buy_booked_while_working(db_session, broker)
+
+    assert settle_booked(db_session, StubBroker()) == 1
+
+    row = _row(db_session, client_id)
+    assert (row.broker_status, row.settled_at is not None) == (NOT_FOUND_STATUS, True)
+
+
+def test_one_failing_settle_lookup_does_not_stop_the_others(db_session: Session) -> None:
+    class _Flaky(_WorkingBroker):
+        broken: str | None = None
+
+        def get_order_by_client_id(self, client_order_id: str) -> Order | None:
+            if client_order_id == self.broken:
+                raise BrokerError("lookup failed")
+            return super().get_order_by_client_id(client_order_id)
+
+    broker = _Flaky()
+    _, first = _ai_buy_booked_while_working(db_session, broker)
+    other = OrderGateway(broker, owner_kind=OrderOwnerKind.ADMIN).buy(
+        "XOM", 1, purpose="admin_restore"
+    )
+    second = other.client_order_id or ""
+    broker.settle(first, status=OrderStatus.FILLED, qty=10, price=100.0)
+    broker.settle(second, status=OrderStatus.FILLED, qty=1, price=50.0)
+    broker.broken = first
+
+    assert settle_booked(db_session, broker) == 1
+
+    assert _row(db_session, first).settled_at is None
+    assert _row(db_session, second).settled_at is not None
 
 
 # --- admin --------------------------------------------------------------------

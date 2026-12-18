@@ -29,6 +29,8 @@ from cadence.api.schemas import (
     ModelCatalogEntry,
     ModelMigrateRequest,
     ModelMigrateResponse,
+    OrderEntryRead,
+    OrderListResponse,
     PaperTradeListResponse,
     PaperTradeRead,
     PaperTradeReconcileRead,
@@ -51,6 +53,8 @@ from cadence.bot_orchestrator import service as orchestrator_service
 from cadence.broker import ConnectionError as BrokerConnectionError
 from cadence.broker.base import Broker
 from cadence.database import get_db
+from cadence.orders import tracking
+from cadence.orders.models import OrderOwnerKind
 from cadence.paper_trading import service
 from cadence.paper_trading.constants import (
     AI_MODEL_DISPLAY_NAMES,
@@ -258,6 +262,30 @@ def list_session_trades(
     ]
     total = service.count_session_trades(db, session_id)
     return PaperTradeListResponse(items=items, total=total)
+
+
+@router.get(
+    "/sessions/{session_id}/orders", response_model=OrderListResponse,
+    dependencies=[ReadSession],
+)
+def list_session_orders(
+    session_id: uuid.UUID,
+    db: DbSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> OrderListResponse:
+    """One page of the AI portfolio's journaled orders, newest first."""
+    _require_session(db, session_id)
+    entries, total = tracking.list_owner_orders(
+        db,
+        owner_kind=OrderOwnerKind.AI_SESSION,
+        owner_id=session_id,
+        limit=limit,
+        offset=offset,
+    )
+    return OrderListResponse(
+        items=[OrderEntryRead.model_validate(e) for e in entries], total=total
+    )
 
 
 @router.get("/sessions/{session_id}/runs", response_model=SessionRunListResponse, dependencies=[ReadSession])

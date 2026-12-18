@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from datetime import date
 from typing import Any
 
 import pytest
@@ -32,6 +33,9 @@ from cadence.orders.gateway import OrderGateway
 from cadence.orders.models import BrokerOrder, OrderOwnerKind
 from cadence.paper_trading.models import PaperTradingSession
 from cadence.portfolios import service as portfolios_service
+from cadence.savings_plans import service as savings_service
+from cadence.savings_plans.constants import SavingsPlanFrequency
+from cadence.savings_plans.schedule import SavingsPlanTerms
 from cadence.strategy_bots import service as bot_service
 
 ALICE = {"sub": "sub-alice", "name": "alice"}
@@ -106,6 +110,12 @@ def alice_data(
     )
     db_session.add(session)
     db_session.flush()
+    savings_service.add_plan(
+        db_session,
+        session,
+        SavingsPlanTerms(amount=50.0, frequency=SavingsPlanFrequency.MONTHLY, day_of_month=1),
+        today=date(2026, 12, 1),
+    )
     event = AIPortfolioEvent(
         event_type="rebalance", status="succeeded", session_id=session.id, owner_user_id=owner
     )

@@ -41,13 +41,21 @@ describe('Sidebar', () => {
     expect(link).toHaveAttribute('href', '/system');
   });
 
-  it('renders the Admin nav entry directly after System', () => {
+  it('renders the Account nav entry directly after System and Admin after Account', () => {
     renderSidebar();
 
-    const link = screen.getByRole('link', { name: /^admin$/i });
-    expect(link).toHaveAttribute('href', '/admin');
+    expect(screen.getByRole('link', { name: /^account$/i })).toHaveAttribute('href', '/account');
+    expect(screen.getByRole('link', { name: /^admin$/i })).toHaveAttribute('href', '/admin');
     const labels = screen.getAllByRole('link').map((l) => l.textContent?.trim());
-    expect(labels.indexOf('Admin')).toBe(labels.indexOf('System') + 1);
+    expect(labels.indexOf('Account')).toBe(labels.indexOf('System') + 1);
+    expect(labels.indexOf('Admin')).toBe(labels.indexOf('Account') + 1);
+  });
+
+  it('highlights Account on the account page', () => {
+    renderSidebar('/account');
+
+    expect(isHighlighted(screen.getByRole('link', { name: /^account$/i }))).toBe(true);
+    expect(isHighlighted(screen.getByRole('link', { name: /^admin$/i }))).toBe(false);
   });
 
   it('highlights Admin on the admin page', () => {

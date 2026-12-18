@@ -121,6 +121,11 @@ Configured via the root `.env` (see `.env.example`):
   minutes in US market hours; the sidecar POSTs `/ai-portfolio/scan-stop-losses` to
   fully exit positions of opted-in sessions that fell below
   `avg_cost × (1 − stop_loss_pct)`)
+- Savings-plan payments: `SAVINGS_PLAN_SCHEDULE` (default `0 9 * * *` — 09:00 every
+  day, **before** the 09:35 rebalances; the sidecar POSTs `/savings-plans/book-due`
+  to book each due AI-portfolio savings-plan payment as a capital contribution, or
+  skip it when the account lacks free capital. It places no orders: the cash is
+  invested at the portfolio's next scheduled rebalance; idempotent per due date)
 - Quarterly fundamentals refresh: `FUNDAMENTALS_SCHEDULE` (default
   `0 6 1 1,4,7,10 *` — 06:00 ET on the 1st of Jan/Apr/Jul/Oct; the sidecar POSTs
   `/assets/fundamentals/refresh` to re-fetch SEC EDGAR fundamentals for **every

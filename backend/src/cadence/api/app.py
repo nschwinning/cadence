@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from cadence.agents import configure_model_gateway
 from cadence.ai_portfolio.background import cleanup_orphaned_events_on_startup
 from cadence.api.routers import (
+    account_router,
     admin_router,
     ai_portfolio_router,
     assets_router,
@@ -27,6 +28,8 @@ from cadence.api.routers import (
     portfolios_router,
     price_ml_router,
     recommendations_router,
+    savings_plan_session_router,
+    savings_plans_router,
     system_router,
     technical_indicators_router,
 )
@@ -152,6 +155,8 @@ def create_app() -> FastAPI:
     app.include_router(recommendations_router, prefix="/api/v1")
     app.include_router(portfolios_router, prefix="/api/v1")
     app.include_router(paper_trading_router, prefix="/api/v1")
+    app.include_router(savings_plan_session_router, prefix="/api/v1")
+    app.include_router(savings_plans_router, prefix="/api/v1")
     app.include_router(ai_portfolio_router, prefix="/api/v1")
     app.include_router(bots_router, prefix="/api/v1")
     app.include_router(bot_orchestrators_router, prefix="/api/v1")
@@ -160,6 +165,7 @@ def create_app() -> FastAPI:
     app.include_router(system_router, prefix="/api/v1")
     app.include_router(me_router, prefix="/api/v1")
     app.include_router(me_credentials_router, prefix="/api/v1")
+    app.include_router(account_router, prefix="/api/v1")
     app.include_router(admin_router, prefix="/api/v1")
     app.include_router(platform_credentials_router, prefix="/api/v1")
 

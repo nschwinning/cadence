@@ -13,6 +13,7 @@ from typing import Any
 from cadence.assets.category import AssetScope
 from cadence.config import settings
 from cadence.paper_trading.constants import RebalanceCadence
+from cadence.savings_plans.schedule import SavingsPlanTerms
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ class AIBuildParams:
     use_news_sentiment: bool = False
     include_watchlist: bool = False
     rebalance_cadence: str = RebalanceCadence.DAILY.value
+    savings_plan: SavingsPlanTerms | None = None
 
     def to_payload(self) -> dict[str, Any]:
         return {
@@ -66,6 +68,9 @@ class AIBuildParams:
             "use_news_sentiment": self.use_news_sentiment,
             "include_watchlist": self.include_watchlist,
             "rebalance_cadence": self.rebalance_cadence,
+            "savings_plan": (
+                None if self.savings_plan is None else self.savings_plan.to_payload()
+            ),
         }
 
     @classmethod
@@ -76,6 +81,7 @@ class AIBuildParams:
         min_pos = payload.get("min_positions")
         max_inv = payload.get("max_invested_pct")
         learn_window = payload.get("learning_feedback_window")
+        plan = payload.get("savings_plan")
         return cls(
             allocated_capital=float(payload.get("allocated_capital", 10000.0)),
             risk_profile=str(payload.get("risk_profile", "balanced")),
@@ -107,4 +113,5 @@ class AIBuildParams:
             rebalance_cadence=str(
                 payload.get("rebalance_cadence", RebalanceCadence.DAILY.value)
             ),
+            savings_plan=None if plan is None else SavingsPlanTerms.from_payload(plan),
         )

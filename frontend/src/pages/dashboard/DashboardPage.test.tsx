@@ -106,7 +106,7 @@ describe('DashboardPage', () => {
     };
     const base = mockedGet.getMockImplementation()!;
     mockedGet.mockImplementation((url: string, config?: unknown) =>
-      url.includes('/admin/account')
+      url === '/api/v1/account'
         ? Promise.resolve({ data: accountData })
         : base(url, config as never),
     );
@@ -121,7 +121,7 @@ describe('DashboardPage', () => {
     await waitFor(() => expect(screen.getByText('GOLD')).toBeInTheDocument());
     expect(screen.getByTestId('free-capital')).toHaveTextContent('$25,000.00');
     expect(
-      mockedGet.mock.calls.filter((c) => String(c[0]).includes('/admin/account')),
+      mockedGet.mock.calls.filter((c) => c[0] === '/api/v1/account'),
     ).toHaveLength(1);
   });
 

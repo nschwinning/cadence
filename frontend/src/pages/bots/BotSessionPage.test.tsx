@@ -300,6 +300,49 @@ describe('BotSessionPage', () => {
     expect(within(row).getByText('filled')).toBeInTheDocument();
   });
 
+  it("shows the bot's own orders panel with fill drift", async () => {
+    const base = routeGet();
+    mockedGet.mockImplementation((url: string) => {
+      if (url.endsWith('/orders')) {
+        return Promise.resolve({
+          data: {
+            items: [
+              {
+                client_order_id: 'cad-b-9',
+                created_at: '2026-12-10T15:00:00Z',
+                ticker: 'AAPL',
+                side: 'sell',
+                purpose: 'exit',
+                quantity: 10,
+                filled_quantity: 6,
+                booked_quantity: 10,
+                filled_price: 190,
+                broker_status: 'filled',
+                state: 'booked',
+                drift: true,
+                owner_kind: 'bot',
+                owner_id: 'b1',
+                owner_label: 'Apple crossover',
+              },
+            ],
+            total: 1,
+          },
+        });
+      }
+      return base(url);
+    });
+
+    renderDetail(<BotSessionPage />);
+
+    expect(await screen.findByRole('heading', { name: 'Orders' })).toBeInTheDocument();
+    expect(await screen.findByTestId('order-drift')).toHaveTextContent(
+      'Drift: booked 10, filled 6 (−4)',
+    );
+    expect(mockedGet).toHaveBeenCalledWith('/api/v1/bots/sessions/b1/orders', {
+      params: { limit: 20, offset: 0 },
+    });
+  });
+
   it('badges observation-derived tiles end-of-day when the value is not intraday', async () => {
     mockedGet.mockImplementation(
       routeGet({ kpis: { ...kpis, value_is_intraday: false } }),

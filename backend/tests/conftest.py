@@ -39,6 +39,7 @@ from cadence.bot_orchestrator import models as _bot_orchestrator_models  # noqa:
 from cadence.broker import Broker
 from cadence.broker import alpaca as alpaca_module
 from cadence.broker.stub import StubBroker
+from cadence.broker_account import models as _broker_account_models  # noqa: F401
 from cadence.config import settings
 from cadence.credentials import models as _credentials_models  # noqa: F401
 from cadence.database import Base, SessionLocal, get_db
@@ -51,6 +52,7 @@ from cadence.platform_settings import models as _platform_settings_models  # noq
 from cadence.portfolios import models as _portfolios_models  # noqa: F401
 from cadence.price_ml import models as _price_ml_models  # noqa: F401
 from cadence.recommendations import models as _recommendations_models  # noqa: F401
+from cadence.savings_plans import models as _savings_plans_models  # noqa: F401
 from cadence.strategy_bots import models as _strategy_bots_models  # noqa: F401
 from cadence.strategy_bots.market_data import StubMarketData
 from cadence.technical_indicators import models as _technical_indicator_models  # noqa: F401

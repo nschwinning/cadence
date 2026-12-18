@@ -18,6 +18,7 @@ import { TechnicalIndicatorsPage } from './pages/technical-indicators/TechnicalI
 import { SystemStatusPage } from './pages/system/SystemStatusPage';
 import { SettingsPage } from './pages/settings/SettingsPage';
 import { AdminPage } from './pages/admin/AdminPage';
+import { AccountPage } from './pages/account/AccountPage';
 import { RequireRole } from './auth/RequireRole';
 
 /**
@@ -64,6 +65,7 @@ export function App() {
         />
         <Route path="system" element={<SystemStatusPage />} />
         <Route path="settings" element={<SettingsPage />} />
+        <Route path="account" element={<AccountPage />} />
         <Route
           path="admin"
           element={

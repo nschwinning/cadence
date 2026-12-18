@@ -21,6 +21,9 @@ from cadence.paper_trading.constants import (
 )
 from cadence.portfolios.constants import PortfolioSource, RiskProfile
 from cadence.recommendations.constants import RunTarget
+from cadence.savings_plans.constants import PaymentOutcome, SavingsPlanFrequency
+from cadence.savings_plans.errors import InvalidSavingsPlanError
+from cadence.savings_plans.schedule import SavingsPlanTerms, validate_terms
 from cadence.strategy_bots.constants import BotValueResolution
 
 
@@ -342,6 +345,75 @@ class PortfolioListResponse(BaseModel):
 # --------------------------------------------------------------------------- #
 
 
+class SavingsPlanInput(BaseModel):
+    """A savings plan's terms: amount, frequency and the matching day field."""
+
+    amount: float
+    frequency: SavingsPlanFrequency
+    weekday: int | None = Field(default=None, description="Monday=0 … Sunday=6 (weekly).")
+    day_of_month: int | None = Field(default=None, description="1–28 (monthly).")
+
+    @model_validator(mode="after")
+    def _validate_terms(self) -> SavingsPlanInput:
+        try:
+            validate_terms(self.to_terms())
+        except InvalidSavingsPlanError as exc:
+            raise ValueError(str(exc)) from exc
+        return self
+
+    def to_terms(self) -> SavingsPlanTerms:
+        return SavingsPlanTerms(
+            amount=self.amount,
+            frequency=self.frequency,
+            weekday=self.weekday,
+            day_of_month=self.day_of_month,
+        )
+
+
+class SavingsPlanUpdate(SavingsPlanInput):
+    """Replacement terms for a savings plan, plus its active (not paused) flag."""
+
+    active: bool = True
+
+
+class SavingsPlanRead(BaseModel):
+    """A session's savings plan."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    session_id: uuid.UUID
+    amount: float
+    frequency: SavingsPlanFrequency
+    weekday: int | None
+    day_of_month: int | None
+    active: bool
+    next_payment_date: date
+    created_at: datetime
+    updated_at: datetime
+
+
+class SavingsPlanPaymentRead(BaseModel):
+    """One savings-plan payment: booked as a contribution, or skipped."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    session_id: uuid.UUID
+    payment_date: date
+    amount: float
+    outcome: PaymentOutcome
+    created_at: datetime
+
+
+class SavingsPlanBookResponse(BaseModel):
+    """Aggregate result of the scheduled savings-plan booking."""
+
+    payments_booked: int
+    payments_skipped: int
+    skipped_owners: list[SkippedOwnerRead] = Field(default_factory=list)
+
+
 class PaperTradingSessionRead(BaseModel):
     """A paper-trading session and its running totals."""
 
@@ -428,6 +500,8 @@ class PaperTradingSessionRead(BaseModel):
     current_value: float = 0.0
     realised_pnl: float = 0.0
     unrealised_pnl: float = 0.0
+    # The session's savings plan, or null when it has none.
+    savings_plan: SavingsPlanRead | None = None
 
     @model_validator(mode="after")
     def _populate_asset_types(self) -> PaperTradingSessionRead:
@@ -520,6 +594,8 @@ class AIDailyReconcileResponse(BaseModel):
 
     sessions_reconciled: int
     trades_reconciled: int
+    #: AI order-journal records booked into their portfolio by this pass.
+    orders_booked: int = 0
     #: Owners whose part of the job was not run (e.g. missing keys), with the reason.
     skipped_owners: list[SkippedOwnerRead] = Field(default_factory=list)
 
@@ -1124,6 +1200,12 @@ class AIPortfolioBuildRequest(BaseModel):
         "'weekly', or 'monthly' (frozen at build time). Defaults to daily. A value "
         "outside this set is rejected (422).",
     )
+    savings_plan: SavingsPlanInput | None = Field(
+        default=None,
+        description="Optional recurring contribution created with the session. Each "
+        "payment is added as cash and invested at the next scheduled rebalance. An "
+        "invalid plan rejects the build (422).",
+    )
 
     @field_validator("asset_types")
     @classmethod
@@ -1709,10 +1791,10 @@ class SystemStatusRead(BaseModel):
     backends: list[BackendStatusRead]
 
 
-# --- Broker-account admin -----------------------------------------------------
+# --- Brokerage account -------------------------------------------------------
 
 
-class AdminAccountFiguresRead(BaseModel):
+class AccountFiguresRead(BaseModel):
     """Live broker account balances."""
 
     model_config = ConfigDict(from_attributes=True)
@@ -1726,7 +1808,7 @@ class AdminAccountFiguresRead(BaseModel):
     cash_buying_power: float | None
 
 
-class AdminCashContributorRead(BaseModel):
+class AccountCashContributorRead(BaseModel):
     """One holder of cash Cadence considers committed."""
 
     model_config = ConfigDict(from_attributes=True)
@@ -1737,12 +1819,12 @@ class AdminCashContributorRead(BaseModel):
     amount: float
 
 
-class AdminCashCheckRead(BaseModel):
+class AccountCashCheckRead(BaseModel):
     """Committed cash vs the account's cash (``difference`` = account − committed)."""
 
     model_config = ConfigDict(from_attributes=True)
 
-    contributors: list[AdminCashContributorRead]
+    contributors: list[AccountCashContributorRead]
     committed_total: float
     #: Free cash: the reported cash minus short-sale proceeds.
     account_cash: float
@@ -1752,7 +1834,7 @@ class AdminCashCheckRead(BaseModel):
     short_proceeds: float
 
 
-class AdminOpenOrderRead(BaseModel):
+class AccountOpenOrderRead(BaseModel):
     """An open order in the broker account."""
 
     model_config = ConfigDict(from_attributes=True)
@@ -1766,7 +1848,40 @@ class AdminOpenOrderRead(BaseModel):
     submitted_at: datetime | None
 
 
-class AdminPositionRead(BaseModel):
+class LikelySourceRead(BaseModel):
+    """Where a discrepancy most likely comes from: an owner, correction, action or unexplained."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    kind: Literal[
+        "owner", "correction", "untracked", "corporate_action", "fee_residue", "unexplained"
+    ]
+    label: str
+    owner_kind: str | None = None
+    owner_id: uuid.UUID | None = None
+
+
+class AssignmentRead(BaseModel):
+    """A manual assignment of a discrepancy to an owner (an audit record only)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    symbol: str
+    kind: Literal["orphan", "shortfall", "short"]
+    quantity: float
+    owner_kind: Literal["ai_session", "bot", "external"]
+    owner_id: uuid.UUID | None
+    owner_label: str
+    note: str | None
+    created_by: str
+    created_at: datetime
+    closed_at: datetime | None
+    closed_reason: Literal["cleared", "superseded", "fixed", "resolved"] | None
+    changed: bool
+
+
+class AccountPositionRead(BaseModel):
     """Broker vs Cadence quantity for one symbol, with its orphan classification."""
 
     model_config = ConfigDict(from_attributes=True)
@@ -1784,9 +1899,40 @@ class AdminPositionRead(BaseModel):
     restore_quantity: float
     write_off_eligible: bool
     write_off_quantity: float
+    likely_source: LikelySourceRead | None = None
+    assignment: AssignmentRead | None = None
 
 
-class AdminUnresolvedOrderRead(BaseModel):
+class OrderEntryRead(BaseModel):
+    """One journaled order: quantities, fill, broker status, display state and drift."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    client_order_id: str
+    created_at: datetime
+    ticker: str
+    side: str
+    purpose: str
+    quantity: float
+    filled_quantity: float | None
+    booked_quantity: float | None
+    filled_price: float | None
+    broker_status: str | None
+    state: Literal["pending", "booked", "closed_out"]
+    drift: bool
+    owner_kind: str
+    owner_id: uuid.UUID | None
+    owner_label: str
+
+
+class OrderListResponse(BaseModel):
+    """One page of journaled orders plus the total matching count."""
+
+    items: list[OrderEntryRead]
+    total: int
+
+
+class AccountUnresolvedOrderRead(BaseModel):
     """A journaled order not yet booked or closed out."""
 
     model_config = ConfigDict(from_attributes=True)
@@ -1803,21 +1949,21 @@ class AdminUnresolvedOrderRead(BaseModel):
     created_at: datetime
 
 
-class AdminAccountRead(BaseModel):
-    """The Admin page payload; sections are empty when the broker is unavailable."""
+class AccountRead(BaseModel):
+    """The Account page payload; sections are empty when the broker is unavailable."""
 
     model_config = ConfigDict(from_attributes=True)
 
     broker_available: bool
     reason: str | None
-    account: AdminAccountFiguresRead | None
-    cash_check: AdminCashCheckRead | None
-    open_orders: list[AdminOpenOrderRead]
-    positions: list[AdminPositionRead]
-    unresolved_orders: list[AdminUnresolvedOrderRead]
+    account: AccountFiguresRead | None
+    cash_check: AccountCashCheckRead | None
+    open_orders: list[AccountOpenOrderRead]
+    positions: list[AccountPositionRead]
+    unresolved_orders: list[AccountUnresolvedOrderRead]
 
 
-class AdminFlattenRequest(BaseModel):
+class AccountFlattenRequest(BaseModel):
     """Which symbol to flatten or restore (``None`` = all). Quantities are never accepted."""
 
     model_config = ConfigDict(extra="forbid")
@@ -1825,7 +1971,64 @@ class AdminFlattenRequest(BaseModel):
     symbol: str | None = None
 
 
-class AdminFlattenOutcomeRead(BaseModel):
+class EvidenceRead(BaseModel):
+    """One attribution evidence item; ``effect`` is in broker-minus-Cadence units."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    kind: Literal[
+        "fill_drift",
+        "pending_order",
+        "correction",
+        "untracked_order",
+        "corporate_action",
+        "fee_residue",
+        "unexplained",
+    ]
+    at: datetime | None
+    description: str
+    effect: float
+    owner_kind: str | None
+    owner_id: uuid.UUID | None
+    owner_label: str | None
+    reference: str | None
+
+
+class AttributionRead(BaseModel):
+    """The evidence explaining one symbol's discrepancy and its likely source."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    symbol: str
+    status: Literal["orphan", "shortfall", "short"]
+    broker_quantity: float
+    cadence_quantity: float
+    discrepancy: float
+    evidence: list[EvidenceRead]
+    likely_source: LikelySourceRead | None
+    broker_evidence_available: bool
+
+
+class DiscrepancyRead(BaseModel):
+    """A symbol's attribution (``None`` when matched), open assignment and history."""
+
+    symbol: str
+    attribution: AttributionRead | None
+    assignment: AssignmentRead | None
+    history: list[AssignmentRead]
+
+
+class AssignmentCreate(BaseModel):
+    """Assign the symbol's current discrepancy; ``owner_id`` is ignored for ``external``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    owner_kind: Literal["ai_session", "bot", "external"]
+    owner_id: uuid.UUID | None = None
+    note: str | None = Field(default=None, max_length=500)
+
+
+class AccountFlattenOutcomeRead(BaseModel):
     """Per-symbol result of a flatten action."""
 
     model_config = ConfigDict(from_attributes=True)
@@ -1837,10 +2040,10 @@ class AdminFlattenOutcomeRead(BaseModel):
     reason: str | None
 
 
-class AdminFlattenResponse(BaseModel):
+class AccountFlattenResponse(BaseModel):
     """Outcomes of a flatten or restore action, one per targeted symbol."""
 
-    outcomes: list[AdminFlattenOutcomeRead]
+    outcomes: list[AccountFlattenOutcomeRead]
 
 
 class AdminSettingsRead(BaseModel):
@@ -1858,7 +2061,7 @@ class RecommenderModelUpdate(BaseModel):
     model: str = Field(..., description="A non-retired model id from the catalog")
 
 
-class AdminReconcileResponse(BaseModel):
+class AccountReconcileResponse(BaseModel):
     """Outcome of an on-demand order reconciliation pass."""
 
     model_config = ConfigDict(from_attributes=True)

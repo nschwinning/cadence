@@ -36,8 +36,10 @@ import {
 } from './SessionArchiveCard';
 import { SessionValueChart } from './SessionValueChart';
 import { SessionSectorPerformanceCard } from './SessionSectorPerformanceCard';
+import { SavingsPlanCard } from './SavingsPlanCard';
 import { ModelPicker, modelDisplayName } from '../../components/ModelPicker';
 import { Pagination } from '../../components/Pagination';
+import { OrdersPanel } from '../../components/orders/OrdersPanel';
 import { StatTile } from '../../components/dashboard/StatTile';
 import { formatCurrency, formatPercent, formatQuantity } from '../../lib/format';
 import type {
@@ -1467,17 +1469,21 @@ export function PaperTradingSessionPage() {
   // Reconcile broker order statuses on mount and poll until all fills settle;
   // the hook invalidates the trades/positions/chart queries as statuses change.
   useSessionOrderSync(id);
+  const canTrade = useHasRole('trader');
+  const isOwn = useIsOwn(session?.owner_user_id);
 
   return (
     <section className="flex flex-col gap-6">
       <BackLink />
       <SessionHeader session={session} sessionId={id} />
+      {session && <SavingsPlanCard session={session} canAct={canTrade && isOwn} />}
       <KpiRow sessionId={id} />
       <SessionValueChart sessionId={id} />
       <SessionSectorPerformanceCard sessionId={id} />
       <PortfolioDefinition portfolioId={session?.portfolio_id} />
       <EventsPanel sessionId={id} />
       <TradesPanel sessionId={id} />
+      <OrdersPanel owner="ai_session" ownerId={id} />
       <PositionsPanel sessionId={id} />
       <RunsPanel sessionId={id} />
     </section>

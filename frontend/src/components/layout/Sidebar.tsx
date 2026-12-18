@@ -9,6 +9,7 @@ import { OrchestratorIcon } from '../icons/OrchestratorIcon';
 import { RunsIcon } from '../icons/RunsIcon';
 import { TechnicalIndicatorsIcon } from '../icons/TechnicalIndicatorsIcon';
 import { SystemIcon } from '../icons/SystemIcon';
+import { AccountIcon } from '../icons/AccountIcon';
 import { AdminIcon } from '../icons/AdminIcon';
 import { KeyIcon } from '../icons/KeyIcon';
 import type { Role } from '../../auth/roles';
@@ -53,6 +54,7 @@ const NAV_ITEMS: NavItem[] = [
     icon: <TechnicalIndicatorsIcon className="h-5 w-5" />,
   },
   { to: '/system', label: 'System', icon: <SystemIcon className="h-5 w-5" /> },
+  { to: '/account', label: 'Account', icon: <AccountIcon className="h-5 w-5" /> },
   { to: '/admin', label: 'Admin', icon: <AdminIcon className="h-5 w-5" />, role: 'admin' },
   { to: '/settings', label: 'Settings', icon: <KeyIcon className="h-5 w-5" /> },
 ];

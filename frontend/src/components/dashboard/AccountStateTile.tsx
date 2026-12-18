@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { useAdminAccount } from '../../api/admin';
+import { useAccount } from '../../api/account';
 import { formatCurrency } from '../../lib/format';
 
 const CARD_CLASS = 'h-full rounded-lg border border-slate-200 bg-white shadow-sm';
@@ -20,10 +20,10 @@ export const LOW_CAPITAL_THRESHOLD_USD = 1_000;
  * red when nothing is left or buying power is gone, and red when the account holds
  * short positions.
  * Account-wide: independent of the dashboard range and the equity-chart selection.
- * Reuses the Admin page's account query (polled every minute).
+ * Reuses the Account page's account query (polled every minute).
  */
 export function AccountStateTile() {
-  const { data, isPending, isError } = useAdminAccount();
+  const { data, isPending, isError } = useAccount();
 
   if (isPending) {
     return (
@@ -79,10 +79,10 @@ export function AccountStateTile() {
           </p>
         </div>
         <Link
-          to="/admin"
+          to="/account"
           className="shrink-0 text-sm font-medium text-emerald-700 hover:text-emerald-800 hover:underline"
         >
-          Admin →
+          Account →
         </Link>
       </div>
 
@@ -109,7 +109,7 @@ export function AccountStateTile() {
             <p role="alert" className="rounded border border-red-300 bg-red-50 p-2 text-red-800">
               {shorts.length} short {shorts.length === 1 ? 'position' : 'positions'} worth{' '}
               {formatCurrency(check.short_proceeds)} in the account. Cadence never goes short —
-              restore them on the Admin page.
+              restore them on the Account page.
             </p>
           )}
         </div>

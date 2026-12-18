@@ -25,13 +25,14 @@ from cadence.ai_portfolio._helpers import (
     _order_action,
 )
 from cadence.ai_portfolio.constants import AI_STRATEGY_KEY
-from cadence.ai_portfolio.executor import AIPortfolioExecutor
+from cadence.ai_portfolio.executor import AIPortfolioExecutor, booking_quantity
 from cadence.ai_portfolio.notifications import _notify_safely, _stop_loss_message
 from cadence.assets import service as assets_service
 from cadence.broker.base import Broker
 from cadence.broker.models import AssetClass, Position
 from cadence.config import settings
 from cadence.notify.base import Notifier
+from cadence.orders import journal
 from cadence.orders.models import OrderOwnerKind
 from cadence.orders.reconcile import reconcile_orders
 from cadence.paper_trading import service as paper_service
@@ -226,7 +227,9 @@ def _stop_out_position(
     ``stop_loss`` trade (no AI-event reference), a closed position with realized P&L
     (the asset-class-aware transaction fee is charged at ``record_trade``), a
     ``stop_loss`` session run, and a cooldown quarantine, and fires a best-effort
-    notification.
+    notification. A sell that is sent but not filled within the fill wait is left to
+    the journal reconciler (no booking here), and a position with an unresolved order
+    is skipped so a pending exit is never sent twice.
     Returns the outcome, or ``None`` when the sell did not execute.
     """
     t0 = time.monotonic()
@@ -239,6 +242,18 @@ def _stop_out_position(
     reconcile_orders(
         session, broker, owner_kind=OrderOwnerKind.AI_SESSION, owner_id=session_row.id
     )
+    if journal.has_unresolved(
+        session,
+        owner_kind=OrderOwnerKind.AI_SESSION,
+        owner_id=session_row.id,
+        ticker=entry.ticker,
+    ):
+        logger.info(
+            "stop-loss: %s (session %s) still has an open order; skipping",
+            entry.ticker,
+            session_row.id,
+        )
+        return None
     executor = AIPortfolioExecutor(
         broker,
         session_row.allocated_capital,
@@ -260,21 +275,27 @@ def _stop_out_position(
 
     fill_price = result.filled_price or result.price or 0.0
     now = datetime.now(tz=UTC)
-    realized_pnl = paper_service.book_fill(
-        session,
-        session_id=session_row.id,
-        ticker=result.ticker,
-        side=_order_action(result.side),
-        quantity=result.shares,
-        price=result.price or 0.0,
-        filled_price=result.filled_price,
-        signal_type=STOP_LOSS_SIGNAL_TYPE,
-        asset_class=cls,
-        order_id=result.order_id,
-        order_status=result.order_status,
-        client_order_id=result.client_order_id,
-        now=now,
-    )
+    booked_qty = booking_quantity(result)
+    realized_pnl = 0.0
+    if booked_qty is not None:
+        realized_pnl = paper_service.book_fill(
+            session,
+            session_id=session_row.id,
+            ticker=result.ticker,
+            side=_order_action(result.side),
+            quantity=booked_qty,
+            price=fill_price,
+            filled_price=result.filled_price,
+            signal_type=STOP_LOSS_SIGNAL_TYPE,
+            asset_class=cls,
+            order_id=result.order_id,
+            order_status=result.order_status,
+            client_order_id=result.client_order_id,
+            now=now,
+        )
+    # An unfilled sell is booked (with its P&L) by the journal reconciler; the run and
+    # quarantine are still recorded so the cooldown holds from the moment it was sent.
+    pending = booked_qty is None
 
     paper_service.record_session_run(
         session,
@@ -303,7 +324,8 @@ def _stop_out_position(
     )
 
     logger.info(
-        "stop-loss: exited %s %s @ ~$%.2f (session %s)",
+        "stop-loss: %s %s %s @ ~$%.2f (session %s)",
+        "sent (awaiting fill)" if pending else "exited",
         result.shares,
         result.ticker,
         fill_price,
@@ -319,14 +341,19 @@ def _stop_out_position(
             notifier,
             title=f"Cadence: {label} stop-loss",
             message=_stop_loss_message(
-                label, result.ticker, result.shares, fill_price, realized_pnl
+                label,
+                result.ticker,
+                result.shares,
+                fill_price,
+                realized_pnl,
+                pending=pending,
             ),
         )
 
     return StopLossOutcome(
         session_id=session_row.id,
         ticker=result.ticker,
-        quantity=result.shares,
+        quantity=booked_qty or 0.0,
         exit_price=fill_price,
         realized_pnl=realized_pnl,
     )

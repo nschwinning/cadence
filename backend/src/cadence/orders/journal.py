@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import ColumnElement, and_, func, select, update
 from sqlalchemy.orm import Session
 
 from cadence import database
@@ -23,6 +23,7 @@ from cadence.accounts.models import LEGACY_OWNER_ID
 from cadence.broker.models import Order
 from cadence.broker.symbols import symbol_key
 from cadence.orders.models import (
+    FINAL_BROKER_STATUSES,
     UNRESOLVED_STATES,
     BrokerOrder,
     JournalState,
@@ -165,7 +166,10 @@ def record_submitted(
             filled_price=order.filled_price,
         )
     if resolved and error is None:
-        values.update(state=JournalState.RESOLVED.value, booked_at=_now())
+        # Administrator orders: nothing is booked into any ledger.
+        values.update(state=JournalState.RESOLVED.value, booked_at=_now(), booked_quantity=0.0)
+        if order is not None and order.status.value in FINAL_BROKER_STATUSES:
+            values["settled_at"] = values["booked_at"]
     if expire_lease:
         values["lease_until"] = _now()
     if close:
@@ -179,29 +183,78 @@ def record_submitted(
         )
 
 
-def mark_booked(db: Session, client_order_id: str) -> None:
+def mark_booked(
+    db: Session,
+    client_order_id: str,
+    *,
+    booked_quantity: float,
+    broker_status: str | None,
+) -> None:
     """Mark an order booked in the caller's unit of work (alongside its ledger writes).
+
+    Records ``booked_quantity`` — what the owner booked into its ledger — so it can be
+    compared with the broker's final fill. When ``broker_status`` is already final the
+    row is settled at once; otherwise the settle pass finishes it later.
 
     Raises :class:`AlreadyBookedError` when the row was already booked or closed out —
     e.g. reconciliation got there first — so the caller does not book it twice.
     """
+    now = _now()
+    values: dict[str, Any] = {
+        "booked_at": now,
+        "booked_quantity": booked_quantity,
+        "state": JournalState.RESOLVED.value,
+    }
+    if broker_status in FINAL_BROKER_STATUSES:
+        values["settled_at"] = now
     result = db.execute(
         update(BrokerOrder)
         .where(BrokerOrder.client_order_id == client_order_id)
         .where(BrokerOrder.booked_at.is_(None))
         .where(BrokerOrder.state.in_(UNRESOLVED_STATES))
-        .values(booked_at=_now(), state=JournalState.RESOLVED.value)
+        .values(**values)
         .execution_options(synchronize_session=False)
     )
     if result.rowcount == 0:  # type: ignore[attr-defined]
         raise AlreadyBookedError(client_order_id)
 
 
-def has_unresolved(
-    db: Session, *, owner_kind: OrderOwnerKind, owner_id: uuid.UUID, ticker: str
-) -> bool:
-    """Whether the owner still has an unbooked, unresolved order for ``ticker``."""
-    key = symbol_key(ticker)
+def drift_tolerance(quantity: Any) -> Any:
+    """How far booked and filled quantity may differ before it counts as fill drift."""
+    return func.greatest(1e-6, 1e-4 * quantity)
+
+
+def order_drift_expr() -> ColumnElement[bool]:
+    """SQL condition: a settled ledger order whose booked quantity differs from its fill.
+
+    Administrator orders have no ledger, and rows booked before booked quantities were
+    recorded (``NULL``) are unknown — neither ever counts as drift.
+    """
+    return and_(
+        BrokerOrder.owner_kind != OrderOwnerKind.ADMIN.value,
+        BrokerOrder.settled_at.is_not(None),
+        BrokerOrder.booked_quantity.is_not(None),
+        func.abs(func.coalesce(BrokerOrder.filled_quantity, 0.0) - BrokerOrder.booked_quantity)
+        > drift_tolerance(BrokerOrder.quantity),
+    )
+
+
+def has_drift(row: BrokerOrder) -> bool:
+    """Python twin of :func:`order_drift_expr` for one loaded row."""
+    if (
+        row.owner_kind == OrderOwnerKind.ADMIN.value
+        or row.settled_at is None
+        or row.booked_quantity is None
+    ):
+        return False
+    tolerance = max(1e-6, 1e-4 * row.quantity)
+    return abs((row.filled_quantity or 0.0) - row.booked_quantity) > tolerance
+
+
+def unresolved_tickers(
+    db: Session, *, owner_kind: OrderOwnerKind, owner_id: uuid.UUID
+) -> set[str]:
+    """Symbol keys of the tickers the owner still has unbooked, unresolved orders for."""
     rows = db.execute(
         select(BrokerOrder.ticker)
         .where(BrokerOrder.owner_kind == owner_kind.value)
@@ -209,7 +262,16 @@ def has_unresolved(
         .where(BrokerOrder.booked_at.is_(None))
         .where(BrokerOrder.state.in_(UNRESOLVED_STATES))
     ).scalars()
-    return any(symbol_key(t) == key for t in rows)
+    return {symbol_key(t) for t in rows}
+
+
+def has_unresolved(
+    db: Session, *, owner_kind: OrderOwnerKind, owner_id: uuid.UUID, ticker: str
+) -> bool:
+    """Whether the owner still has an unbooked, unresolved order for ``ticker``."""
+    return symbol_key(ticker) in unresolved_tickers(
+        db, owner_kind=owner_kind, owner_id=owner_id
+    )
 
 
 def list_unresolved(db: Session) -> list[BrokerOrder]:
