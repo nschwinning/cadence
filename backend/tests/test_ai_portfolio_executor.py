@@ -1421,3 +1421,77 @@ def test_execute_close_refreshes_its_sells(monkeypatch) -> None:
     assert result.executed is True
     assert result.order_status == OrderStatus.FILLED
     assert result.filled_price == 50.0
+
+
+# --------------------------------------------------------------------------- #
+# Declared cash
+# --------------------------------------------------------------------------- #
+
+
+def _shares(results: list) -> dict[str, float]:
+    return {r.ticker: r.shares for r in results if r.executed}
+
+
+def test_rebalance_declared_cash_holds_the_rest_uninvested() -> None:
+    broker = _QuoteControlBroker(prices={"AAPL": 100.0, "MSFT": 100.0})
+    executor = AIPortfolioExecutor(broker, allocated_capital=10_000.0)
+
+    results = executor.execute_rebalance(
+        targets=[_target("AAPL", 0.5), _target("MSFT", 0.3)],
+        current_positions={},
+        cash_fraction=0.2,
+    )
+
+    assert _shares(results) == {"AAPL": 50, "MSFT": 30}
+
+
+def test_rebalance_without_declared_cash_stays_fully_invested() -> None:
+    broker = _QuoteControlBroker(prices={"AAPL": 100.0, "MSFT": 100.0})
+    executor = AIPortfolioExecutor(broker, allocated_capital=10_000.0)
+
+    results = executor.execute_rebalance(
+        targets=[_target("AAPL", 0.5), _target("MSFT", 0.3)],
+        current_positions={},
+    )
+
+    # 0.5 / 0.8 and 0.3 / 0.8 of $10k, exactly as before declared cash existed.
+    assert _shares(results) == {"AAPL": 62, "MSFT": 37}
+
+
+@pytest.mark.parametrize(
+    ("cash_fraction", "expected_shares"), [(0.3, 70), (0.02, 95)]
+)
+def test_rebalance_declared_cash_combines_with_max_invested(
+    cash_fraction: float, expected_shares: int
+) -> None:
+    broker = _QuoteControlBroker(prices={"AAPL": 100.0})
+    executor = AIPortfolioExecutor(broker, allocated_capital=10_000.0)
+    caps = GuardrailCaps(max_per_asset=1.0, max_per_class=1.0, max_invested=0.95)
+
+    results = executor.execute_rebalance(
+        targets=[_target("AAPL", 1.0)],
+        current_positions={},
+        asset_classes={"AAPL": AssetClass.EQUITY},
+        caps=caps,
+        cash_fraction=cash_fraction,
+    )
+
+    assert _shares(results) == {"AAPL": expected_shares}
+
+
+def test_rebalance_full_declared_cash_sells_everything() -> None:
+    broker = _QuoteControlBroker(prices={"AAPL": 100.0, "MSFT": 100.0})
+    broker.buy("AAPL", 40)
+    broker.buy("MSFT", 20)
+    positions = {p.symbol: p for p in broker.get_positions()}
+    executor = AIPortfolioExecutor(broker, allocated_capital=10_000.0)
+
+    results = executor.execute_rebalance(
+        targets=[_target("AAPL", 0.6)],
+        current_positions=positions,
+        cash_fraction=1.0,
+    )
+
+    executed = [r for r in results if r.executed]
+    assert {r.ticker for r in executed} == {"AAPL", "MSFT"}
+    assert all(r.side == "sell" for r in executed)

@@ -18,7 +18,12 @@ from cadence.assets.models import Asset
 from cadence.broker.models import OrderSide
 from cadence.config import settings
 from cadence.strategy_bots.market_data import StubMarketData
-from cadence.strategy_bots.models import BotTrade, BotValuePoint, BotValueSnapshot
+from cadence.strategy_bots.models import (
+    BotPosition,
+    BotTrade,
+    BotValuePoint,
+    BotValueSnapshot,
+)
 
 
 @pytest.fixture
@@ -92,6 +97,32 @@ def test_create_bot_session(client: TestClient, eligible_asset: Asset) -> None:
     assert body["sizing_method"] == "atr_risk"
     assert body["status"] == "active"
     assert body["strategy_key"] == "ma_crossover"
+
+
+def test_session_positions_expose_exit_blocked_at(
+    client: TestClient, db_session: Session, eligible_asset: Asset
+) -> None:
+    created = client.post("/api/v1/bots/sessions", json=_create_payload()).json()
+    blocked_at = datetime(2026, 12, 18, 15, 0, tzinfo=UTC)
+    db_session.add(
+        BotPosition(
+            bot_session_id=uuid.UUID(created["id"]),
+            asset_id=eligible_asset.id,
+            ticker="AAPL",
+            alpaca_symbol="AAPL",
+            quantity=10,
+            avg_price=100.0,
+            opened_at=blocked_at,
+            exit_blocked_at=blocked_at,
+        )
+    )
+    db_session.flush()
+    db_session.expire_all()
+
+    detail = client.get(f"/api/v1/bots/sessions/{created['id']}").json()
+
+    [position] = detail["positions"]
+    assert datetime.fromisoformat(position["exit_blocked_at"]) == blocked_at
 
 
 def test_create_bot_session_whole_universe(

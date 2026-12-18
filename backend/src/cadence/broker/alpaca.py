@@ -36,7 +36,7 @@ from cadence.broker.models import (
     Quote,
     TimeInForce,
 )
-from cadence.broker.symbols import to_alpaca_symbol, to_canonical_symbol
+from cadence.broker.symbols import symbol_key, to_alpaca_symbol, to_canonical_symbol
 from cadence.config import settings
 
 logger = logging.getLogger(__name__)
@@ -262,9 +262,17 @@ class AlpacaBroker:
         return [self._parse_position(pos) for pos in positions_data]
 
     def get_position(self, symbol: str) -> Position | None:
-        """Get the position for a single symbol, or ``None`` if flat."""
+        """Get the position for a single symbol, or ``None`` if flat.
+
+        The canonical ``symbol`` is translated to Alpaca's form (``BRK-B`` ->
+        ``BRK.B``; crypto pairs are addressed without a separator).
+        """
+        if _is_crypto_symbol(symbol):
+            broker_symbol = symbol_key(symbol)
+        else:
+            broker_symbol = to_alpaca_symbol(symbol, AssetClass.EQUITY)
         try:
-            pos = self._request("GET", f"/v2/positions/{symbol}")
+            pos = self._request("GET", f"/v2/positions/{broker_symbol}")
         except OrderError:
             return None
         if not pos:
@@ -498,10 +506,11 @@ class AlpacaBroker:
         """
         if asset_class == AssetClass.CRYPTO:
             return self._get_crypto_quote(symbol)
+        alpaca_symbol = to_alpaca_symbol(symbol, AssetClass.EQUITY)
         try:
             result = self._request(
                 "GET",
-                f"/v2/stocks/{symbol}/quotes/latest",
+                f"/v2/stocks/{alpaca_symbol}/quotes/latest",
                 base_url=DATA_BASE_URL,
             )
             quote_data = (result or {}).get("quote", {})
@@ -516,7 +525,7 @@ class AlpacaBroker:
             try:
                 result = self._request(
                     "GET",
-                    f"/v2/stocks/{symbol}/trades/latest",
+                    f"/v2/stocks/{alpaca_symbol}/trades/latest",
                     base_url=DATA_BASE_URL,
                 )
                 trade_data = (result or {}).get("trade", {})
@@ -609,19 +618,23 @@ class AlpacaBroker:
         """Fetch a batch of equity quotes in one multi-symbol request."""
         if not symbols:
             return {}
+        # Alpaca keys the response by its own form (``BRK.B``); map it back.
+        alpaca_by_canonical = {
+            symbol: to_alpaca_symbol(symbol, AssetClass.EQUITY) for symbol in symbols
+        }
         try:
             result = self._request(
                 "GET",
                 "/v2/stocks/quotes/latest",
-                params={"symbols": ",".join(symbols)},
+                params={"symbols": ",".join(alpaca_by_canonical.values())},
                 base_url=DATA_BASE_URL,
             )
         except (BrokerError, ValueError, KeyError, TypeError):
             return {}
         raw = (result or {}).get("quotes", {}) or {}
         quotes: dict[str, Quote] = {}
-        for symbol in symbols:
-            quote_data = raw.get(symbol)
+        for symbol, alpaca_symbol in alpaca_by_canonical.items():
+            quote_data = raw.get(alpaca_symbol)
             if not quote_data:
                 continue
             quotes[symbol] = Quote(

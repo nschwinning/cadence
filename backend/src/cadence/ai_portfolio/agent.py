@@ -94,7 +94,17 @@ class AIRebalanceResult(BaseModel):
         default_factory=list,
         description=(
             "Desired end-state target weights. Tickers absent (or at ~0 weight) "
-            "are to be exited. Weights should sum to approximately 1.0."
+            "are to be exited. Target weights plus cash_pct should sum to "
+            "approximately 1.0. Never express cash as a ticker."
+        ),
+    )
+    cash_pct: float = Field(
+        default=0.0,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Fraction of the portfolio deliberately held as cash (0.0-1.0). "
+            "0 means fully invested."
         ),
     )
     portfolio_health: str = Field(
@@ -120,18 +130,23 @@ class GuardrailInstruction:
     """
 
     max_per_asset: float
-    max_per_class: float
+    max_per_class: float | None
     min_positions: int
     max_invested: float
 
 
 def _guardrails_block(guardrails: GuardrailInstruction) -> str:
     """Render the advisory guardrail caps appended to a build/rebalance prompt."""
+    class_line = (
+        f"- Maximum per asset class: {guardrails.max_per_class:.0%} of capital\n"
+        if guardrails.max_per_class is not None
+        else ""
+    )
     return (
         "\nRisk guardrails (plan within these; they are enforced deterministically "
         "after you respond):\n"
         f"- Maximum per single asset: {guardrails.max_per_asset:.0%} of capital\n"
-        f"- Maximum per asset class: {guardrails.max_per_class:.0%} of capital\n"
+        f"{class_line}"
         f"- Minimum number of positions: {guardrails.min_positions}\n"
         "- Maximum invested (remainder held as cash): "
         f"{guardrails.max_invested:.0%} of capital\n"
@@ -258,6 +273,21 @@ def _run_context_block(run_date: date) -> str:
     )
 
 
+def _cash_block() -> str:
+    """How to hold cash, appended to every run whatever the frozen prompt version.
+
+    Overrides any older prompt wording that says the weights must sum to 1.
+    """
+    return (
+        "\n## Holding cash\n"
+        "You may deliberately hold part of the portfolio in cash by setting "
+        "`cash_pct` (0.0-1.0) in your answer. Your target allocations plus `cash_pct` "
+        "together sum to approximately 1.0; leave `cash_pct` at 0 to stay fully "
+        "invested. Never express cash as a ticker (such as CASH or USD): a ticker is "
+        "always bought as a real security.\n"
+    )
+
+
 def _build_rebalance_input(
     input_template: str,
     holdings: list[dict[str, Any]],
@@ -289,6 +319,7 @@ def _build_rebalance_input(
         summary = _summarize_recent_outcomes(recent_outcomes)
         if summary:
             rendered = f"{rendered}\n{_recent_outcomes_block(summary)}"
+    rendered = f"{rendered}\n{_cash_block()}"
     if run_date is not None:
         rendered = f"{rendered}\n{_run_context_block(run_date)}"
     return rendered

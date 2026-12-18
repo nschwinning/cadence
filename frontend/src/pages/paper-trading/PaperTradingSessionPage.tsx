@@ -121,6 +121,15 @@ function pct(value: number | null | undefined): string {
   return value == null ? '—' : `${(value * 100).toFixed(0)}%`;
 }
 
+/** The per-class cap only applies to a two-class (both) scope. */
+function classCapLabel(
+  assetTypes: string,
+  cap: number | null | undefined,
+): string {
+  if (assetTypes !== 'both') return 'Not applicable';
+  return cap == null ? 'None' : pct(cap);
+}
+
 /** Human label for a rebalance cadence; defaults to Daily when unrecorded. */
 function cadenceLabel(value: string | null | undefined): string {
   switch (value) {
@@ -755,7 +764,10 @@ function SessionHeader({
             {session.risk_guardrails_enabled ? (
               <ul className="space-y-0.5">
                 <li>Max/asset: {pct(session.max_allocation_pct)}</li>
-                <li>Max/class: {pct(session.max_asset_class_pct)}</li>
+                <li>
+                  Max/class:{' '}
+                  {classCapLabel(session.asset_types, session.max_asset_class_pct)}
+                </li>
                 <li>
                   Min positions:{' '}
                   {session.min_positions == null ? '—' : session.min_positions}

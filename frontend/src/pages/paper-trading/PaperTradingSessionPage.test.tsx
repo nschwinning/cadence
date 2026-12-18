@@ -735,40 +735,49 @@ describe('PaperTradingSessionPage', () => {
     expect(screen.getAllByText('Off')).toHaveLength(8);
   });
 
-  it('shows the risk-guardrail configuration when the session opted in', async () => {
-    const withGuardrails: PaperTradingSession = {
-      ...session,
-      risk_guardrails_enabled: true,
-      max_allocation_pct: 0.25,
-      max_asset_class_pct: 0.6,
-      min_positions: 5,
-      max_invested_pct: 0.95,
-    };
-    mockedGet.mockImplementation((url: string) => {
-      if (url.endsWith('/paper-trading/sessions')) {
-        return Promise.resolve({ data: { items: [withGuardrails], total: 1 } });
-      }
-      if (url.endsWith('/kpis')) {
-        return Promise.resolve({ data: KPIS });
-      }
-      if (url.endsWith('/sector-performance')) {
-        return Promise.resolve({ data: { by_sector: [], by_category: [] } });
-      }
-      if (url.includes('/ai-portfolio/sessions/') && url.endsWith('/events')) {
+  it.each([
+    { assetTypes: 'both', classCap: 0.6, expected: 'Max/class: 60%' },
+    { assetTypes: 'stocks', classCap: 0.6, expected: 'Max/class: Not applicable' },
+    { assetTypes: 'crypto', classCap: null, expected: 'Max/class: Not applicable' },
+    { assetTypes: 'both', classCap: null, expected: 'Max/class: None' },
+  ] as const)(
+    'shows the risk-guardrail configuration ($assetTypes, class cap $classCap)',
+    async ({ assetTypes, classCap, expected }) => {
+      const withGuardrails: PaperTradingSession = {
+        ...session,
+        asset_types: assetTypes,
+        risk_guardrails_enabled: true,
+        max_allocation_pct: 0.25,
+        max_asset_class_pct: classCap,
+        min_positions: 5,
+        max_invested_pct: 0.95,
+      };
+      mockedGet.mockImplementation((url: string) => {
+        if (url.endsWith('/paper-trading/sessions')) {
+          return Promise.resolve({ data: { items: [withGuardrails], total: 1 } });
+        }
+        if (url.endsWith('/kpis')) {
+          return Promise.resolve({ data: KPIS });
+        }
+        if (url.endsWith('/sector-performance')) {
+          return Promise.resolve({ data: { by_sector: [], by_category: [] } });
+        }
+        if (url.includes('/ai-portfolio/sessions/') && url.endsWith('/events')) {
+          return Promise.resolve({ data: { items: [], total: 0 } });
+        }
         return Promise.resolve({ data: { items: [], total: 0 } });
-      }
-      return Promise.resolve({ data: { items: [], total: 0 } });
-    });
+      });
 
-    renderPage(<PaperTradingSessionPage />);
-    await screen.findByRole('heading', { name: 'Aggressive Jolly Wozniak' });
+      renderPage(<PaperTradingSessionPage />);
+      await screen.findByRole('heading', { name: 'Aggressive Jolly Wozniak' });
 
-    expect(screen.getByText('Risk guardrails')).toBeInTheDocument();
-    expect(screen.getByText('Max/asset: 25%')).toBeInTheDocument();
-    expect(screen.getByText('Max/class: 60%')).toBeInTheDocument();
-    expect(screen.getByText('Min positions: 5')).toBeInTheDocument();
-    expect(screen.getByText('Max invested: 95%')).toBeInTheDocument();
-  });
+      expect(screen.getByText('Risk guardrails')).toBeInTheDocument();
+      expect(screen.getByText('Max/asset: 25%')).toBeInTheDocument();
+      expect(screen.getByText(expected)).toBeInTheDocument();
+      expect(screen.getByText('Min positions: 5')).toBeInTheDocument();
+      expect(screen.getByText('Max invested: 95%')).toBeInTheDocument();
+    },
+  );
 
   it('shows the risk-guardrail config as Off when the session did not opt in', async () => {
     installGet(() => 'running');

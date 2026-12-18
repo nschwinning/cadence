@@ -422,6 +422,58 @@ def test_build_persists_guardrail_opt_in_via_api(
     assert session.max_invested_pct == 0.85
 
 
+@pytest.mark.parametrize("asset_types", ["stocks", "crypto"])
+def test_build_request_single_class_scope_has_no_class_cap(asset_types: str) -> None:
+    from cadence.api.schemas import AIPortfolioBuildRequest
+
+    req = AIPortfolioBuildRequest(
+        allocated_capital=100_000,
+        risk_guardrails_enabled=True,
+        asset_types=asset_types,
+        max_asset_class_pct=0.5,
+    )
+    assert req.max_asset_class_pct is None
+    assert req.max_allocation_pct == settings.GUARDRAIL_DEFAULT_MAX_ASSET_PCT
+
+
+def test_build_request_both_scope_gets_default_class_cap() -> None:
+    from cadence.api.schemas import AIPortfolioBuildRequest
+
+    req = AIPortfolioBuildRequest(
+        allocated_capital=100_000, risk_guardrails_enabled=True, asset_types="both"
+    )
+    assert req.max_asset_class_pct == settings.GUARDRAIL_DEFAULT_MAX_ASSET_CLASS_PCT
+
+
+def test_stocks_only_build_persists_no_class_cap_via_api(
+    client: TestClient, db_session: Session
+) -> None:
+    executor = ManualExecutor(run_immediately=True)
+    _seed_universe(db_session, _provider())
+    _wire(db_session, executor)
+
+    resp = client.post(
+        "/api/v1/ai-portfolio/build",
+        json={
+            "allocated_capital": 100000,
+            "asset_types": "stocks",
+            "risk_guardrails_enabled": True,
+            "max_asset_class_pct": 0.5,
+        },
+    )
+    assert resp.status_code == 202
+    executor.run_pending()
+    event_id = resp.json()["event_id"]
+    session_id = client.get(
+        f"/api/v1/ai-portfolio/build/status/{event_id}"
+    ).json()["session_id"]
+
+    session = paper_service.get_session(db_session, uuid.UUID(session_id))
+    assert session.risk_guardrails_enabled is True
+    assert session.max_asset_class_pct is None
+    assert session.max_invested_pct == settings.GUARDRAIL_DEFAULT_MAX_INVESTED_PCT
+
+
 def test_build_rejects_out_of_catalog_model(
     client: TestClient, db_session: Session
 ) -> None:

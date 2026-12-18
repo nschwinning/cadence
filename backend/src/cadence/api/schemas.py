@@ -1259,6 +1259,9 @@ class AIPortfolioBuildRequest(BaseModel):
                 self.min_positions = settings.GUARDRAIL_DEFAULT_MIN_POSITIONS
             if self.max_invested_pct is None:
                 self.max_invested_pct = settings.GUARDRAIL_DEFAULT_MAX_INVESTED_PCT
+            if self.asset_types != AssetScope.BOTH.value:
+                # A single-class portfolio has nothing to cap per class.
+                self.max_asset_class_pct = None
         else:
             self.max_allocation_pct = None
             self.max_asset_class_pct = None
@@ -2156,6 +2159,8 @@ class BotPositionRead(BaseModel):
     quantity: float
     avg_price: float
     opened_at: datetime
+    # Set when an exit was refused because the account holds less; None otherwise.
+    exit_blocked_at: datetime | None = None
 
 
 class BotSessionRead(BaseModel):

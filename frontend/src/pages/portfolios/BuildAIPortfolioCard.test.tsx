@@ -537,6 +537,41 @@ describe('BuildAIPortfolioCard', () => {
     );
   });
 
+  it('hides the class cap and sends null for a stocks-only scope', async () => {
+    mockedPost.mockResolvedValue({ data: { event_id: 'evt-1', status: 'queued' } });
+    mockedGet.mockImplementation(routeGet(() => 'running'));
+    const user = userEvent.setup();
+
+    renderWithClient(<BuildAIPortfolioCard />);
+
+    await user.click(
+      screen.getByRole('checkbox', { name: /Enable risk guardrails/i }),
+    );
+    // An invalid class cap entered under "both" must not block a stocks-only build.
+    const maxClass = screen.getByLabelText('Max per asset class (%)');
+    await user.clear(maxClass);
+    await user.selectOptions(screen.getByLabelText('Asset types'), 'stocks');
+
+    expect(
+      screen.queryByLabelText('Max per asset class (%)'),
+    ).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Max per asset (%)')).toBeInTheDocument();
+
+    await chooseCadence(user);
+    await user.click(screen.getByRole('button', { name: 'Build portfolio' }));
+
+    expect(mockedPost).toHaveBeenCalledWith(
+      '/api/v1/ai-portfolio/build',
+      expect.objectContaining({
+        asset_types: 'stocks',
+        risk_guardrails_enabled: true,
+        max_allocation_pct: 0.25,
+        max_asset_class_pct: null,
+        max_invested_pct: 0.95,
+      }),
+    );
+  });
+
   it('sends the guardrails disabled when the toggle is left off', async () => {
     mockedPost.mockResolvedValue({ data: { event_id: 'evt-1', status: 'queued' } });
     mockedGet.mockImplementation(routeGet(() => 'running'));

@@ -578,6 +578,49 @@ describe('BotSessionPage', () => {
     expect(within(table).getByText('$190.00')).toBeInTheDocument();
   });
 
+  it('flags only the exit-blocked position with a badge and Account hint', async () => {
+    const blocked: BotSession = {
+      ...bot,
+      positions: [
+        { ...bot.positions[0], exit_blocked_at: '2026-12-18T15:00:00Z' },
+        {
+          asset_id: 2,
+          ticker: 'MSFT',
+          alpaca_symbol: 'MSFT',
+          quantity: 10,
+          avg_price: 300,
+          opened_at: '2026-10-03T13:35:00Z',
+          exit_blocked_at: null,
+        },
+      ],
+    };
+    mockedGet.mockImplementation(routeGet({ session: blocked }));
+
+    renderDetail(<BotSessionPage />);
+
+    const table = (await screen.findByText('Avg price')).closest(
+      'table',
+    ) as HTMLElement;
+    const badges = within(table).getAllByTestId('exit-blocked-badge');
+    expect(badges).toHaveLength(1);
+    const aaplRow = within(table).getByText('AAPL').closest('tr') as HTMLElement;
+    expect(within(aaplRow).getByText('Exit blocked')).toBeInTheDocument();
+    expect(
+      within(aaplRow).getByRole('link', { name: 'Account page' }),
+    ).toHaveAttribute('href', '/account');
+    const msftRow = within(table).getByText('MSFT').closest('tr') as HTMLElement;
+    expect(within(msftRow).queryByText('Exit blocked')).not.toBeInTheDocument();
+  });
+
+  it('shows no exit-blocked badge when no position is blocked', async () => {
+    mockedGet.mockImplementation(routeGet({ session: bot }));
+
+    renderDetail(<BotSessionPage />);
+
+    await screen.findByText('Avg price');
+    expect(screen.queryByTestId('exit-blocked-badge')).not.toBeInTheDocument();
+  });
+
   it('offers Archive instead of Stop for a stopped bot', async () => {
     mockedGet.mockImplementation(
       routeGet({ session: { ...bot, status: 'stopped' } }),

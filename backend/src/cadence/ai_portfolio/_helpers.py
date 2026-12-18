@@ -20,7 +20,7 @@ from agents.exceptions import MaxTurnsExceeded
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from cadence.ai_portfolio.agent import GuardrailInstruction
+from cadence.ai_portfolio.agent import AITargetAllocation, GuardrailInstruction
 from cadence.ai_portfolio.constants import EventStatus
 from cadence.ai_portfolio.executor import GuardrailCaps, TradeResult, booking_quantity
 from cadence.ai_portfolio.models import AIPortfolioEvent
@@ -83,26 +83,63 @@ def _fractionable_map(assets: list[Asset]) -> dict[str, bool]:
     return {asset.ticker: asset.fractionable is True for asset in assets}
 
 
+# Cash-like symbols an AI might use to mean "hold cash"; some are real securities
+# (CASH is Pathward Financial), so AI portfolios never trade them.
+CASH_PSEUDO_TICKERS = frozenset({"CASH", "USD", "$CASH", "$USD"})
+
+
+def is_cash_pseudo_ticker(ticker: str) -> bool:
+    return ticker.strip().upper() in CASH_PSEUDO_TICKERS
+
+
+def _split_cash_targets(
+    targets: list[AITargetAllocation], cash_pct: float
+) -> tuple[list[AITargetAllocation], float]:
+    """Drop cash pseudo-ticker targets and fold their weight into the cash fraction.
+
+    Returns ``(tradable_targets, cash_fraction)`` with the cash fraction measured
+    on the AI's own scale (targets plus declared cash), clamped to ``[0, 1]``.
+    """
+    kept = [t for t in targets if not is_cash_pseudo_ticker(t.ticker)]
+    dropped = sum(t.allocation_pct for t in targets if is_cash_pseudo_ticker(t.ticker))
+    denominator = sum(t.allocation_pct for t in targets) + cash_pct
+    if denominator <= 0:
+        return kept, 0.0
+    return kept, min(max((cash_pct + dropped) / denominator, 0.0), 1.0)
+
+
+def _is_two_class_scope(asset_scope: str | None) -> bool:
+    return asset_scope in (None, AssetScope.BOTH.value)
+
+
+def _scoped_class_cap(
+    max_asset_class_pct: float | None, asset_scope: str | None
+) -> float | None:
+    """The per-class cap, or ``None`` when a single-class scope makes it moot."""
+    return max_asset_class_pct if _is_two_class_scope(asset_scope) else None
+
+
 def _guardrail_caps(
     *,
     enabled: bool,
     max_asset_pct: float | None,
     max_asset_class_pct: float | None,
     max_invested_pct: float | None,
+    asset_scope: str = AssetScope.BOTH.value,
 ) -> GuardrailCaps | None:
     """Build :class:`GuardrailCaps` from a frozen guardrail config, or ``None``.
 
     Returns ``None`` when guardrails are disabled (or the frozen config predates
     the feature) so the executor keeps its normalize-only path. A missing cap
-    (``None`` while enabled) is treated as no-op (1.0) for that dimension.
+    (``None`` while enabled) is treated as no-op (1.0) for that dimension. The
+    per-class cap only applies to a two-class ``asset_scope``.
     """
     if not enabled:
         return None
+    class_cap = _scoped_class_cap(max_asset_class_pct, asset_scope)
     return GuardrailCaps(
         max_per_asset=max_asset_pct if max_asset_pct is not None else 1.0,
-        max_per_class=(
-            max_asset_class_pct if max_asset_class_pct is not None else 1.0
-        ),
+        max_per_class=class_cap if class_cap is not None else 1.0,
         max_invested=max_invested_pct if max_invested_pct is not None else 1.0,
     )
 
@@ -114,19 +151,24 @@ def _guardrail_instruction(
     max_asset_class_pct: float | None,
     min_positions: int | None,
     max_invested_pct: float | None,
+    asset_scope: str = AssetScope.BOTH.value,
 ) -> GuardrailInstruction | None:
     """Build the advisory :class:`GuardrailInstruction` told to the AI, or ``None``.
 
     Returns ``None`` when guardrails are disabled so the prompt carries no
     guardrail block. Includes ``min_positions`` (which the deterministic clamp
-    cannot enforce) so the AI can plan to meet the diversification floor.
+    cannot enforce) so the AI can plan to meet the diversification floor. The
+    per-class cap is omitted for a single-class ``asset_scope``.
     """
     if not enabled:
         return None
+    is_two_class = _is_two_class_scope(asset_scope)
     return GuardrailInstruction(
         max_per_asset=max_asset_pct if max_asset_pct is not None else 1.0,
         max_per_class=(
-            max_asset_class_pct if max_asset_class_pct is not None else 1.0
+            (max_asset_class_pct if max_asset_class_pct is not None else 1.0)
+            if is_two_class
+            else None
         ),
         min_positions=min_positions if min_positions is not None else 1,
         max_invested=max_invested_pct if max_invested_pct is not None else 1.0,
@@ -323,6 +365,8 @@ def _candidates_from_universe(
     candidates: list[dict[str, Any]] = []
     dropped: list[dict[str, Any]] = []
     for asset in assets:
+        if is_cash_pseudo_ticker(asset.ticker):
+            continue
         base: dict[str, Any] = {
             "ticker": asset.ticker,
             "company_name": asset.name or asset.ticker,
@@ -459,7 +503,9 @@ def _add_discovered_assets(
     """
     allowed_categories = scope_categories(scope)
     added: list[str] = []
-    for ticker in discovered[: settings.AI_PORTFOLIO_MAX_NEW_ASSETS]:
+    for ticker in [t for t in discovered if not is_cash_pseudo_ticker(t)][
+        : settings.AI_PORTFOLIO_MAX_NEW_ASSETS
+    ]:
         try:
             assets_service.add_asset(
                 session,

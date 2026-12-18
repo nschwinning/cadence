@@ -190,6 +190,54 @@ def test_build_rebalance_input_includes_guardrails_when_enabled() -> None:
     assert "95%" in prompt
 
 
+def test_rebalance_result_cash_pct_defaults_to_zero() -> None:
+    result = AIRebalanceResult(evaluation_summary="ok", portfolio_health="healthy")
+    assert result.cash_pct == 0.0
+
+
+@pytest.mark.parametrize("bad", [-0.1, 1.1])
+def test_rebalance_result_cash_pct_bounds_enforced(bad: float) -> None:
+    with pytest.raises(ValueError):
+        AIRebalanceResult(
+            evaluation_summary="ok", portfolio_health="healthy", cash_pct=bad
+        )
+
+
+def test_build_rebalance_input_appends_cash_block_to_frozen_prompt() -> None:
+    template = _load_seed_migration()._SEED_INPUT_TEMPLATE
+    prompt = _build_rebalance_input(
+        template,
+        holdings=[{"ticker": "AAPL"}],
+        account_summary={"cash_available": 1000},
+        candidates=[{"ticker": "MSFT"}],
+        risk_profile="balanced",
+    )
+    assert "## Holding cash" in prompt
+    assert "cash_pct" in prompt
+    assert "Never express cash as a ticker" in prompt
+
+
+def test_build_rebalance_input_omits_class_line_without_class_cap() -> None:
+    template = _load_seed_migration()._SEED_INPUT_TEMPLATE
+    guardrails = GuardrailInstruction(
+        max_per_asset=0.2,
+        max_per_class=None,
+        min_positions=4,
+        max_invested=0.95,
+    )
+    prompt = _build_rebalance_input(
+        template,
+        holdings=[{"ticker": "AAPL"}],
+        account_summary={"cash_available": 1000},
+        candidates=[{"ticker": "MSFT"}],
+        risk_profile="balanced",
+        guardrails=guardrails,
+    )
+    assert "Risk guardrails" in prompt
+    assert "Maximum per asset class" not in prompt
+    assert "Maximum per single asset: 20%" in prompt
+
+
 def test_build_rebalance_input_omits_guardrails_when_absent() -> None:
     template = _load_seed_migration()._SEED_INPUT_TEMPLATE
     prompt = _build_rebalance_input(
@@ -355,7 +403,8 @@ Account Summary:
 Candidate universe (JSON):
 {candidates_json}
 """
-    assert rebalance_input == expected_input
+    # The run-wide cash block is appended after the frozen v1 rendering.
+    assert rebalance_input == f"{expected_input}\n{agent_module._cash_block()}"
 
 
 # The company-fundamentals block the v4 seed inserts verbatim before "Requirements:"
@@ -468,7 +517,10 @@ def test_rebalance_ai_portfolio_returns_final_output(
     assert result is expected
     assert captured["max_turns"] == settings.AI_PORTFOLIO_MAX_TURNS
     # The versioned input template is rendered and handed to the Runner.
-    assert captured["prompt"] == 'rebalance balanced: [\n  {\n    "ticker": "NVDA"\n  }\n]'
+    assert captured["prompt"] == (
+        'rebalance balanced: [\n  {\n    "ticker": "NVDA"\n  }\n]'
+        f"\n{agent_module._cash_block()}"
+    )
     # With no gateway configured, the run calls OpenAI directly with the run's key
     # (a per-run provider) and carries no spend-log metadata.
     run_config = captured["run_config"]

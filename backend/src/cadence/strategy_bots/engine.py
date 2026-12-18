@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 from cadence.broker.base import Broker
 from cadence.broker.models import Order, OrderSide, OrderStatus
 from cadence.orders import journal
-from cadence.orders.gateway import OrderGateway, WouldShortError
+from cadence.orders.gateway import QUANTITY_EPSILON, OrderGateway, WouldShortError
 from cadence.orders.models import OrderOwnerKind
 from cadence.strategy_bots.models import BotPosition, BotSession, BotTrade
 
@@ -299,7 +299,9 @@ class ExecutionEngine:
         """Sell the entire position, record the fill, realise P&L, and credit cash.
 
         A sell the account cannot cover (it holds fewer shares) is refused by the gateway:
-        nothing is sent, the position is left as is, and the refusal is logged.
+        nothing is sent, the position is left as is and marked exit-blocked. While
+        blocked, later exits only re-check the account's holding (no sell, no journal
+        row) until it covers the position again.
         """
         quantity = position.quantity
         if quantity <= 0:
@@ -308,8 +310,14 @@ class ExecutionEngine:
         if self._blocked(bot, position.ticker):
             return EngineOutcome(action="noop")
 
+        gateway = self._gateway(bot)
+        if position.exit_blocked_at is not None:
+            held = gateway.held_quantity(position.alpaca_symbol)
+            if held + QUANTITY_EPSILON < quantity:
+                return EngineOutcome(action="noop")
+
         try:
-            submitted = self._gateway(bot).sell(
+            submitted = gateway.sell(
                 position.ticker,
                 quantity,
                 purpose=reason,
@@ -323,7 +331,10 @@ class ExecutionEngine:
                 quantity,
                 position.ticker,
             )
+            if position.exit_blocked_at is None:
+                position.exit_blocked_at = now
             return EngineOutcome(action="noop")
+        position.exit_blocked_at = None
         order = self._submit_and_poll(submitted)
         if order.status is not OrderStatus.FILLED or order.filled_price is None:
             return EngineOutcome(action="noop")

@@ -42,6 +42,7 @@ from cadence.ai_portfolio._helpers import (
     _min_positions_observation,
     _normalize_tickers,
     _snapshots_by_ticker,
+    _split_cash_targets,
 )
 from cadence.ai_portfolio.agent import AIPortfolioAgent
 from cadence.ai_portfolio.constants import (
@@ -583,6 +584,7 @@ def run_rebalance_event(
             max_asset_class_pct=session_row.max_asset_class_pct,
             min_positions=session_row.min_positions,
             max_invested_pct=session_row.max_invested_pct,
+            asset_scope=asset_scope,
         )
         # Learning feedback (opt-in, frozen at build): when enabled, fetch the
         # session's most recent daily-run snapshots (bounded by its frozen window)
@@ -619,13 +621,14 @@ def run_rebalance_event(
                 run_date=run_date,
             )
         agent_output = result.model_dump(mode="json")
+        targets, cash_fraction = _split_cash_targets(
+            result.target_allocations, result.cash_pct
+        )
 
         # Best-effort add of any discovered target ticker not yet in the universe;
         # out-of-scope discoveries are rejected inside ``_add_discovered_assets``.
         universe_tickers = {a.ticker for a in universe}
-        target_tickers = _normalize_tickers(
-            [t.ticker for t in result.target_allocations]
-        )
+        target_tickers = _normalize_tickers([t.ticker for t in targets])
         discovered = [
             t
             for t in target_tickers
@@ -656,6 +659,7 @@ def run_rebalance_event(
             max_asset_pct=session_row.max_allocation_pct,
             max_asset_class_pct=session_row.max_asset_class_pct,
             max_invested_pct=session_row.max_invested_pct,
+            asset_scope=asset_scope,
         )
         # Size the rebalance against the session's current marked-to-market value
         # (current positions' market value + free cash), not the frozen allocated
@@ -672,7 +676,7 @@ def run_rebalance_event(
             purpose="ai_rebalance",
         )
         trade_results = executor.execute_rebalance(
-            targets=result.target_allocations,
+            targets=targets,
             current_positions=positions,
             asset_classes=asset_classes,
             market_open=market_open,
@@ -682,6 +686,7 @@ def run_rebalance_event(
             unallocated_cash=valuation.cash_value,
             fractionable=fractionable,
             blocked=blocked,
+            cash_fraction=cash_fraction,
         )
 
         # The executor planned a buy-only run with no deployable cash and submitted
@@ -751,7 +756,7 @@ def run_rebalance_event(
         end_state = sorted(
             {
                 _normalize_tickers([t.ticker])[0]
-                for t in result.target_allocations
+                for t in targets
                 if t.allocation_pct > 0 and t.ticker.strip()
             }
         )

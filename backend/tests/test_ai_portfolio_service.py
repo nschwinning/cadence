@@ -4864,3 +4864,112 @@ def test_rebalance_excludes_unexecutable_ticker_from_candidates(
     }
     assert "ASML.AS" not in candidate_tickers
     assert {"AAPL", "MSFT"} <= candidate_tickers
+
+
+def _targets(*pairs: tuple[str, float]) -> AIRebalanceResult:
+    return AIRebalanceResult(
+        evaluation_summary="ok",
+        target_allocations=[
+            AITargetAllocation(
+                ticker=ticker,
+                company_name=ticker,
+                allocation_pct=pct,
+                investment_thesis="t",
+                confidence=0.9,
+            )
+            for ticker, pct in pairs
+        ],
+        portfolio_health="healthy",
+    )
+
+
+def test_run_rebalance_event_cash_pseudo_ticker_is_held_as_cash(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The AI targets the pseudo-ticker CASH for 40%: AAPL is sized at 60%, no CASH
+    # buy is placed, and a previously held CASH position is exited.
+    monkeypatch.setattr(settings, "REBALANCE_CASH_BUFFER_PCT", 0.0)
+    monkeypatch.setattr(settings, "CRYPTO_FEE_PCT", 0.0)
+    provider = _seed_universe(db_session, "AAPL", "MSFT")
+    broker = StubBroker()
+    session_id, _ = _seed_session(db_session, broker, provider)
+    cash_price = broker.get_quote("CASH").last
+    broker.buy("CASH", 10)
+    paper_service.book_fill(
+        db_session,
+        session_id=session_id,  # type: ignore[arg-type]
+        ticker="CASH",
+        side=OrderSide.BUY,
+        quantity=10,
+        price=cash_price,
+        filled_price=cash_price,
+        signal_type="entry",
+        asset_class=AssetClass.EQUITY,
+        order_id=None,
+        order_status=OrderStatus.FILLED,
+    )
+
+    rebalance = FakeAIPortfolioAgent(
+        rebalance_result=_targets(("AAPL", 0.6), ("CASH", 0.4))
+    )
+    rb_event = service.create_rebalance_event(db_session, session_id)
+    service.run_rebalance_event(db_session, rb_event.id, rebalance, broker, provider)
+
+    assert service.get_event(db_session, rb_event.id).status == EventStatus.SUCCEEDED.value
+    price = broker.get_quote("AAPL").last
+    aapl = paper_service.get_open_position(db_session, session_id, "AAPL")
+    assert aapl is not None
+    assert aapl.quantity == pytest.approx(int(50_000 * 0.6 / price), abs=2)
+    assert paper_service.get_open_position(db_session, session_id, "CASH") is None
+    cash_trades = db_session.scalars(
+        select(PaperTrade).where(
+            PaperTrade.session_id == session_id,
+            PaperTrade.ticker == "CASH",
+            PaperTrade.ai_portfolio_event_id == rb_event.id,
+        )
+    ).all()
+    assert [t.side for t in cash_trades] == [OrderSide.SELL.value]
+
+
+@pytest.mark.parametrize(
+    ("asset_types", "invested"),
+    [("stocks", 0.95), ("both", 0.6)],
+)
+def test_run_rebalance_event_class_cap_applies_only_to_two_class_scope(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    asset_types: str,
+    invested: float,
+) -> None:
+    # A persisted 60% class cap (as on existing QA sessions) no longer limits a
+    # stocks-only session, which invests up to max_invested; a both-scope session
+    # is still held to 60% in its single (stock) class.
+    monkeypatch.setattr(settings, "REBALANCE_CASH_BUFFER_PCT", 0.0)
+    monkeypatch.setattr(settings, "CRYPTO_FEE_PCT", 0.0)
+    provider = _seed_universe(db_session, "AAPL", "MSFT")
+    broker = StubBroker()
+    session_id, _ = _seed_session(
+        db_session,
+        broker,
+        provider,
+        asset_types=asset_types,
+        risk_guardrails_enabled=True,
+        max_allocation_pct=1.0,
+        max_asset_class_pct=0.6,
+        min_positions=1,
+        max_invested_pct=0.95,
+    )
+
+    rebalance = FakeAIPortfolioAgent(
+        rebalance_result=_targets(("AAPL", 0.5), ("MSFT", 0.5))
+    )
+    rb_event = service.create_rebalance_event(db_session, session_id)
+    service.run_rebalance_event(db_session, rb_event.id, rebalance, broker, provider)
+
+    for ticker in ("AAPL", "MSFT"):
+        price = broker.get_quote(ticker).last
+        position = paper_service.get_open_position(db_session, session_id, ticker)
+        assert position is not None
+        assert position.quantity == pytest.approx(
+            int(50_000 * invested / 2 / price), abs=2
+        )

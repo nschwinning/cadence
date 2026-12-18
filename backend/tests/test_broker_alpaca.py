@@ -743,3 +743,84 @@ def test_list_account_activities_pages_and_ignores_other_types(
     assert activities[0].day == date(2026, 3, 2)
     assert session.calls[0]["params"]["activity_types"] == "SPLIT,SPIN"
     assert session.calls[1]["params"]["page_token"] == "a2"
+
+
+# --------------------------------------------------------------------------- #
+# Equity class-share symbols (BRK-B <-> BRK.B)
+# --------------------------------------------------------------------------- #
+
+
+def test_get_quote_class_share_requests_alpaca_symbol() -> None:
+    broker, session = _make_broker(
+        {
+            ("GET", "/v2/stocks/BRK.B/quotes/latest"): {
+                "quote": {"bp": 459.9, "ap": 460.1, "t": "2026-09-14T10:00:00Z"}
+            }
+        }
+    )
+
+    quote = broker.get_quote("BRK-B")
+
+    assert session.calls[0]["url"].endswith("/v2/stocks/BRK.B/quotes/latest")
+    assert quote.symbol == "BRK-B"
+    assert quote.bid == 459.9
+
+
+def test_get_quote_class_share_trades_fallback_requests_alpaca_symbol() -> None:
+    broker, session = _make_broker(
+        {
+            ("GET", "/v2/stocks/BRK.B/quotes/latest"): {"quote": {"bp": "bad"}},
+            ("GET", "/v2/stocks/BRK.B/trades/latest"): {
+                "trade": {"p": 460.0, "s": 10, "t": "2026-09-14T10:00:00Z"}
+            },
+        }
+    )
+
+    quote = broker.get_quote("BRK-B")
+
+    assert session.calls[1]["url"].endswith("/v2/stocks/BRK.B/trades/latest")
+    assert quote.symbol == "BRK-B"
+    assert quote.last == 460.0
+
+
+def test_get_position_class_share_requests_alpaca_symbol() -> None:
+    broker, session = _make_broker(
+        {
+            ("GET", "/v2/positions/BRK.B"): {
+                "symbol": "BRK.B",
+                "asset_class": "us_equity",
+                "qty": "3",
+                "avg_entry_price": "450.0",
+                "current_price": "460.0",
+                "market_value": "1380.0",
+                "unrealized_pl": "30.0",
+            }
+        }
+    )
+
+    position = broker.get_position("BRK-B")
+
+    assert session.calls[0]["url"].endswith("/v2/positions/BRK.B")
+    assert position is not None
+    assert position.quantity == 3
+
+
+def test_get_quotes_batch_rekeys_class_share_to_canonical() -> None:
+    broker, session = _make_broker(
+        {
+            ("GET", "/v2/stocks/quotes/latest"): {
+                "quotes": {
+                    "AAPL": {"bp": 189.9, "ap": 190.1, "t": "2026-09-14T10:00:00Z"},
+                    "BRK.B": {"bp": 459.9, "ap": 460.1, "t": "2026-09-14T10:00:00Z"},
+                }
+            }
+        }
+    )
+
+    quotes = broker.get_quotes(["AAPL", "BRK-B"])
+
+    assert set(quotes) == {"AAPL", "BRK-B"}
+    assert quotes["BRK-B"].symbol == "BRK-B"
+    assert quotes["BRK-B"].bid == 459.9
+    assert len(session.calls) == 1
+    assert session.calls[0]["params"] == {"symbols": "AAPL,BRK.B"}

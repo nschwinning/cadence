@@ -9,12 +9,14 @@ helpers are covered here too.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from cadence.assets.models import Asset
 from cadence.broker.stub import StubBroker
+from cadence.orders.models import BrokerOrder, JournalState
 from cadence.strategy_bots.engine import (
     REASON_STOP_LOSS,
     REASON_TAKE_PROFIT,
@@ -146,6 +148,61 @@ def test_exit_sells_fully_credits_cash_and_realises_pnl(
     assert bot.realised_pnl == (price - (price - 5.0)) * 10
     assert bot.total_trades == 2
     assert bot.trades[-1].side == "sell"
+
+
+def _refused_count(db_session: Session) -> int:
+    return db_session.execute(
+        select(func.count())
+        .select_from(BrokerOrder)
+        .where(BrokerOrder.state == JournalState.REFUSED.value)
+    ).scalar_one()
+
+
+def test_exit_blocked_backs_off_until_the_account_covers_it(
+    db_session: Session,
+) -> None:
+    broker = StubBroker()
+    engine = ExecutionEngine(db_session, broker)
+    asset = _add_asset(db_session, "AAPL")
+    bot = _make_bot(db_session)
+    price = broker.get_quote("AAPL").last
+    assert price is not None
+    engine.enter(
+        bot,
+        asset_id=asset.id,
+        ticker="AAPL",
+        symbol="AAPL",
+        shares=10,
+        price=price,
+        now=_NOW,
+        reason="up cross",
+    )
+    pos = bot.positions[0]
+    # Something outside the bot sold part of the holding: the account holds 4 < 10.
+    broker.sell("AAPL", 6)
+
+    # First refusal: flagged, exactly one refused intent journaled.
+    outcome = engine.exit(bot, pos, now=_NOW, reason="down cross")
+    assert outcome.action == "noop"
+    assert pos.exit_blocked_at == _NOW
+    assert _refused_count(db_session) == 1
+
+    # Still short on later ticks: nothing submitted, nothing journaled.
+    later = _NOW + timedelta(minutes=5)
+    outcome = engine.exit(bot, pos, now=later, reason="down cross")
+    assert outcome.action == "noop"
+    assert pos.exit_blocked_at == _NOW
+    assert _refused_count(db_session) == 1
+    assert bot.total_trades == 1
+
+    # Account covers the position again: the sell goes through and the flag clears.
+    broker.buy("AAPL", 6)
+    outcome = engine.exit(bot, pos, now=later, reason="down cross")
+    assert outcome.action == "exit"
+    assert pos.exit_blocked_at is None
+    assert bot.is_flat
+    assert bot.trades[-1].side == "sell"
+    assert _refused_count(db_session) == 1
 
 
 # Pure value helpers ------------------------------------------------------

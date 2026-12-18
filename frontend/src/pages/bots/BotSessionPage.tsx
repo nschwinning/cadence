@@ -638,6 +638,22 @@ function PositionsPanel({ sessionId }: { sessionId: string }) {
                 >
                   {p.ticker}
                 </Link>
+                {p.exit_blocked_at && (
+                  <div className="mt-1 text-xs font-normal text-amber-800">
+                    <span
+                      data-testid="exit-blocked-badge"
+                      className="rounded bg-amber-100 px-1.5 py-0.5 font-medium"
+                      title={`Exit refused since ${ts(p.exit_blocked_at)}`}
+                    >
+                      Exit blocked
+                    </span>{' '}
+                    The account holds less than this position. Check the{' '}
+                    <Link to="/account" className="underline">
+                      Account page
+                    </Link>
+                    ; the bot retries once it is covered.
+                  </div>
+                )}
               </td>
               <td className="px-4 py-3 text-right tabular-nums text-slate-700">
                 {formatQuantity(p.quantity)}

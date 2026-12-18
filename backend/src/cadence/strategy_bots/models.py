@@ -353,6 +353,11 @@ class BotPosition(Base):
     opened_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    # When an exit was first refused because the account held less than
+    # ``quantity``; cleared once an exit is submitted. NULL means not blocked.
+    exit_blocked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     session: Mapped[BotSession] = relationship(back_populates="positions")
 

@@ -27,3 +27,6 @@ dist-ssr/
 # Stuff
 deploy.md
 *.dump
+
+# Logs written into the deploy checkout (e.g. the nightly backup cron)
+*.log

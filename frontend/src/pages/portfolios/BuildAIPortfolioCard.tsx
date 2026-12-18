@@ -260,12 +260,14 @@ export function BuildAIPortfolioCard() {
   const maxInvestedFraction = Number.parseFloat(maxInvestedPct) / 100;
   const minPositionsValue = Number.parseInt(minPositions, 10);
   const fractionInRange = (f: number) => Number.isFinite(f) && f > 0 && f <= 1;
+  // A per-class cap only means something when the portfolio spans both classes.
+  const classCapApplies = assetTypes === 'both';
   const minPositionsValid =
     Number.isInteger(minPositionsValue) && minPositionsValue >= 1;
   const guardrailsValid =
     !guardrailsEnabled ||
     (fractionInRange(maxAssetFraction) &&
-      fractionInRange(maxAssetClassFraction) &&
+      (!classCapApplies || fractionInRange(maxAssetClassFraction)) &&
       fractionInRange(maxInvestedFraction) &&
       minPositionsValid);
 
@@ -296,7 +298,9 @@ export function BuildAIPortfolioCard() {
   const stopLossInvalid = stopLossEnabled && !stopLossValid;
   const maxAssetInvalid = guardrailsEnabled && !fractionInRange(maxAssetFraction);
   const maxAssetClassInvalid =
-    guardrailsEnabled && !fractionInRange(maxAssetClassFraction);
+    guardrailsEnabled &&
+    classCapApplies &&
+    !fractionInRange(maxAssetClassFraction);
   const maxInvestedInvalid =
     guardrailsEnabled && !fractionInRange(maxInvestedFraction);
   const minPositionsInvalid = guardrailsEnabled && !minPositionsValid;
@@ -335,7 +339,8 @@ export function BuildAIPortfolioCard() {
         stop_loss_pct: stopLossEnabled ? stopLossFraction : null,
         risk_guardrails_enabled: guardrailsEnabled,
         max_allocation_pct: guardrailsEnabled ? maxAssetFraction : null,
-        max_asset_class_pct: guardrailsEnabled ? maxAssetClassFraction : null,
+        max_asset_class_pct:
+          guardrailsEnabled && classCapApplies ? maxAssetClassFraction : null,
         min_positions: guardrailsEnabled ? minPositionsValue : null,
         max_invested_pct: guardrailsEnabled ? maxInvestedFraction : null,
         learning_feedback_enabled: learningFeedbackEnabled,
@@ -768,18 +773,20 @@ export function BuildAIPortfolioCard() {
                           hint="Cap on any single position (one ticker)."
                           invalid={maxAssetInvalid}
                         />
-                        <NumberField
-                          id="ai-max-asset-class-pct"
-                          label="Max per asset class (%)"
-                          unit="%"
-                          min={1}
-                          max={100}
-                          step={1}
-                          value={maxAssetClassPct}
-                          onChange={setMaxAssetClassPct}
-                          hint="Cap on the stocks or crypto bucket."
-                          invalid={maxAssetClassInvalid}
-                        />
+                        {classCapApplies && (
+                          <NumberField
+                            id="ai-max-asset-class-pct"
+                            label="Max per asset class (%)"
+                            unit="%"
+                            min={1}
+                            max={100}
+                            step={1}
+                            value={maxAssetClassPct}
+                            onChange={setMaxAssetClassPct}
+                            hint="Cap on the stocks or crypto bucket."
+                            invalid={maxAssetClassInvalid}
+                          />
+                        )}
                         <NumberField
                           id="ai-min-positions"
                           label="Min positions"

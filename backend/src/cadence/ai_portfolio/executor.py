@@ -592,10 +592,14 @@ class AIPortfolioExecutor:
         unallocated_cash: float | None = None,
         fractionable: dict[str, bool] | None = None,
         blocked: frozenset[str] = frozenset(),
+        cash_fraction: float = 0.0,
     ) -> list[TradeResult]:
         """Trade toward the AI's target weights, delta by delta.
 
-        Target weights are normalized to sum 1 over the provided targets. Target
+        Target weights are normalized to sum 1 over the provided targets, then
+        scaled to fill ``1 - cash_fraction`` (the AI's declared cash; 0 keeps the
+        portfolio fully invested). With ``caps`` the invested fraction is the
+        smaller of that and ``caps.max_invested``. Target
         quantities are sized off ``base_capital`` — the session's current
         marked-to-market value at rebalance time — so realised and unrealised
         gains are redeployed into the target allocation and losses size the
@@ -664,11 +668,16 @@ class AIPortfolioExecutor:
                 for ticker, pos in current_positions.items()
                 if classes.get(ticker, AssetClass.EQUITY) == AssetClass.CRYPTO
             }
+        invested = min(max(1.0 - cash_fraction, 0.0), 1.0)
         total_weight = sum(t.allocation_pct for t in targets)
         target_weight: dict[str, float] = {}
         for t in targets:
             norm = t.allocation_pct / total_weight if total_weight > 0 else 0.0
-            target_weight[t.ticker] = target_weight.get(t.ticker, 0.0) + norm
+            target_weight[t.ticker] = target_weight.get(t.ticker, 0.0) + norm * invested
+        if caps is not None and invested < caps.max_invested:
+            # enforce_guardrails renormalizes its input, so the declared cash must
+            # ride on the invested cap to survive it.
+            caps = replace(caps, max_invested=invested)
 
         total_target_weight = sum(target_weight.values())
 

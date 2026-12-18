@@ -1507,6 +1507,8 @@ export interface BotPosition {
   quantity: number;
   avg_price: number;
   opened_at: string;
+  /** Set when the exit was refused because the account holds less than the bot's quantity. */
+  exit_blocked_at?: string | null;
 }
 
 /** A strategy-bot session with its configuration and running totals. Mirrors `BotSessionRead`. */
