@@ -290,6 +290,7 @@ def _stop_out_position(
             asset_class=cls,
             order_id=result.order_id,
             order_status=result.order_status,
+            filled_quantity=result.filled_quantity or None,
             client_order_id=result.client_order_id,
             now=now,
         )

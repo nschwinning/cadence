@@ -653,6 +653,7 @@ def _record_trades(
             asset_class=asset_classes.get(tr.ticker, AssetClass.EQUITY),
             order_id=tr.order_id,
             order_status=tr.order_status,
+            filled_quantity=tr.filled_quantity or None,
             ai_portfolio_event_id=event_id,
             client_order_id=tr.client_order_id,
         )
@@ -709,6 +710,7 @@ def _apply_rebalance_trades(
             asset_class=asset_classes.get(tr.ticker, AssetClass.EQUITY),
             order_id=tr.order_id,
             order_status=tr.order_status,
+            filled_quantity=tr.filled_quantity or None,
             ai_portfolio_event_id=event_id,
             client_order_id=tr.client_order_id,
             now=now,

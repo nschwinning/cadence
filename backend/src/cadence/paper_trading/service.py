@@ -658,6 +658,7 @@ def _liquidate_out_of_scope_positions(
             asset_class=cls,
             order_id=result.order_id,
             order_status=result.order_status,
+            filled_quantity=result.filled_quantity or None,
             client_order_id=result.client_order_id,
             now=now,
         )
@@ -1085,6 +1086,7 @@ def book_fill(
     asset_class: AssetClass,
     order_id: str | None,
     order_status: OrderStatus,
+    filled_quantity: float | None = None,
     ai_portfolio_event_id: uuid.UUID | None = None,
     client_order_id: str | None = None,
     now: datetime | None = None,
@@ -1096,7 +1098,9 @@ def book_fill(
     ledger change, and — when ``client_order_id`` is given — the order journal's booked
     mark, then commits them together. A journal row already booked (e.g. by
     reconciliation) raises :class:`~cadence.orders.journal.AlreadyBookedError` before
-    anything is written, so a fill is never booked twice.
+    anything is written, so a fill is never booked twice. ``filled_quantity`` is the
+    broker's reported fill, recorded on the journal row (``None`` leaves the row for the
+    settle pass).
 
     Crypto follows the broker's coin-denominated fee: a crypto **buy** adds the quantity
     actually received — the filled quantity less ``CRYPTO_FEE_PCT`` — to the ledger (the
@@ -1110,6 +1114,8 @@ def book_fill(
             client_order_id,
             booked_quantity=quantity,
             broker_status=order_status.value,
+            filled_quantity=filled_quantity,
+            filled_price=filled_price,
         )
     fill_price = filled_price or price
     ledger_quantity = quantity

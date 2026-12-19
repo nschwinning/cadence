@@ -189,12 +189,16 @@ def mark_booked(
     *,
     booked_quantity: float,
     broker_status: str | None,
+    filled_quantity: float | None = None,
+    filled_price: float | None = None,
 ) -> None:
     """Mark an order booked in the caller's unit of work (alongside its ledger writes).
 
     Records ``booked_quantity`` — what the owner booked into its ledger — so it can be
-    compared with the broker's final fill. When ``broker_status`` is already final the
-    row is settled at once; otherwise the settle pass finishes it later.
+    compared with the broker's final fill. When the broker's fill (``filled_quantity``)
+    is given, the row also gets ``broker_status``, the fill and its price, and is
+    settled at once if that status is final. Without the fill the row is left for the
+    settle pass, so it is never settled with the answer it had at submission.
 
     Raises :class:`AlreadyBookedError` when the row was already booked or closed out —
     e.g. reconciliation got there first — so the caller does not book it twice.
@@ -205,8 +209,14 @@ def mark_booked(
         "booked_quantity": booked_quantity,
         "state": JournalState.RESOLVED.value,
     }
-    if broker_status in FINAL_BROKER_STATUSES:
-        values["settled_at"] = now
+    if filled_quantity is not None:
+        values.update(
+            broker_status=broker_status,
+            filled_quantity=filled_quantity,
+            filled_price=filled_price,
+        )
+        if broker_status in FINAL_BROKER_STATUSES:
+            values["settled_at"] = now
     result = db.execute(
         update(BrokerOrder)
         .where(BrokerOrder.client_order_id == client_order_id)

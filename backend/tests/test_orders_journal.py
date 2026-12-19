@@ -70,7 +70,12 @@ def test_mark_booked_stores_the_quantity_and_settles_a_final_status(
     order = _gateway(StubBroker()).buy("AAPL", 4, purpose="entry")
 
     journal.mark_booked(
-        db_session, order.client_order_id or "", booked_quantity=4, broker_status="filled"
+        db_session,
+        order.client_order_id or "",
+        booked_quantity=4,
+        broker_status="filled",
+        filled_quantity=4,
+        filled_price=100.0,
     )
 
     [row] = _rows(db_session)

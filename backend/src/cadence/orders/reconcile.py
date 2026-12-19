@@ -261,6 +261,8 @@ def _mark_booked(db: Session, row: BrokerOrder, order: Order, booked_quantity: f
         row.client_order_id,
         booked_quantity=booked_quantity,
         broker_status=order.status.value,
+        filled_quantity=order.filled_quantity,
+        filled_price=order.filled_price,
     )
 
 
@@ -324,6 +326,7 @@ def _book_ai_session(db: Session, row: BrokerOrder, order: Order) -> None:
         asset_class=AssetClass(row.asset_class),
         order_id=order.order_id,
         order_status=order.status,
+        filled_quantity=order.filled_quantity,
         ai_portfolio_event_id=uuid.UUID(event_id) if event_id else None,
         client_order_id=row.client_order_id,
         now=order.filled_at,

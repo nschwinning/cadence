@@ -285,6 +285,8 @@ class ExecutionEngine:
             order.client_order_id or "",
             booked_quantity=trade_qty,
             broker_status=order.status.value,
+            filled_quantity=order.filled_quantity or None,
+            filled_price=order.filled_price,
         )
         return EngineOutcome(action="enter", trade=trade)
 
@@ -355,6 +357,8 @@ class ExecutionEngine:
             order.client_order_id or "",
             booked_quantity=sold,
             broker_status=order.status.value,
+            filled_quantity=order.filled_quantity or None,
+            filled_price=order.filled_price,
         )
         return EngineOutcome(action="exit", trade=trade)
 
