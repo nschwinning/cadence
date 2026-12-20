@@ -43,6 +43,7 @@ function position(overrides: Partial<AccountPosition>): AccountPosition {
     restore_quantity: 0,
     write_off_eligible: false,
     write_off_quantity: 0,
+    awaiting_booking: false,
     likely_source: null,
     assignment: null,
     ...overrides,
@@ -431,6 +432,36 @@ describe('AccountPage', () => {
     for (const name of [/^Flatten/, /^Restore/, /^Write off/]) {
       expect(within(rowOf('CVX')).queryByRole('button', { name })).not.toBeInTheDocument();
     }
+    expect(screen.queryByRole('button', { name: 'Restore all' })).not.toBeInTheDocument();
+  });
+
+  it('a row awaiting booking points to Reconcile now and offers no fix', async () => {
+    serve(
+      account({
+        positions: [
+          position({
+            symbol: 'TMO',
+            broker_quantity: 0,
+            cadence_quantity: 1.22,
+            orphan_quantity: 0,
+            status: 'shortfall',
+            flattenable: false,
+            restorable: false,
+            restore_quantity: 1.22,
+            awaiting_booking: true,
+          }),
+        ],
+      }),
+    );
+
+    renderPage();
+
+    expect(
+      within(await screen.findByRole('row', { name: /TMO/ })).getByText(
+        'awaiting booking — run Reconcile now',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Restore/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Restore all' })).not.toBeInTheDocument();
   });
 

@@ -57,6 +57,7 @@ const SKIP_REASONS: Record<string, string> = {
   not_eligible: 'not a crypto fee difference within 1%',
   below_minimum: 'below the $10 minimum for crypto orders',
   pending_order: 'has an open order',
+  awaiting_booking: 'an order is not booked yet — run Reconcile now',
   market_closed: 'equity market is closed',
   not_found: 'not held in the account',
 };
@@ -228,6 +229,11 @@ function PositionStatus({ position }: { position: AccountPosition }) {
       {position.pending_order && (
         <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-600">
           Pending order
+        </span>
+      )}
+      {position.awaiting_booking && (
+        <span className="rounded bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-800">
+          awaiting booking — run Reconcile now
         </span>
       )}
     </span>

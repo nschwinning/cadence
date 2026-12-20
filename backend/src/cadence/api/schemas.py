@@ -1978,6 +1978,7 @@ class AccountPositionRead(BaseModel):
     restore_quantity: float
     write_off_eligible: bool
     write_off_quantity: float
+    awaiting_booking: bool = False
     likely_source: LikelySourceRead | None = None
     assignment: AssignmentRead | None = None
 

@@ -173,13 +173,58 @@ Moving QA to the next release is a deliberate change of the branch name. Never d
 ## PRD (not set up yet)
 
 Same as QA in `~/apps/cadence-prd`, checking out a tag (`git checkout v2026.N.P`) with
-`ALPACA_PAPER=false`, the live keys and `ALPACA_ALLOW_LIVE=true`. Before PRD may trade real
-money:
+`ALPACA_PAPER=false`, the live keys and `ALPACA_ALLOW_LIVE=true`.
 
-- Keycloak authentication with roles;
-- HTTPS through the reverse proxy (a real certificate if it is reachable publicly);
-- a production frontend build instead of the Vite dev server;
-- no published database, LiteLLM or backend ports;
-- database backups with a tested restore;
-- a separate Pushover target (or a clear prefix);
-- enough paper-trading time on QA for the release being promoted.
+### Production-readiness checklist
+
+PRD trades real money only when every box is ticked. Status as of 2026-12-19.
+
+**Infrastructure**
+
+- [x] Keycloak authentication with roles (`viewer` / `trader` / `admin`).
+- [x] HTTPS through Caddy (a real certificate if PRD is reachable publicly — see *Going public
+      later*).
+- [ ] A production frontend build (static files served by Caddy) instead of the Vite dev server.
+- [ ] No published database, LiteLLM or backend ports — only the HTTPS entry point. Today the
+      database and backend bind to `127.0.0.1`, but LiteLLM (`4000`) listens on all interfaces.
+- [ ] Database backups with a **tested restore**: restore a backup into a fresh PRD-like stack,
+      start the backend on it, and check the Account page matches the broker.
+      `CADENCE_SECRETS_KEY` backed up separately.
+- [ ] A separate Pushover target (or a clear `PRD` prefix) so live notifications can't be
+      mistaken for QA's.
+- [ ] A PRD deploy script that checks out a tag only (`v2026.N.P`), refuses local changes, and
+      has a working rollback to the previous tag. Fix the rollback line in the QA deploy script
+      first and reuse it.
+- [ ] Alerting when the backend or the cron sidecar is down, or a scheduled job fails, beyond
+      the health dot on the dashboard.
+- [ ] `alembic check` reports no drift between the models and the migrations.
+
+**Correctness and stability**
+
+- [ ] Feature freeze for the release being promoted: only fixes go onto its release branch.
+- [ ] At least **3–4 weeks** of QA on that release with no order or recording bugs. Every day
+      the daily sync leaves no unresolved orders, and the Account page shows no unexplained
+      shortfall, orphan, short or fill drift. The clock restarts with every fix to the order,
+      ledger or reconcile paths.
+- [x] The Account page never offers Restore or Flatten for a symbol whose difference comes from
+      an order Cadence has not recorded yet (it points to *Reconcile now* instead).
+- [ ] The full lifecycle has been exercised on the release, including after-hours cases: build,
+      daily rebalance, savings-plan top-up, stop-loss, close (refused while the market is
+      closed and the portfolio holds stocks), bot entry/exit, orchestrator deploy/retire.
+
+**Live-account rules paper trading hides**
+
+- [ ] Account type decided (cash or margin) and its rules understood. Under $25k, the pattern
+      day trader rule limits same-day round trips, which mostly affects bots. In a cash account,
+      buying with unsettled sale proceeds can cause free-riding violations, which affects
+      sell-then-buy rebalances.
+- [ ] Expect worse fills than paper (slippage, partial fills). Review the first live runs' fill
+      prices against the quotes the executor used.
+- [ ] Separate AI keys with their own budget limits for PRD.
+
+**Rollout**
+
+1. Start with **one AI portfolio on small capital**: no strategy bots, no orchestrator.
+2. Run it for a few weeks; compare the Account page with the Alpaca dashboard daily.
+3. Then add bots one at a time, watching for day-trading and settlement limits.
+4. Raise capital only after a clean month at each step.

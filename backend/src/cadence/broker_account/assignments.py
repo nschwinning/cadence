@@ -195,6 +195,7 @@ def current_row(
         broker.get_positions(),
         service._cadence_quantities(db, account_user_id),
         broker.get_open_orders(),
+        service.unbooked_symbols(db, account_user_id),
     )
     wanted = symbol_key(symbol)
     return next((r for r in rows if symbol_key(r.symbol) == wanted), None)

@@ -49,6 +49,7 @@ function row(symbol: string, status: AccountPositionStatus): AccountPosition {
     restore_quantity: 0,
     write_off_eligible: false,
     write_off_quantity: 0,
+    awaiting_booking: false,
     likely_source: null,
     assignment: null,
   };

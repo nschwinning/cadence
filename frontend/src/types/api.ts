@@ -1998,6 +1998,8 @@ export interface AccountPosition {
   /** Crypto fee residue: Cadence's records can be lowered by `write_off_quantity` (no order). */
   write_off_eligible: boolean;
   write_off_quantity: number;
+  /** An order for this symbol is journaled but not booked yet: no fix until reconciled. */
+  awaiting_booking: boolean;
   /** Cheap overview guess at the discrepancy's origin; null when matched or unexplained. */
   likely_source: LikelySource | null;
   /** The open manual assignment of this discrepancy, if any. */

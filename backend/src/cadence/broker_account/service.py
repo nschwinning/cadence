@@ -36,7 +36,7 @@ from cadence.broker.models import AssetClass, Order, OrderStatus, Position
 from cadence.broker.symbols import symbol_key
 from cadence.orders import journal, tracking
 from cadence.orders.gateway import OrderGateway
-from cadence.orders.models import OrderOwnerKind
+from cadence.orders.models import BrokerOrder, OrderOwnerKind
 from cadence.orders.reconcile import ReconcileResult, reconcile_orders
 from cadence.paper_trading.constants import SessionStatus
 from cadence.paper_trading.models import PaperTradingSession, SessionPosition
@@ -138,6 +138,9 @@ class PositionRow:
     likely_source: LikelySource | None = None
     #: The open manual assignment of this discrepancy, if any.
     assignment: AssignmentView | None = None
+    #: An order for this symbol is journaled but not yet booked: the difference may be
+    #: that fill, so no fix is offered until reconciliation books it.
+    awaiting_booking: bool = False
 
 
 @dataclass(frozen=True)
@@ -327,8 +330,13 @@ def compare_positions(
     broker_positions: list[Position],
     cadence: dict[str, tuple[str, float, AssetClass]],
     open_orders: list[Order],
+    awaiting_booking: frozenset[str] = frozenset(),
 ) -> list[PositionRow]:
-    """One row per symbol held by the broker or tracked by Cadence, sorted by symbol."""
+    """One row per symbol held by the broker or tracked by Cadence, sorted by symbol.
+
+    ``awaiting_booking`` holds the symbol keys with an unbooked journaled order; their
+    rows are offered no fix action.
+    """
     pending = {symbol_key(o.symbol) for o in open_orders}
     held = {symbol_key(p.symbol): p for p in broker_positions}
 
@@ -341,6 +349,8 @@ def compare_positions(
         orphan_qty = broker_qty - cadence_qty if status == "orphan" else 0.0
         restore_qty = cadence_qty - broker_qty if status in ("shortfall", "short") else 0.0
         has_pending = key in pending
+        unbooked = key in awaiting_booking
+        blocked = has_pending or unbooked
         asset_class = (
             position.asset_class
             if position is not None and position.asset_class is not None
@@ -353,7 +363,7 @@ def compare_positions(
             and status == "shortfall"
             and broker_qty > QUANTITY_EPSILON
             and restore_qty <= WRITE_OFF_TOLERANCE * cadence_qty
-            and not has_pending
+            and not blocked
         )
         rows.append(
             PositionRow(
@@ -365,11 +375,12 @@ def compare_positions(
                 market_value=position.market_value if position is not None else None,
                 status=status,
                 pending_order=has_pending,
-                flattenable=status == "orphan" and not has_pending,
-                restorable=restore_qty > QUANTITY_EPSILON and not has_pending and not write_off,
+                flattenable=status == "orphan" and not blocked,
+                restorable=restore_qty > QUANTITY_EPSILON and not blocked and not write_off,
                 restore_quantity=restore_qty,
                 write_off_eligible=write_off,
                 write_off_quantity=restore_qty if write_off else 0.0,
+                awaiting_booking=unbooked,
             )
         )
     return rows
@@ -450,7 +461,11 @@ def account_overview(
         ),
         open_orders=[_open_order(o) for o in orders],
         positions=_explain(
-            db, compare_positions(positions, _cadence_quantities(db, owner), orders), owner
+            db,
+            compare_positions(
+                positions, _cadence_quantities(db, owner), orders, unbooked_symbols(db, owner)
+            ),
+            owner,
         ),
         unresolved_orders=unresolved_orders(db, owner),
     )
@@ -479,16 +494,29 @@ def _explain(db: Session, rows: list[PositionRow], owner: uuid.UUID | None) -> l
     return explained
 
 
+def _owned_unresolved(db: Session, owner: uuid.UUID | None) -> list[BrokerOrder]:
+    return [
+        row
+        for row in journal.list_unresolved(db)
+        if owner is None or row.account_user_id == owner
+    ]
+
+
+def unbooked_symbols(db: Session, owner: uuid.UUID | None = None) -> frozenset[str]:
+    """Symbol keys (ticker and broker symbol) of ``owner``'s unbooked journaled orders."""
+    return frozenset(
+        symbol_key(symbol)
+        for row in _owned_unresolved(db, owner)
+        for symbol in (row.ticker, row.broker_symbol)
+    )
+
+
 def unresolved_orders(db: Session, owner: uuid.UUID | None = None) -> list[UnresolvedOrder]:
     """Journaled orders not yet booked or closed out, with a readable owner name.
 
     ``owner`` limits the list to the orders placed on that user's account.
     """
-    rows = [
-        row
-        for row in journal.list_unresolved(db)
-        if owner is None or row.account_user_id == owner
-    ]
+    rows = _owned_unresolved(db, owner)
     labels = tracking.owner_labels(db, rows)
     return [
         UnresolvedOrder(
@@ -570,7 +598,7 @@ def _adjust(
     orders = broker.get_open_orders()
     # The account is the caller's: compare it with their own books only.
     cadence = _cadence_quantities(db, account_user_id)
-    rows = compare_positions(positions, cadence, orders)
+    rows = compare_positions(positions, cadence, orders, unbooked_symbols(db, account_user_id))
     by_key = {symbol_key(p.symbol): p for p in positions}
     eligible_statuses = ("shortfall", "short") if restore else ("orphan",)
 
@@ -593,6 +621,9 @@ def _adjust(
             continue
         if row.pending_order:
             outcomes.append(_skipped(row.symbol, "pending_order"))
+            continue
+        if row.awaiting_booking:
+            outcomes.append(_skipped(row.symbol, "awaiting_booking"))
             continue
         asset_class = AssetClass(row.asset_class)
         if asset_class == AssetClass.EQUITY:
@@ -791,7 +822,9 @@ def write_off_positions(
     """
     positions = broker.get_positions()
     orders = broker.get_open_orders()
-    rows = compare_positions(positions, _cadence_quantities(db, owner), orders)
+    rows = compare_positions(
+        positions, _cadence_quantities(db, owner), orders, unbooked_symbols(db, owner)
+    )
     if symbol is None:
         targets = [r for r in rows if r.write_off_eligible]
     else:
@@ -802,6 +835,9 @@ def write_off_positions(
 
     outcomes: list[FlattenOutcome] = []
     for row in targets:
+        if row.awaiting_booking:
+            outcomes.append(_skipped(row.symbol, "awaiting_booking"))
+            continue
         if not row.write_off_eligible:
             outcomes.append(_skipped(row.symbol, "not_eligible"))
             continue
