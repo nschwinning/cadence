@@ -71,7 +71,9 @@ groups:
           description: Open the Cadence logs dashboard, panel Cron job outcomes.
 
   # A daily job that has not logged `ok` for 26 hours. Every job here is also
-  # covered by the FAIL rule; these catch a job that never ran at all.
+  # covered by the FAIL rule; these catch a job that never ran at all. Each query is
+  # 1 only when the job is missing AND the store already held scheduler lines 26-52
+  # hours ago, so enabling (or emptying) the store does not page before the job ran.
   - orgId: 1
     name: cadence-daily-jobs
     folder: Cadence
@@ -82,13 +84,15 @@ groups:
         condition: C
         data:
           - refId: A
-            relativeTimeRange: { from: 93600, to: 0 }
+            relativeTimeRange: { from: 187200, to: 0 }
             datasourceUid: loki
             model:
               refId: A
               editorMode: code
               queryType: instant
-              expr: 'sum(count_over_time({service="cron"} |= "job=snapshot ok" [26h])) or vector(0)'
+              expr: >-
+                ((sum(count_over_time({service="cron"} |= "job=snapshot ok" [26h])) or vector(0)) < bool 1)
+                * ((sum(count_over_time({service="cron"} [26h] offset 26h)) or vector(0)) > bool 0)
           - refId: B
             datasourceUid: __expr__
             model: { refId: B, type: reduce, expression: A, reducer: last }
@@ -99,8 +103,8 @@ groups:
               type: threshold
               expression: B
               conditions:
-                - evaluator: { type: lt, params: [1] }
-        noDataState: Alerting
+                - evaluator: { type: gt, params: [0] }
+        noDataState: OK
         execErrState: Error
         for: 0s
         labels: { severity: warning }
@@ -112,13 +116,15 @@ groups:
         condition: C
         data:
           - refId: A
-            relativeTimeRange: { from: 93600, to: 0 }
+            relativeTimeRange: { from: 187200, to: 0 }
             datasourceUid: loki
             model:
               refId: A
               editorMode: code
               queryType: instant
-              expr: 'sum(count_over_time({service="cron"} |= "job=reconcile ok" [26h])) or vector(0)'
+              expr: >-
+                ((sum(count_over_time({service="cron"} |= "job=reconcile ok" [26h])) or vector(0)) < bool 1)
+                * ((sum(count_over_time({service="cron"} [26h] offset 26h)) or vector(0)) > bool 0)
           - refId: B
             datasourceUid: __expr__
             model: { refId: B, type: reduce, expression: A, reducer: last }
@@ -129,8 +135,8 @@ groups:
               type: threshold
               expression: B
               conditions:
-                - evaluator: { type: lt, params: [1] }
-        noDataState: Alerting
+                - evaluator: { type: gt, params: [0] }
+        noDataState: OK
         execErrState: Error
         for: 0s
         labels: { severity: warning }
@@ -143,13 +149,15 @@ groups:
         condition: C
         data:
           - refId: A
-            relativeTimeRange: { from: 93600, to: 0 }
+            relativeTimeRange: { from: 187200, to: 0 }
             datasourceUid: loki
             model:
               refId: A
               editorMode: code
               queryType: instant
-              expr: 'sum(count_over_time({service="cron"} |= "job=bot-snapshot ok" [26h])) or vector(0)'
+              expr: >-
+                ((sum(count_over_time({service="cron"} |= "job=bot-snapshot ok" [26h])) or vector(0)) < bool 1)
+                * ((sum(count_over_time({service="cron"} [26h] offset 26h)) or vector(0)) > bool 0)
           - refId: B
             datasourceUid: __expr__
             model: { refId: B, type: reduce, expression: A, reducer: last }
@@ -160,8 +168,8 @@ groups:
               type: threshold
               expression: B
               conditions:
-                - evaluator: { type: lt, params: [1] }
-        noDataState: Alerting
+                - evaluator: { type: gt, params: [0] }
+        noDataState: OK
         execErrState: Error
         for: 0s
         labels: { severity: warning, schedule: weekdays }

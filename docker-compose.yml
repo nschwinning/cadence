@@ -452,6 +452,8 @@ services:
       GF_NEWS_NEWS_FEED_ENABLED: "false"
       # No plugin downloads from grafana.com at start-up.
       GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      # At info Grafana logs every alert evaluation.
+      GF_LOG_LEVEL: warn
       GOMEMLIMIT: 320MiB
       # Alert notifications; without both keys alerts show in the Grafana UI only.
       # Falls back to the daily-notification keys.

@@ -229,8 +229,12 @@ then `docker compose up -d --build --wait` as usual (the deploy script needs no 
     `bot-snapshot` runs on weekdays only, so its alert is muted from Saturday until Monday
     17:00 ET.
 
-  Right after enabling the profile, the 26-hour alerts fire until each job has run once with the
-  store on.
+  The 26-hour alerts stay quiet until the store has held scheduler lines for more than a day,
+  so enabling the profile (or deleting its data) does not page before each job has run.
+- **Levels.** The `level` label (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`) comes from each
+  line's own level field: the JSON `level`, `level=` in Grafana/Loki/Alloy lines, or the level word
+  near the start of a text line. A message that merely mentions "ERROR" is not an error. Grafana
+  itself logs at `warn`.
 - **Notifications** go to Pushover, using `GRAFANA_PUSHOVER_USER` / `GRAFANA_PUSHOVER_TOKEN`, or
   `PUSHOVER_USER` / `PUSHOVER_TOKEN` when those are blank. With neither set, alerts show only in
   Grafana's *Alerting* page. Use a separate Pushover application per environment so a QA alert

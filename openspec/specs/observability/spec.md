@@ -209,3 +209,14 @@ application SHALL keep running.
 
 - **WHEN** the backend logs an ERROR line while the store is enabled
 - **THEN** the error alert SHALL fire within five minutes
+
+#### Scenario: Level taken from the line's level field
+
+- **WHEN** a line at INFO level contains the word ERROR in its message, such as a logged query
+- **THEN** the line SHALL be labelled INFO and SHALL NOT trigger the error alert
+
+#### Scenario: Store just enabled
+
+- **WHEN** the store is enabled and a daily job has not run yet since
+- **THEN** the missing-job alert for that job SHALL NOT fire before the store has held scheduler
+  lines for more than a day

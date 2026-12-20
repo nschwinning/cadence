@@ -45,12 +45,45 @@ loki.process "cadence" {
     }
   }
 
-  // Text lines: the first upper-case level word (backend text format, Keycloak).
+  // Caddy's JSON levels are lower-case.
   stage.match {
-    selector = "{service=~\".+\"} !~ \"^[{]\""
+    selector = "{service=\"caddy\"}"
+
+    stage.template {
+      source   = "level"
+      template = "{{ ToUpper .Value }}"
+    }
+  }
+
+  // Text lines: an upper-case level word among the first five fields, where the backend,
+  // Keycloak, Postgres, uvicorn and LiteLLM put it. Not further in: message text such as a
+  // logged query may contain ERROR.
+  stage.match {
+    selector = "{service=~\".+\", service!~\"grafana|loki|alloy\"} !~ \"^[{]\""
 
     stage.regex {
-      expression = "^.*?\\b(?P<level>DEBUG|INFO|WARNING|ERROR|CRITICAL)\\b"
+      expression = "^(?:\\S+\\s+){0,4}?\\S*?\\b(?P<level>DEBUG|INFO|WARNING|WARN|ERROR|CRITICAL)\\b"
+    }
+
+    // Keycloak writes WARN.
+    stage.replace {
+      source      = "level"
+      expression  = "^(WARN)$"
+      replace     = "WARNING"
+    }
+  }
+
+  // Grafana, Loki and Alloy write logfmt with a lower-case level field (warn, not WARNING).
+  stage.match {
+    selector = "{service=~\"grafana|loki|alloy\"}"
+
+    stage.regex {
+      expression = "(?:^|\\s)level=\"?(?P<level>[a-zA-Z]+)"
+    }
+
+    stage.template {
+      source   = "level"
+      template = "{{ if eq (ToUpper .Value) \"WARN\" }}WARNING{{ else }}{{ ToUpper .Value }}{{ end }}"
     }
   }
 
