@@ -11,7 +11,7 @@ from math import floor
 
 import pytest
 
-from cadence.strategy_bots.constants import SizingMethod
+from cadence.strategy_bots.constants import DecisionOutcome, SizingMethod
 from cadence.strategy_bots.sizing import (
     EntryCandidate,
     atr,
@@ -180,3 +180,48 @@ def test_entries_sized_against_remaining_cash_in_order() -> None:
     )
     assert [p.shares for p in planned] == [6, 4]
     assert sum(p.cost for p in planned) <= 1_000.0
+
+
+
+def _plan_dropping(
+    candidates: list[EntryCandidate], *, max_positions: int
+) -> tuple[list[str], dict[str, DecisionOutcome]]:
+    dropped: dict[str, DecisionOutcome] = {}
+    planned = plan_entries(
+        candidates,
+        budget=10_000.0,
+        available_cash=10_000.0,
+        open_positions=0,
+        max_positions=max_positions,
+        sizing_method=SizingMethod.ALL_IN,
+        risk_pct=0.01,
+        atr_k=2.0,
+        max_position_pct=0.10,
+        cash_buffer_pct=0.0,
+        dropped=dropped,
+    )
+    return [p.candidate.ticker for p in planned], dropped
+
+
+def test_dropped_records_too_small_before_slots_run_out() -> None:
+    # Per-name cap is $1,000: a $5,000 share can't be bought, the $100 ones can.
+    candidates = [
+        _candidate("AAA", 5_000.0),
+        _candidate("BBB", 100.0),
+        _candidate("CCC", 100.0),
+        _candidate("DDD", 100.0),
+    ]
+
+    funded, dropped = _plan_dropping(candidates, max_positions=2)
+
+    assert funded == ["BBB", "CCC"]
+    assert dropped == {"AAA": DecisionOutcome.TOO_SMALL, "DDD": DecisionOutcome.NO_SLOT}
+
+
+def test_dropped_has_no_slot_entries_when_slots_exceed_candidates() -> None:
+    candidates = [_candidate("AAA", 100.0), _candidate("BBB", 5_000.0)]
+
+    funded, dropped = _plan_dropping(candidates, max_positions=50)
+
+    assert funded == ["AAA"]
+    assert dropped == {"BBB": DecisionOutcome.TOO_SMALL}

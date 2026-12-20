@@ -114,3 +114,14 @@ def test_notifier_for_selects_by_stored_keys() -> None:
     with_keys = KeySet(owner=None, pushover=PushoverKeys(user="u", token="t"))
     assert isinstance(notifier_for(with_keys), PushoverNotifier)
     assert isinstance(notifier_for(KeySet(owner=None)), NullNotifier)
+
+
+def test_pushover_send_logs_the_title_on_success(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(requests, "post", lambda url, **kwargs: _FakeResponse(ok=True))
+
+    with caplog.at_level("INFO", logger="cadence.notify"):
+        assert _notifier().send("body", title="Cadence: daily P&L") is True
+
+    assert caplog.messages == ["Pushover notification sent: Cadence: daily P&L"]

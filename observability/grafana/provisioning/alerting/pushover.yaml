@@ -1,0 +1,39 @@
+# Sends alerts to Pushover. Provisioned only when both keys are set (see
+# ../../entrypoint.sh); Grafana substitutes the variables below at start-up.
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: pushover
+    receivers:
+      - uid: cadence-pushover
+        type: pushover
+        settings:
+          userKey: $PUSHOVER_USER_KEY
+          apiToken: $PUSHOVER_API_TOKEN
+        disableResolveMessage: false
+
+policies:
+  - orgId: 1
+    receiver: pushover
+    group_by: ["grafana_folder", "alertname"]
+    routes:
+      - receiver: pushover
+        object_matchers:
+          - ["schedule", "=", "weekdays"]
+        mute_time_intervals:
+          - weekday-job-off-days
+
+# A weekday-only daily job has no run between Friday's and Monday's, so its 26h
+# absence check is muted from Saturday until Monday 17:00 ET.
+muteTimes:
+  - orgId: 1
+    name: weekday-job-off-days
+    time_intervals:
+      - weekdays: ["saturday", "sunday"]
+        location: America/New_York
+      - weekdays: ["monday"]
+        times:
+          - start_time: "00:00"
+            end_time: "17:00"
+        location: America/New_York

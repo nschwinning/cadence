@@ -14,13 +14,14 @@ environment: a new name means a new, empty database volume.
 | Header badge | `DEV · Mock` (blue) | `QA · Paper` (grey) | `PRD · Live` (red) |
 | AI keys | separate low-budget key | normal key | separate key with its own budget |
 | Daily AI jobs | parked (manual runs only) | on | on |
-| Version | `main` | head of the current `release/2026.N` branch | a tag `v2026.N.P` on that branch |
+| Version | `main` | head of the latest `release/2026.N` or fix branch `release/2026.N.P` | a tag `v2026.N.P` |
 | Host | the Pi, next to QA; stop it when idle | the Pi | own host preferred; never next to a running DEV |
 | Data | disposable | kept | kept and backed up |
 | Directory | `~/apps/cadence-dev` | `~/apps/cadence` | `~/apps/cadence-prd` |
 | `COMPOSE_PROJECT_NAME` | `cadence-dev` | `cadence` | `cadence-prd` |
 | Address (Caddy HTTPS) | `https://<pi>:9443` | `https://<pi>:8443` | `https://<domain>` |
 | Published ports (db / LiteLLM; backend / frontend on 127.0.0.1 only) | 5436 / 4001; 8003 / 5175 | 5435 / 4000; 8002 / 5174 | only the HTTPS entry point |
+| Grafana (`logging` profile, 127.0.0.1 only; see *Logs*) | 3001 | 3000 | 3000 |
 
 The environment and its verified account type are always visible in the header badge
 (`GET /api/v1/system/environment`). A mismatch between the configured and the real Alpaca
@@ -32,13 +33,16 @@ account, or a live account without `ALPACA_ALLOW_LIVE=true`, blocks every order.
 2. When `main` is good on DEV, cut `release/2026.N` from it; QA switches to that branch.
    `N` is a running number, one higher than the previous release branch (`2026.12`, `2026.13`,
    …); it is not a month. The `2026.` prefix stays fixed so branches and tags sort in order.
-3. Fixes found on QA are committed on the release branch (QA picks them up) and merged back to
-   `main`. No new features on a release branch.
-4. Production release: tag the exact release-branch commit QA has been running
-   (`git tag -a v2026.N.P`). Tags are immutable; PRD checks out tags only.
-5. Hotfix: fix on the release branch → QA → next tag `v2026.N.P+1` → PRD.
-6. Next cycle: cut a new release branch from `main`; QA moves to it; the old branch ends once PRD
-   has moved on.
+3. A release branch is frozen once QA runs it: nothing is committed on it afterwards. A fix
+   found on QA goes onto a new fix branch `release/2026.N.P`, cut from the latest branch of that
+   release (`release/2026.N` for the first fix, then `release/2026.N.1`, …). QA moves to the fix
+   branch, and the fix is merged back to `main`. No new features on release or fix branches.
+4. Production release: tag the head of the branch QA has been running — `v2026.N.0` for
+   `release/2026.N`, `v2026.N.P` for `release/2026.N.P` (`git tag -a`). Tags are immutable; PRD
+   checks out tags only.
+5. Hotfix: next fix branch `release/2026.N.P+1` → QA → tag `v2026.N.P+1` → PRD.
+6. Next cycle: cut a new release branch from `main`; QA moves to it; the old release's branches
+   end once PRD has moved on.
 
 Lockfiles (`backend/uv.lock`, `frontend/package-lock.json`) make the same commit rebuild the same
 software. Database migrations run when the backend starts, so PRD runs exactly the migrations QA
@@ -159,16 +163,82 @@ running — stop it when you are not testing.
 ## QA
 
 QA's `.env` sets `COMPOSE_PROJECT_NAME=cadence` (the name it has always used, so adding the line
-changes nothing). QA follows the current release branch:
+changes nothing). QA follows the latest branch of the current release (`release/2026.N`, or
+its newest fix branch `release/2026.N.P`):
 
 ```sh
 cd ~/apps/cadence
-git fetch && git switch release/2026.N && git pull --ff-only
+git fetch && git switch release/2026.N.P && git pull --ff-only
 docker compose up -d --build --wait
 ```
 
-Moving QA to the next release is a deliberate change of the branch name. Never deploy QA from
-`main`.
+Moving QA to a fix branch or the next release is a deliberate change of the branch name. Never
+deploy QA from `main`.
+
+## Logs
+
+**Settings** (in `.env`, read by the backend at start):
+
+- `LOG_LEVEL`: `DEBUG`, `INFO` (default), `WARNING` or `ERROR`.
+- `LOG_FORMAT`: `text` (default) or `json`, one JSON object per line. Use `json` whenever the log
+  store below runs.
+- `BACKEND_RELOAD`: `true` restarts the backend on every source change. DEV only; QA and PRD
+  leave it unset (off), so the backend restarts only on `docker compose up`.
+
+Every container's log is rotated at 10 MB × 3 files, so logs cannot fill the disk. Read them with
+`docker compose logs <service>`. The scheduler (`docker compose logs cron`) writes one line when
+each job starts and one when it ends:
+
+```
+2026-12-21T16:15:00-0500 job=snapshot start request_id=cron-snapshot-1797887700
+2026-12-21T16:15:04-0500 job=snapshot ok status=200 duration=4s
+2026-12-21T16:25:00-0500 job=reconcile FAIL status=500 duration=1s detail=<first 200 bytes>
+```
+
+`status=timeout` means the job ran past its time limit. The `request_id` also appears on the
+backend's lines for that request.
+
+**Log store (optional `logging` profile).** Loki keeps the environment's container logs for 14
+days, Alloy collects them (only this compose project's containers, labelled `environment`,
+`service` and `level`), and Grafana shows them and sends alerts. Each environment that enables it
+runs its own stack, which costs about 0.6–0.8 GB of RAM: on the Pi, enable it on QA, and on DEV
+only while you need it. To enable it, add to `.env`:
+
+```sh
+COMPOSE_PROFILES=logging          # or pass --profile logging to every docker compose command
+LOG_FORMAT=json
+GF_SECURITY_ADMIN_PASSWORD=<a strong password>
+```
+
+then `docker compose up -d --build --wait` as usual (the deploy script needs no change).
+
+- **Admin password.** Grafana refuses to start without `GF_SECURITY_ADMIN_PASSWORD`; it is only
+  required with the profile. It is applied on Grafana's **first** start only. To change it later:
+  `docker compose exec grafana grafana cli admin reset-admin-password '<new>'`.
+- **Access.** Grafana listens on `127.0.0.1:${GRAFANA_PORT}` only (QA 3000, DEV 3001). From your
+  computer: `ssh -L 3000:127.0.0.1:3000 <pi>`, then open `http://localhost:3000` and log in as
+  `admin`. Anonymous access and sign-up are off. The dashboard is *Cadence → Cadence logs*:
+  errors by service, recent errors, cron job outcomes, order and fill events, bot tick summaries
+  and warnings.
+- **Alerts** (folder *Cadence*):
+  - any `ERROR` or `CRITICAL` line from any service in the last 5 minutes;
+  - any cron job `FAIL` in the last 5 minutes;
+  - no `ok` line for the daily `snapshot`, `reconcile` or `bot-snapshot` job in 26 hours.
+    `bot-snapshot` runs on weekdays only, so its alert is muted from Saturday until Monday
+    17:00 ET.
+
+  Right after enabling the profile, the 26-hour alerts fire until each job has run once with the
+  store on.
+- **Notifications** go to Pushover, using `GRAFANA_PUSHOVER_USER` / `GRAFANA_PUSHOVER_TOKEN`, or
+  `PUSHOVER_USER` / `PUSHOVER_TOKEN` when those are blank. With neither set, alerts show only in
+  Grafana's *Alerting* page. Use a separate Pushover application per environment so a QA alert
+  can't be mistaken for PRD's.
+- **Turning it off:** remove `COMPOSE_PROFILES=logging` and run
+  `docker compose --profile logging down`, then `docker compose up -d --wait`. To delete its data:
+  `docker volume rm <project>_lokidata <project>_alloydata <project>_grafanadata` (e.g.
+  `cadence_lokidata`). Never use `down -v` for this: it also deletes the database volume.
+- Alloy reads the Docker socket (read-only), which gives it read access to every container on
+  the host; the profile is opt-in for that reason.
 
 ## PRD (not set up yet)
 
@@ -196,12 +266,14 @@ PRD trades real money only when every box is ticked. Status as of 2026-12-19.
       has a working rollback to the previous tag. Fix the rollback line in the QA deploy script
       first and reuse it.
 - [ ] Alerting when the backend or the cron sidecar is down, or a scheduled job fails, beyond
-      the health dot on the dashboard.
+      the health dot on the dashboard: enable the `logging` profile on PRD with its own Pushover
+      target, and check that a forced error and a failed job each reach the phone (see *Logs*).
 - [ ] `alembic check` reports no drift between the models and the migrations.
 
 **Correctness and stability**
 
-- [ ] Feature freeze for the release being promoted: only fixes go onto its release branch.
+- [ ] Feature freeze for the release being promoted: only fix branches (`release/2026.N.P`)
+      follow it.
 - [ ] At least **3–4 weeks** of QA on that release with no order or recording bugs. Every day
       the daily sync leaves no unresolved orders, and the Account page shows no unexplained
       shortfall, orphan, short or fill drift. The clock restarts with every fix to the order,

@@ -148,10 +148,10 @@ def scan_stop_losses(
                     notifier=notifier,
                 )
             )
-        except Exception as exc:  # noqa: BLE001 - one session must not abort the scan
+        except Exception:
             session.rollback()
-            logger.error(
-                "stop-loss scan failed for session %s: %s", session_row.id, exc
+            logger.exception(
+                "stop-loss scan failed for session %s", session_row.id
             )
 
     if outcomes:
@@ -201,13 +201,12 @@ def _scan_session_stop_losses(
             )
             if outcome is not None:
                 outcomes.append(outcome)
-        except Exception as exc:  # noqa: BLE001 - one ticker must not abort the session
+        except Exception:
             session.rollback()
-            logger.error(
-                "stop-loss failed for %s (session %s): %s",
+            logger.exception(
+                "stop-loss failed for %s (session %s)",
                 entry.ticker,
                 session_row.id,
-                exc,
             )
     return outcomes
 

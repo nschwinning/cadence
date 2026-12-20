@@ -552,7 +552,7 @@ def test_get_order_by_client_id_unknown_returns_none(monkeypatch: pytest.MonkeyP
     def _not_found(*_args: Any, **_kwargs: Any) -> Any:
         from cadence.broker.base import OrderError
 
-        raise OrderError("Alpaca API error: order not found")
+        raise OrderError("Alpaca API error: order not found", status_code=404)
 
     monkeypatch.setattr(broker, "_request", _not_found)
 
@@ -824,3 +824,140 @@ def test_get_quotes_batch_rekeys_class_share_to_canonical() -> None:
     assert quotes["BRK-B"].bid == 459.9
     assert len(session.calls) == 1
     assert session.calls[0]["params"] == {"symbols": "AAPL,BRK.B"}
+
+
+# --- error statuses and log lines ------------------------------------------------
+
+
+class _ErrorResponse:
+    """A response whose ``raise_for_status`` fails with the given HTTP status."""
+
+    def __init__(self, status: int, message: str = "nope") -> None:
+        self.status_code = status
+        self._message = message
+        self.text = "{}"
+
+    def raise_for_status(self) -> None:
+        import requests
+
+        raise requests.exceptions.HTTPError(f"{self.status_code} error", response=self)  # type: ignore[arg-type]
+
+    def json(self) -> Any:
+        return {"message": self._message}
+
+
+class _StatusSession:
+    def __init__(self, status: int) -> None:
+        self._status = status
+
+    def request(self, method: str, url: str, **kwargs: Any) -> _ErrorResponse:
+        return _ErrorResponse(self._status)
+
+
+def test_http_error_carries_its_status_code() -> None:
+    from cadence.broker.base import OrderError
+
+    broker = _broker_with(_StatusSession(429))
+    with pytest.raises(OrderError) as info:
+        broker.get_account_info()
+    assert info.value.status_code == 429
+
+
+@pytest.mark.parametrize(
+    "lookup",
+    [
+        lambda b: b.get_order("o-1"),
+        lambda b: b.get_order_by_client_id("cad-1"),
+        lambda b: b.get_position("AAPL"),
+    ],
+    ids=["get_order", "get_order_by_client_id", "get_position"],
+)
+def test_lookup_returns_none_only_on_404(lookup: Any) -> None:
+    from cadence.broker.base import OrderError
+
+    assert lookup(_broker_with(_StatusSession(404))) is None
+    for status in (429, 500, 401):
+        with pytest.raises(OrderError) as info:
+            lookup(_broker_with(_StatusSession(status)))
+        assert info.value.status_code == status
+
+
+def test_failed_cancel_logs_order_and_status(caplog: pytest.LogCaptureFixture) -> None:
+    broker = _broker_with(_StatusSession(422))
+
+    with caplog.at_level("WARNING", logger="cadence.broker.alpaca"):
+        assert broker.cancel_order("o-7") is False
+
+    assert "o-7" in caplog.text and "status=422" in caplog.text
+
+
+def test_submit_line_names_order_ids_and_status(caplog: pytest.LogCaptureFixture) -> None:
+    broker, _ = _make_broker(
+        {
+            ("POST", "/v2/orders"): {
+                "id": "ord-42",
+                "client_order_id": "cad-b-42",
+                "symbol": "AAPL",
+                "qty": "1",
+                "side": "buy",
+                "type": "market",
+                "status": "accepted",
+            }
+        }
+    )
+
+    with caplog.at_level("INFO", logger="cadence.broker.alpaca"):
+        broker.buy("AAPL", 1, client_order_id="cad-b-42")
+
+    [line] = [r.getMessage() for r in caplog.records if "Submitted order" in r.getMessage()]
+    assert "order_id=ord-42" in line
+    assert "client_order_id=cad-b-42" in line
+    assert "status=" in line
+
+
+def test_quote_failures_are_rate_limited_per_symbol(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from cadence.broker import alpaca as alpaca_module
+
+    clock = [1000.0]
+    monkeypatch.setattr(alpaca_module.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(alpaca_module, "_quote_warned_at", {})
+    broker = _broker_with(_StatusSession(500))
+
+    def warnings() -> list[str]:
+        return [r.getMessage() for r in caplog.records if "quote for" in r.getMessage()]
+
+    with caplog.at_level("WARNING", logger="cadence.broker.alpaca"):
+        broker.get_quote("AAPL")
+        broker.get_quote("AAPL")
+        assert len(warnings()) == 1
+        broker.get_quote("MSFT")
+        assert len(warnings()) == 2
+        clock[0] += 61
+        broker.get_quote("AAPL")
+        assert len(warnings()) == 3
+
+
+def test_outage_logs_once_when_it_opens_and_once_when_it_clears(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import requests
+
+    from cadence.broker import alpaca as alpaca_module
+
+    alpaca_module.reset_outage_state()
+    broker = _broker_with(_DownSession(requests.exceptions.ConnectionError("down")))
+    with caplog.at_level("INFO", logger="cadence.broker.alpaca"):
+        for _ in range(2):
+            with pytest.raises(ConnectionError):
+                broker.is_market_open()
+        alpaca_module._unreachable_until[alpaca_module.PAPER_BASE_URL] = 0.0  # cool-down over
+        broker._session = FakeSession({("GET", "/v2/clock"): {"is_open": True}})  # type: ignore[assignment]
+        broker.is_market_open()
+        broker.is_market_open()
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert sum("Alpaca unreachable at" in m for m in messages) == 1
+    assert sum("Alpaca reachable again" in m for m in messages) == 1
+    alpaca_module.reset_outage_state()

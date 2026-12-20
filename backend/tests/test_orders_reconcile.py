@@ -24,7 +24,8 @@ from cadence.orders.reconcile import reconcile_orders, settle_booked
 from cadence.paper_trading import service as paper_service
 from cadence.paper_trading.models import PaperTrade, SessionPosition
 from cadence.strategy_bots import service as bot_service
-from cadence.strategy_bots.models import BotSession, BotTrade
+from cadence.strategy_bots.engine import ExecutionEngine
+from cadence.strategy_bots.models import BotPosition, BotSession, BotTrade
 
 #: Past every owner's lease.
 _LATER = datetime.now(UTC) + timedelta(hours=1)
@@ -467,3 +468,92 @@ def test_each_account_is_reconciled_with_its_own_broker(
     assert bob_pass.booked == 1
     db_session.refresh(bob_bot)
     assert [p.quantity for p in bob_bot.positions] == [2]
+
+
+# --- lookup errors and gateway log lines ----------------------------------------
+def test_rate_limited_lookup_leaves_the_record_and_logs(
+    db_session: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    bot = _bot(db_session)
+
+    class _RateLimited(StubBroker):
+        def get_order_by_client_id(self, client_order_id: str) -> Order | None:
+            raise BrokerError("too many requests", status_code=429)
+
+    broker = _RateLimited()
+    order = OrderGateway(broker, owner_kind=OrderOwnerKind.BOT, owner_id=bot.id).buy(
+        "AAPL", 1, purpose="entry", context={"asset_id": bot.symbols[0].asset_id}
+    )
+    client_id = order.client_order_id or ""
+
+    with caplog.at_level("WARNING", logger="cadence.orders"):
+        result = reconcile_orders(db_session, broker, now=_LATER)
+
+    assert (result.booked, result.closed, result.remaining) == (0, 0, 1)
+    row = _row(db_session, client_id)
+    assert row.booked_at is None
+    assert row.state != JournalState.NOT_SUBMITTED.value
+    assert any(client_id in m and "status=429" in m for m in caplog.messages)
+
+
+def test_server_error_during_settle_is_not_read_as_not_found(
+    db_session: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    class _Broken(_WorkingBroker):
+        def get_order_by_client_id(self, client_order_id: str) -> Order | None:
+            raise BrokerError("internal error", status_code=500)
+
+    _, client_id = _ai_buy_booked_while_working(db_session, _WorkingBroker())
+
+    with caplog.at_level("WARNING", logger="cadence.orders"):
+        assert settle_booked(db_session, _Broken()) == 0
+
+    row = _row(db_session, client_id)
+    assert (row.settled_at, row.broker_status == NOT_FOUND_STATUS) == (None, False)
+    assert any(client_id in m and "status=500" in m for m in caplog.messages)
+
+
+def test_gateway_logs_a_rejection_with_owner_fields(
+    db_session: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    from cadence.broker.base import OrderError
+
+    bot = _bot(db_session)
+
+    class _Rejecting(StubBroker):
+        def buy(self, *args: Any, **kwargs: Any) -> Order:
+            raise OrderError("insufficient buying power", status_code=403)
+
+    gateway = OrderGateway(_Rejecting(), owner_kind=OrderOwnerKind.BOT, owner_id=bot.id)
+    with caplog.at_level("WARNING", logger="cadence.orders"), pytest.raises(OrderError):
+        gateway.buy("AAPL", 3, purpose="entry", context={"asset_id": bot.symbols[0].asset_id})
+
+    [line] = caplog.messages
+    for part in ("entry", "buy", "3", "AAPL", "bot", str(bot.id), "rejected", "buying power"):
+        assert part in line
+
+
+def test_long_only_refusal_is_logged_once(
+    db_session: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    bot = _bot(db_session)
+    broker = StubBroker()
+    position = BotPosition(
+        asset_id=bot.symbols[0].asset_id,
+        ticker="AAPL",
+        alpaca_symbol="AAPL",
+        quantity=5.0,
+        avg_price=100.0,
+        opened_at=datetime.now(UTC),
+    )
+    bot.positions.append(position)  # the account holds none of it
+    db_session.flush()
+
+    with caplog.at_level("WARNING", logger="cadence"):
+        ExecutionEngine(db_session, broker).exit(
+            bot, position, now=datetime.now(UTC), reason="exit"
+        )
+
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1
+    assert "refused" in warnings[0] and str(bot.id) in warnings[0] and "AAPL" in warnings[0]

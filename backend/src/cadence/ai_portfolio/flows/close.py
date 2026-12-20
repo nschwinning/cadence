@@ -243,9 +243,9 @@ def close_session(
 
         session.refresh(event)
         return event
-    except Exception as exc:  # noqa: BLE001 - persisted as the event's failure reason
+    except Exception as exc:
         session.rollback()
-        logger.error("AI close %s failed: %s", event.id, exc)
+        logger.exception("AI close %s failed", event.id)
         _fail_event(
             session,
             event.id,

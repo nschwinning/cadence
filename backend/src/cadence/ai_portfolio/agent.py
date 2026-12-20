@@ -33,7 +33,7 @@ from typing import Any, Protocol, runtime_checkable
 from agents.run import Runner
 from pydantic import BaseModel, Field
 
-from cadence.agents import build_agent, run_config_for
+from cadence.agents import build_agent, log_agent_run, run_config_for
 from cadence.agents.tools import web_search, web_search_budget
 from cadence.config import settings
 
@@ -393,7 +393,10 @@ async def _run_rebalance(
         model=model or settings.AI_PORTFOLIO_MODEL,
     )
 
-    with web_search_budget(settings.AI_PORTFOLIO_MAX_WEB_SEARCHES):
+    with (
+        web_search_budget(settings.AI_PORTFOLIO_MAX_WEB_SEARCHES),
+        log_agent_run(agent.name, str(agent.model)),
+    ):
         result = await asyncio.wait_for(
             Runner.run(
                 agent,

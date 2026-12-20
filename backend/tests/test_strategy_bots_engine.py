@@ -15,8 +15,10 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from cadence.assets.models import Asset
+from cadence.broker.models import Order, OrderStatus
 from cadence.broker.stub import StubBroker
 from cadence.orders.models import BrokerOrder, JournalState
+from cadence.strategy_bots.constants import DecisionOutcome
 from cadence.strategy_bots.engine import (
     REASON_STOP_LOSS,
     REASON_TAKE_PROFIT,
@@ -111,6 +113,7 @@ def test_enter_zero_shares_is_noop(db_session: Session) -> None:
     )
 
     assert outcome.action == "noop"
+    assert outcome.detail is DecisionOutcome.TOO_SMALL
     assert bot.is_flat
     assert bot.cash == 100_000.0
 
@@ -184,6 +187,7 @@ def test_exit_blocked_backs_off_until_the_account_covers_it(
     # First refusal: flagged, exactly one refused intent journaled.
     outcome = engine.exit(bot, pos, now=_NOW, reason="down cross")
     assert outcome.action == "noop"
+    assert outcome.detail is DecisionOutcome.EXIT_BLOCKED
     assert pos.exit_blocked_at == _NOW
     assert _refused_count(db_session) == 1
 
@@ -191,6 +195,7 @@ def test_exit_blocked_backs_off_until_the_account_covers_it(
     later = _NOW + timedelta(minutes=5)
     outcome = engine.exit(bot, pos, now=later, reason="down cross")
     assert outcome.action == "noop"
+    assert outcome.detail is DecisionOutcome.EXIT_BLOCKED
     assert pos.exit_blocked_at == _NOW
     assert _refused_count(db_session) == 1
     assert bot.total_trades == 1
@@ -199,10 +204,49 @@ def test_exit_blocked_backs_off_until_the_account_covers_it(
     broker.buy("AAPL", 6)
     outcome = engine.exit(bot, pos, now=later, reason="down cross")
     assert outcome.action == "exit"
+    assert outcome.detail is None
     assert pos.exit_blocked_at is None
     assert bot.is_flat
     assert bot.trades[-1].side == "sell"
     assert _refused_count(db_session) == 1
+
+
+class _PendingBroker(StubBroker):
+    """Accepts market orders but never fills them."""
+
+    def submit_order(self, order: Order) -> Order:
+        order.order_id = self._next_order_id()
+        order.status = OrderStatus.SUBMITTED
+        order.submitted_at = _NOW
+        self._orders[order.order_id] = order
+        return order
+
+
+def test_unfilled_entry_is_not_filled_then_unresolved(db_session: Session) -> None:
+    engine = ExecutionEngine(
+        db_session, _PendingBroker(), poll_attempts=1, poll_interval_seconds=0
+    )
+    asset = _add_asset(db_session, "AAPL")
+    bot = _make_bot(db_session)
+
+    def enter() -> DecisionOutcome | None:
+        outcome = engine.enter(
+            bot,
+            asset_id=asset.id,
+            ticker="AAPL",
+            symbol="AAPL",
+            shares=5,
+            price=100.0,
+            now=_NOW,
+            reason="up cross",
+        )
+        assert outcome.action == "noop"
+        return outcome.detail
+
+    assert enter() is DecisionOutcome.NOT_FILLED
+    # The pending order stays journaled, so the next attempt is held back.
+    assert enter() is DecisionOutcome.UNRESOLVED_ORDER
+    assert bot.is_flat
 
 
 # Pure value helpers ------------------------------------------------------

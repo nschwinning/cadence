@@ -9,6 +9,7 @@ non-terminal by a process restart are failed at startup.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager, contextmanager
@@ -22,10 +23,13 @@ from cadence.assets.fundamentals import FundamentalsProvider
 from cadence.assets.market_data import MarketDataProvider
 from cadence.broker.base import Broker
 from cadence.database import SessionLocal
+from cadence.logging_config import submit_logged
 from cadence.recommendations.agent import RecommenderAgent
 from cadence.recommendations.constants import TERMINAL_PHASES, RunPhase, RunTarget
 from cadence.recommendations.models import RecommendationRun
 from cadence.recommendations.service import create_run, execute_run, get_run
+
+logger = logging.getLogger(__name__)
 
 SessionFactory = Callable[[], AbstractContextManager[Session]]
 
@@ -88,8 +92,16 @@ class RecommendationJobRunner:
                 return get_run(session, inflight_id), False
 
             run_id = create_run(session, count, categories, target, model)
-            future = self._executor.submit(
-                self._job, run_id, agent, provider, broker, fundamentals
+            future = submit_logged(
+                self._executor,
+                logger,
+                f"recommendation run {run_id}",
+                self._job,
+                run_id,
+                agent,
+                provider,
+                broker,
+                fundamentals,
             )
             self._active[run_id] = future
 

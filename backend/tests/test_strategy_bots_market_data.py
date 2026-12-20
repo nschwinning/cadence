@@ -5,10 +5,13 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import pytest
+
 from cadence.strategy_bots.market_data import (
     MarketData,
     RestMarketData,
     StubMarketData,
+    lookback_days,
 )
 
 _NOW = datetime(2026, 1, 2, 20, 0, tzinfo=UTC)
@@ -108,6 +111,39 @@ def test_rest_market_data_empty_payload_is_not_fresh() -> None:
     assert result.bars == []
     assert result.as_of is None
     assert result.fresh is False
+
+
+def test_rest_market_data_requests_history_across_sessions() -> None:
+    session = _FakeSession({"bars": []})
+    source = RestMarketData(
+        api_key="k", secret_key="s", feed="iex", freshness_minutes=10, session=session
+    )
+
+    source.latest_bars("AAPL", "5Min", 119, now=_NOW)
+
+    assert session.last_params is not None
+    start = datetime.fromisoformat(session.last_params["start"])
+    # 119 five-minute bars span two sessions: reach back over a weekend and more.
+    assert _NOW - start >= timedelta(days=4)
+    assert session.last_params["sort"] == "desc"
+    assert session.last_params["limit"] == 119
+
+
+@pytest.mark.parametrize(
+    ("timeframe", "count", "expected"),
+    [
+        ("5Min", 13, 7),  # one session
+        ("5Min", 119, 8),  # two sessions
+        ("1Hour", 50, 17),  # eight sessions
+        ("1Day", 200, 285),
+        ("1Week", 10, 75),
+        ("weird", 10, 30),
+    ],
+)
+def test_lookback_days_covers_count_with_weekends(
+    timeframe: str, count: int, expected: int
+) -> None:
+    assert lookback_days(timeframe, count) == expected
 
 
 def test_stub_market_data_returns_fresh_flat_bars() -> None:

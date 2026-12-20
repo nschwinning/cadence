@@ -11,6 +11,7 @@ import type {
   BotKpis,
   BotSession,
   BotSessionSummary,
+  BotTickDecisionListResponse,
   BotTrade,
 } from '../../types/api';
 
@@ -174,6 +175,7 @@ function routeGet(
     session?: BotSession;
     kpis?: BotKpis;
     summary?: BotSessionSummary;
+    decisions?: BotTickDecisionListResponse;
   } = {},
 ) {
   return (url: string) => {
@@ -187,6 +189,10 @@ function routeGet(
       return Promise.resolve({ data: { items: [trade], total: 1 } });
     if (url.endsWith('/summary'))
       return Promise.resolve({ data: overrides.summary ?? summary });
+    if (url.endsWith('/decisions'))
+      return Promise.resolve({
+        data: overrides.decisions ?? { items: [], total: 0, outcome_totals: {} },
+      });
     if (url.endsWith('/bots/presets'))
       return Promise.resolve({
         data: [
@@ -879,5 +885,122 @@ describe('BotSessionPage', () => {
     ).toBeInTheDocument();
     expect(await screen.findByText('Moving-Average Crossover')).toBeInTheDocument();
     expect(screen.queryByText('ma_crossover')).not.toBeInTheDocument();
+  });
+});
+
+describe('BotSessionPage recent decisions', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const tick = {
+    ticked_at: '2026-12-19T15:00:00Z',
+    skipped: false,
+    outcome_counts: { warming_up: 1, hold: 1 },
+    decisions: [
+      { ticker: 'AAPL', phase: 'entry' as const, outcome: 'warming_up' as const, reason: '' },
+      { ticker: 'MSFT', phase: 'entry' as const, outcome: 'hold' as const, reason: 'no crossover' },
+    ],
+  };
+
+  it('shows the totals largest first', async () => {
+    mockedGet.mockImplementation(
+      routeGet({
+        decisions: {
+          items: [tick],
+          total: 1,
+          outcome_totals: { hold: 3, warming_up: 40, entered: 1 },
+        },
+      }),
+    );
+    renderDetail(<BotSessionPage />);
+
+    const totals = await screen.findByRole('list', { name: 'Decision totals' });
+    expect(within(totals).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'Warming up 40',
+      'Hold 3',
+      'Entered 1',
+    ]);
+  });
+
+  it('expands a tick into its per-symbol decisions', async () => {
+    mockedGet.mockImplementation(
+      routeGet({
+        decisions: { items: [tick], total: 1, outcome_totals: tick.outcome_counts },
+      }),
+    );
+    const user = userEvent.setup();
+    renderDetail(<BotSessionPage />);
+
+    const summary = await screen.findByText('Hold 1 · Warming up 1');
+    const details = summary.closest('details')!;
+    expect(details.open).toBe(false);
+    await user.click(summary);
+    expect(details.open).toBe(true);
+    const items = within(details).getAllByRole('listitem').map((li) => li.textContent);
+    expect(items).toEqual(['AAPL — Warming up', 'MSFT — Hold — no crossover']);
+  });
+
+  it('labels a rejected entry with the broker message', async () => {
+    const rejected = {
+      ...tick,
+      outcome_counts: { rejected: 1 },
+      decisions: [
+        {
+          ticker: 'AAPL',
+          phase: 'entry' as const,
+          outcome: 'rejected' as const,
+          reason: 'insufficient buying power',
+        },
+      ],
+    };
+    mockedGet.mockImplementation(
+      routeGet({
+        decisions: { items: [rejected], total: 1, outcome_totals: rejected.outcome_counts },
+      }),
+    );
+    const user = userEvent.setup();
+    renderDetail(<BotSessionPage />);
+
+    const summary = await screen.findByText('Rejected 1');
+    await user.click(summary);
+    const details = summary.closest('details')!;
+    expect(within(details).getByRole('listitem')).toHaveTextContent(
+      'AAPL — Rejected — insufficient buying power',
+    );
+  });
+
+  it('says so when no decision has been recorded yet', async () => {
+    mockedGet.mockImplementation(routeGet());
+    renderDetail(<BotSessionPage />);
+
+    expect(await screen.findByText('No decisions recorded yet.')).toBeInTheDocument();
+  });
+
+  it('pages through older ticks', async () => {
+    const route = routeGet();
+    mockedGet.mockImplementation((url: string, config?: AxiosRequestConfig) => {
+      if (url.endsWith('/decisions')) {
+        const offset = (config?.params as { offset?: number } | undefined)?.offset ?? 0;
+        const ticker = offset === 0 ? 'NEWER' : 'OLDER';
+        return Promise.resolve({
+          data: {
+            items: [{ ...tick, decisions: [{ ...tick.decisions[0], ticker }] }],
+            total: 25,
+            outcome_totals: {},
+          },
+        });
+      }
+      return route(url);
+    });
+    const user = userEvent.setup();
+    renderDetail(<BotSessionPage />);
+
+    const nav = await screen.findByRole('navigation', { name: 'Decision log pagination' });
+    expect(await screen.findByText('NEWER')).toBeInTheDocument();
+    await user.click(within(nav).getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('OLDER')).toBeInTheDocument();
+    expect(within(nav).getByText('Page 2 of 2')).toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: 'Next' })).toBeDisabled();
   });
 });

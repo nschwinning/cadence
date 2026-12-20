@@ -154,7 +154,7 @@ def test_failure_is_recorded_and_counted(db_session: Session) -> None:
     db_session.refresh(bot)
     assert bot.consecutive_failures == 2
     assert bot.last_failure_at == _NOW + timedelta(minutes=5)
-    assert "forbidden" in (bot.last_failure_error or "")
+    assert "Trading disabled" in (bot.last_failure_error or "")
 
 
 def test_success_clears_the_failure(db_session: Session) -> None:
@@ -199,7 +199,7 @@ def test_failure_fields_are_in_the_bot_read_model(client: TestClient, db_session
     body = client.get(f"/api/v1/bots/sessions/{bot.id}").json()
 
     assert body["consecutive_failures"] == 1
-    assert "forbidden" in body["last_failure_error"]
+    assert "Trading disabled" in body["last_failure_error"]
     assert body["last_failure_at"] is not None
 
 
@@ -275,7 +275,7 @@ def test_failing_bots_are_listed(db_session: Session) -> None:
     assert failing.id == bot.id
     assert failing.display_name == service.bot_display_name(bot)
     assert failing.consecutive_failures == 2
-    assert "forbidden" in (failing.last_failure_error or "")
+    assert "Trading disabled" in (failing.last_failure_error or "")
 
 
 def test_overview_endpoint_serialises_tick_health(client: TestClient, db_session: Session) -> None:

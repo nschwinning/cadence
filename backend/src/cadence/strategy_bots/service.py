@@ -18,7 +18,8 @@ import json
 import logging
 import math
 import uuid
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from enum import Enum
 from itertools import pairwise
@@ -65,12 +66,16 @@ from cadence.strategy_bots.constants import (
     BotOrigin,
     BotSessionStatus,
     BotValueResolution,
+    DecisionOutcome,
+    DecisionPhase,
     SizingMethod,
     StopReason,
 )
 from cadence.strategy_bots.engine import (
     REASON_DRAWDOWN,
     REASON_SESSION_STOPPED,
+    REASON_TAKE_PROFIT,
+    EngineOutcome,
     ExecutionEngine,
     take_profit_stop_loss_reason,
     total_value,
@@ -90,6 +95,7 @@ from cadence.strategy_bots.market_data import MarketData
 from cadence.strategy_bots.models import (
     BotSession,
     BotSymbol,
+    BotTickDecision,
     BotTickRun,
     BotTrade,
     BotValuePoint,
@@ -682,6 +688,57 @@ def archive_bot_session(session: Session, bot_id: uuid.UUID) -> BotSession:
 
 
 # Tick runner -------------------------------------------------------------
+@dataclass
+class _DecisionLog:
+    """Collects one tick's per-symbol decisions for a bot and records them."""
+
+    items: list[dict[str, str]] = field(default_factory=list)
+
+    def add(
+        self, ticker: str, phase: DecisionPhase, outcome: DecisionOutcome, reason: str
+    ) -> None:
+        self.items.append(
+            {
+                "ticker": ticker,
+                "phase": phase.value,
+                "outcome": outcome.value,
+                "reason": reason,
+            }
+        )
+
+    def record(
+        self,
+        session: Session,
+        bot: BotSession,
+        *,
+        ticked_at: datetime,
+        skipped: bool = False,
+    ) -> None:
+        session.add(
+            BotTickDecision(
+                bot_session_id=bot.id,
+                ticked_at=ticked_at,
+                skipped=skipped,
+                outcome_counts=dict(Counter(item["outcome"] for item in self.items)),
+                items=self.items,
+            )
+        )
+
+
+def _exit_decision(outcome: EngineOutcome, done: DecisionOutcome) -> DecisionOutcome:
+    """The decision for an attempted exit: ``done`` if it sold, else why it didn't."""
+    if outcome.action == "exit":
+        return done
+    return outcome.detail or DecisionOutcome.NOT_FILLED
+
+
+def _hold_decision(bars: list[Bar], required_history: int) -> DecisionOutcome:
+    """A non-trading signal is a warm-up while the bars are shorter than required."""
+    if len(bars) < required_history:
+        return DecisionOutcome.WARMING_UP
+    return DecisionOutcome.HOLD
+
+
 def _fetch_session_bars(
     bot: BotSession,
     market_data: MarketData,
@@ -750,7 +807,12 @@ def _tick_session(
     bars_by_ticker = _fetch_session_bars(
         bot, market_data, history=history, timeframe=timeframe, now=tick_now
     )
+    log = _DecisionLog()
     if not bars_by_ticker:
+        log.add(
+            "", DecisionPhase.SESSION, DecisionOutcome.NO_FRESH_DATA, "no symbol has fresh bars"
+        )
+        log.record(session, bot, ticked_at=tick_now, skipped=True)
         return False
 
     # Marks for valuation: the fresh close where available, else the position's
@@ -760,15 +822,34 @@ def _tick_session(
 
     # 1. Whole-session drawdown kill-switch — exit everything and stop.
     if total_value(bot, marks) <= bot.peak_value * (1.0 - bot.drawdown_stop_pct):
+        _logger.warning(
+            "bot %s: drawdown kill-switch tripped, value %.2f peak %.2f limit %.1f%%",
+            bot.id,
+            total_value(bot, marks),
+            bot.peak_value,
+            bot.drawdown_stop_pct * 100,
+        )
         liquidated = [position.ticker for position in bot.positions]
         realised_before = bot.realised_pnl
+        drawdown_reason = (
+            f"value {total_value(bot, marks):,.2f} fell {bot.drawdown_stop_pct:.0%} "
+            f"from peak {bot.peak_value:,.2f}"
+        )
         for position in list(bot.positions):
-            engine.exit(bot, position, now=tick_now, reason=REASON_DRAWDOWN)
+            ticker = position.ticker
+            outcome = engine.exit(bot, position, now=tick_now, reason=REASON_DRAWDOWN)
+            log.add(
+                ticker,
+                DecisionPhase.SESSION,
+                _exit_decision(outcome, DecisionOutcome.DRAWDOWN_KILL_SWITCH),
+                drawdown_reason,
+            )
         bot.status = BotSessionStatus.STOPPED.value
         bot.stop_reason = StopReason.DRAWDOWN_KILL_SWITCH.value
         bot.stopped_at = tick_now
         bot.last_tick_at = tick_now
         _record_value_point(session, bot, marks, captured_at=tick_now)
+        log.record(session, bot, ticked_at=tick_now)
         _notify_safely(
             notifier,
             title=f"Cadence bot: {bot_display_name(bot)} drawdown kill-switch",
@@ -780,8 +861,15 @@ def _tick_session(
 
     # 2. Exits before entries — per open position, in deterministic ticker order.
     for position in sorted(bot.positions, key=lambda p: p.ticker):
-        bars = bars_by_ticker.get(position.ticker)
+        ticker = position.ticker
+        bars = bars_by_ticker.get(ticker)
         if bars is None:  # stale this tick: leave the position untouched.
+            log.add(
+                ticker,
+                DecisionPhase.POSITION,
+                DecisionOutcome.NO_FRESH_DATA,
+                "no fresh bar; position left as is",
+            )
             continue
         price = bars[-1].close
         risk_reason = take_profit_stop_loss_reason(
@@ -791,7 +879,19 @@ def _tick_session(
             stop_loss_pct=bot.stop_loss_pct,
         )
         if risk_reason is not None:
-            engine.exit(bot, position, now=tick_now, reason=risk_reason)
+            avg_price = position.avg_price
+            outcome = engine.exit(bot, position, now=tick_now, reason=risk_reason)
+            done = (
+                DecisionOutcome.TAKE_PROFIT
+                if risk_reason == REASON_TAKE_PROFIT
+                else DecisionOutcome.STOP_LOSS
+            )
+            log.add(
+                ticker,
+                DecisionPhase.POSITION,
+                _exit_decision(outcome, done),
+                f"price {price:g} vs average cost {avg_price:g}",
+            )
             continue
         signal = registration.strategy.evaluate(
             bars,
@@ -799,7 +899,20 @@ def _tick_session(
             params,
         )
         if signal.action is SignalAction.EXIT:
-            engine.exit(bot, position, now=tick_now, reason=signal.reason)
+            outcome = engine.exit(bot, position, now=tick_now, reason=signal.reason)
+            log.add(
+                ticker,
+                DecisionPhase.POSITION,
+                _exit_decision(outcome, DecisionOutcome.STRATEGY_EXIT),
+                signal.reason,
+            )
+        else:
+            log.add(
+                ticker,
+                DecisionPhase.POSITION,
+                _hold_decision(bars, params.required_history),
+                signal.reason,
+            )
 
     # 3. Entries — deterministic ascending-ticker order, budget- and slot-bounded.
     method = SizingMethod(bot.sizing_method)
@@ -811,9 +924,21 @@ def _tick_session(
             continue
         bars = bars_by_ticker.get(symbol.ticker)
         if bars is None:
+            log.add(
+                symbol.ticker,
+                DecisionPhase.ENTRY,
+                DecisionOutcome.NO_FRESH_DATA,
+                "no fresh bar",
+            )
             continue
         signal = registration.strategy.evaluate(bars, None, params)
         if signal.action is not SignalAction.ENTER_LONG:
+            log.add(
+                symbol.ticker,
+                DecisionPhase.ENTRY,
+                _hold_decision(bars, params.required_history),
+                signal.reason,
+            )
             continue
         atr_value = (
             atr(bars, bot.atr_period)
@@ -832,6 +957,7 @@ def _tick_session(
         reasons[symbol.ticker] = signal.reason
     candidates.sort(key=lambda c: c.ticker)
 
+    dropped: dict[str, DecisionOutcome] = {}
     planned = plan_entries(
         candidates,
         budget=bot.initial_capital,
@@ -843,9 +969,13 @@ def _tick_session(
         atr_k=bot.atr_k,
         max_position_pct=bot.max_position_pct,
         cash_buffer_pct=bot.cash_buffer_pct,
+        dropped=dropped,
     )
+    for ticker, why in dropped.items():
+        log.add(ticker, DecisionPhase.ENTRY, why, reasons[ticker])
     for entry in planned:
-        engine.enter(
+        ticker = entry.candidate.ticker
+        outcome = engine.enter(
             bot,
             asset_id=entry.candidate.asset_id,
             ticker=entry.candidate.ticker,
@@ -853,11 +983,18 @@ def _tick_session(
             shares=entry.shares,
             price=entry.candidate.price,
             now=tick_now,
-            reason=reasons[entry.candidate.ticker],
+            reason=reasons[ticker],
         )
+        entered = (
+            DecisionOutcome.ENTERED
+            if outcome.action == "enter"
+            else outcome.detail or DecisionOutcome.NOT_FILLED
+        )
+        log.add(ticker, DecisionPhase.ENTRY, entered, outcome.message or reasons[ticker])
 
     bot.last_tick_at = tick_now
     _record_value_point(session, bot, marks, captured_at=tick_now)
+    log.record(session, bot, ticked_at=tick_now)
     return True
 
 
@@ -883,12 +1020,13 @@ def run_tick(
 
     Unrecorded bot orders from earlier ticks are reconciled first. Each session is then
     processed and committed on its own: a session that raises (including a broker
-    rejection) is rolled back alone, counted as failed, and the tick carries on.
+    rejected exit) is rolled back alone, counted as failed, and the tick carries on.
 
     ``owner`` limits the tick to one owner's bots and orders; ``broker``,
     ``market_data`` and ``notifier`` must then be that owner's.
     """
     if not broker.is_market_open():
+        _logger.debug("tick: market closed, nothing to do")
         return TickResult(market_open=False)
 
     tick_now = now or datetime.now(UTC)
@@ -942,6 +1080,14 @@ def run_tick(
             skipped += 1
 
     session.flush()
+    _logger.info(
+        "tick: processed=%d skipped=%d flattened=%d failed=%d reconciled=%d",
+        processed,
+        skipped,
+        flattened,
+        failed,
+        reconciled.booked,
+    )
     return TickResult(
         market_open=True,
         processed=processed,
@@ -1247,6 +1393,7 @@ def run_bot_snapshots(
         )
     _prune_value_points(session, now=now or datetime.now(UTC))
     _prune_tick_runs(session, now=now or datetime.now(UTC))
+    _prune_tick_decisions(session, now=now or datetime.now(UTC))
     session.flush()
     return SnapshotResult(snapshots=count, reconciled=reconciled)
 
@@ -1269,6 +1416,12 @@ def _prune_tick_runs(session: Session, *, now: datetime) -> None:
     """Delete tick outcomes older than the tick-run retention window (daily job)."""
     cutoff = now - timedelta(days=settings.BOT_TICK_RUN_RETENTION_DAYS)
     session.execute(delete(BotTickRun).where(BotTickRun.ran_at < cutoff))
+
+
+def _prune_tick_decisions(session: Session, *, now: datetime) -> None:
+    """Delete per-bot tick decisions older than their retention window (daily job)."""
+    cutoff = now - timedelta(days=settings.BOT_TICK_DECISION_RETENTION_DAYS)
+    session.execute(delete(BotTickDecision).where(BotTickDecision.ticked_at < cutoff))
 
 
 # Tick outcomes -------------------------------------------------------------
@@ -1361,6 +1514,30 @@ def list_bot_snapshots(
         .order_by(BotValueSnapshot.snapshot_date)
     )
     return list(session.execute(stmt).scalars())
+
+
+def list_bot_decisions_page(
+    session: Session, bot: BotSession, *, limit: int, offset: int
+) -> tuple[list[BotTickDecision], int, dict[str, int]]:
+    """One page of a session's tick decisions, newest first, with totals.
+
+    Returns ``(items, total, outcome_totals)``: ``total`` counts the session's retained
+    ticks and ``outcome_totals`` sums each tick's ``outcome_counts`` across all of them.
+    """
+    of_bot = BotTickDecision.bot_session_id == bot.id
+    totals: Counter[str] = Counter()
+    count = 0
+    for counts in session.scalars(select(BotTickDecision.outcome_counts).where(of_bot)):
+        totals.update(counts)
+        count += 1
+    stmt = (
+        select(BotTickDecision)
+        .where(of_bot)
+        .order_by(BotTickDecision.ticked_at.desc(), BotTickDecision.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    return list(session.scalars(stmt)), count, dict(totals)
 
 
 def list_bot_trades_page(

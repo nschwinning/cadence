@@ -516,3 +516,40 @@ class BotTickRun(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class BotTickDecision(Base):
+    """What one tick decided for one bot, per symbol and open position, and why.
+
+    ``items`` holds ``{ticker, phase, outcome, reason}`` objects; ``outcome_counts`` maps
+    each outcome to its count in ``items``. Written in the bot's own unit of work, so a
+    bot whose tick failed has none. The daily snapshot job prunes old rows.
+    """
+
+    __tablename__ = "bot_tick_decisions"
+    __table_args__ = (
+        Index("idx_bot_tick_decisions_session_time", "bot_session_id", "ticked_at"),
+        Index("idx_bot_tick_decisions_ticked_at", "ticked_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        server_default=func.gen_random_uuid(),
+    )
+    bot_session_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("bot_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    ticked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    skipped: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    outcome_counts: Mapped[dict[str, int]] = mapped_column(
+        JSONB, nullable=False, server_default="{}"
+    )
+    items: Mapped[list[dict[str, str]]] = mapped_column(
+        JSONB, nullable=False, server_default="[]"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )

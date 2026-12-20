@@ -30,6 +30,9 @@ from cadence.api.schemas import (
     BotSessionSummaryRead,
     BotSnapshotResponse,
     BotStrategyCatalogEntry,
+    BotTickDecisionItemRead,
+    BotTickDecisionListResponse,
+    BotTickDecisionRead,
     BotTickResponse,
     BotTradeListResponse,
     BotTradeRead,
@@ -362,6 +365,42 @@ def list_bot_trades(
     )
     items = [BotTradeRead.model_validate(trade) for trade in trades]
     return BotTradeListResponse(items=items, total=total)
+
+
+@router.get(
+    "/sessions/{session_id}/decisions",
+    response_model=BotTickDecisionListResponse,
+    dependencies=[ReadBot],
+)
+def list_bot_decisions(
+    session_id: uuid.UUID,
+    db: DbSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> BotTickDecisionListResponse:
+    """Return one page of a session's tick decisions, newest first (404 if unknown).
+
+    ``total`` counts the retained ticks; ``outcome_totals`` sums outcomes over all of them.
+    """
+    try:
+        row = service.get_bot_session(db, session_id)
+    except BotSessionNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    records, total, outcome_totals = service.list_bot_decisions_page(
+        db, row, limit=limit, offset=offset
+    )
+    items = [
+        BotTickDecisionRead(
+            ticked_at=record.ticked_at,
+            skipped=record.skipped,
+            outcome_counts=record.outcome_counts,
+            decisions=[BotTickDecisionItemRead(**item) for item in record.items],
+        )
+        for record in records
+    ]
+    return BotTickDecisionListResponse(items=items, total=total, outcome_totals=outcome_totals)
 
 
 @router.get(

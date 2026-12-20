@@ -2003,21 +2003,25 @@ def test_push_titles_use_the_display_name(db_session: Session) -> None:
 
 # Per-bot isolation (the 2026-11-10 incident) ------------------------------
 class _RejectingBuyBroker(_OpenableBroker):
-    """Open-market stub whose buys of one symbol are refused by the broker (403)."""
+    """Open-market stub whose buys of one symbol are refused with trading disabled.
+
+    A plain broker refusal is only a per-ticker "rejected" decision; this refusal
+    fails the bot, and keeps failing it every tick.
+    """
 
     def __init__(self, reject: str) -> None:
         super().__init__()
         self._reject = reject
 
     def buy(self, symbol, quantity, *args, **kwargs):  # type: ignore[no-untyped-def, override]
-        from cadence.broker.base import OrderError
+        from cadence.environment import TradingDisabledError
 
         if symbol == self._reject:
-            raise OrderError("Alpaca API error: forbidden")
+            raise TradingDisabledError("Trading disabled: account mismatch")
         return super().buy(symbol, quantity, *args, **kwargs)
 
 
-def test_one_bots_rejection_does_not_fail_or_undo_the_tick(db_session: Session) -> None:
+def test_one_bots_failure_does_not_fail_or_undo_the_tick(db_session: Session) -> None:
     broker = _RejectingBuyBroker(reject="NVDA")
     stopped = _stopped_bot_with_positions(db_session, broker)
     _add_asset(db_session, "NVDA")

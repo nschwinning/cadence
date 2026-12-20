@@ -1,0 +1,169 @@
+# Grafana-managed alert rules over this environment's Loki. Grafana expands
+# environment variables in provisioning files, so no dollar sign may appear in here.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: cadence-errors
+    folder: Cadence
+    interval: 1m
+    rules:
+      - uid: cadence-error-lines
+        title: ERROR log lines
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: loki
+            model:
+              refId: A
+              editorMode: code
+              queryType: instant
+              expr: 'sum(count_over_time({level=~"ERROR|CRITICAL"} [5m])) or vector(0)'
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels: { severity: error }
+        annotations:
+          summary: A service logged ERROR or CRITICAL lines in the last 5 minutes.
+          description: Open the Cadence logs dashboard, panel Recent errors.
+
+      - uid: cadence-cron-fail
+        title: Cron job failed
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: loki
+            model:
+              refId: A
+              editorMode: code
+              queryType: instant
+              expr: 'sum(count_over_time({service="cron"} |= " FAIL " [5m])) or vector(0)'
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels: { severity: error }
+        annotations:
+          summary: A scheduled job logged FAIL in the last 5 minutes.
+          description: Open the Cadence logs dashboard, panel Cron job outcomes.
+
+  # A daily job that has not logged `ok` for 26 hours. Every job here is also
+  # covered by the FAIL rule; these catch a job that never ran at all.
+  - orgId: 1
+    name: cadence-daily-jobs
+    folder: Cadence
+    interval: 10m
+    rules:
+      - uid: cadence-missing-snapshot
+        title: Daily snapshot missing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 93600, to: 0 }
+            datasourceUid: loki
+            model:
+              refId: A
+              editorMode: code
+              queryType: instant
+              expr: 'sum(count_over_time({service="cron"} |= "job=snapshot ok" [26h])) or vector(0)'
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+        noDataState: Alerting
+        execErrState: Error
+        for: 0s
+        labels: { severity: warning }
+        annotations:
+          summary: No successful snapshot job in the last 26 hours.
+
+      - uid: cadence-missing-reconcile
+        title: Daily reconcile missing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 93600, to: 0 }
+            datasourceUid: loki
+            model:
+              refId: A
+              editorMode: code
+              queryType: instant
+              expr: 'sum(count_over_time({service="cron"} |= "job=reconcile ok" [26h])) or vector(0)'
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+        noDataState: Alerting
+        execErrState: Error
+        for: 0s
+        labels: { severity: warning }
+        annotations:
+          summary: No successful reconcile job in the last 26 hours.
+
+      # Weekdays only: the `schedule` label routes it through the weekend mute timing.
+      - uid: cadence-missing-bot-snapshot
+        title: Daily bot snapshot missing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 93600, to: 0 }
+            datasourceUid: loki
+            model:
+              refId: A
+              editorMode: code
+              queryType: instant
+              expr: 'sum(count_over_time({service="cron"} |= "job=bot-snapshot ok" [26h])) or vector(0)'
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+        noDataState: Alerting
+        execErrState: Error
+        for: 0s
+        labels: { severity: warning, schedule: weekdays }
+        annotations:
+          summary: No successful bot snapshot job in the last 26 hours (weekdays).

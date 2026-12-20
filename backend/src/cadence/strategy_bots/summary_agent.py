@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 from agents.run import Runner
 from pydantic import BaseModel, Field
 
-from cadence.agents import build_agent, run_config_for
+from cadence.agents import build_agent, log_agent_run, run_config_for
 from cadence.config import settings
 from cadence.platform_settings.service import get_recommender_model
 from cadence.strategy_bots.errors import BotSummaryUnavailableError
@@ -177,12 +177,13 @@ class OpenAIBotSessionSummaryAgent:
         )
         timeout = settings.RECOMMENDER_AGENT_TIMEOUT_SECONDS
         try:
-            result = await asyncio.wait_for(
-                Runner.run(
-                    agent, prompt, max_turns=1, run_config=run_config_for(str(agent.model))
-                ),
-                timeout=timeout,
-            )
+            with log_agent_run(_AGENT_NAME, str(agent.model)):
+                result = await asyncio.wait_for(
+                    Runner.run(
+                        agent, prompt, max_turns=1, run_config=run_config_for(str(agent.model))
+                    ),
+                    timeout=timeout,
+                )
         except TimeoutError as exc:
             raise BotSummaryUnavailableError(
                 f"The session summary timed out after {timeout}s."

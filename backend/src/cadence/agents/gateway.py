@@ -19,6 +19,8 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import json
+import logging
+import time
 from collections.abc import Iterator, Mapping
 from typing import TYPE_CHECKING
 
@@ -32,6 +34,29 @@ from cadence.credentials.context import current_run_keys
 
 if TYPE_CHECKING:
     from cadence.credentials.service import KeySet
+
+_logger = logging.getLogger(__name__)
+
+
+@contextlib.contextmanager
+def log_agent_run(agent: str, model: str) -> Iterator[None]:
+    """Log one INFO line per agent run: agent, model, duration and outcome."""
+    started = time.monotonic()
+    outcome = "failed"
+    try:
+        yield
+        outcome = "succeeded"
+    except TimeoutError:
+        outcome = "timed out"
+        raise
+    finally:
+        _logger.info(
+            "agent run: agent=%s model=%s duration=%.1fs outcome=%s",
+            agent,
+            model,
+            time.monotonic() - started,
+            outcome,
+        )
 
 # Per-run spend-log metadata, set by the caller that knows the Cadence run and
 # (for portfolio-scoped runs) the session/portfolio it belongs to, and read at

@@ -56,4 +56,5 @@ class PushoverNotifier:
                 response.text,
             )
             return False
+        logger.info("Pushover notification sent: %s", title or "(untitled)")
         return True

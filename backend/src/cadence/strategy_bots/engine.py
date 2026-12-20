@@ -25,11 +25,13 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
-from cadence.broker.base import Broker
+from cadence.broker.base import Broker, BrokerError, OrderError
 from cadence.broker.models import Order, OrderSide, OrderStatus
+from cadence.environment import TradingDisabledError
 from cadence.orders import journal
 from cadence.orders.gateway import QUANTITY_EPSILON, OrderGateway, WouldShortError
 from cadence.orders.models import OrderOwnerKind
+from cadence.strategy_bots.constants import DecisionOutcome
 from cadence.strategy_bots.models import BotPosition, BotSession, BotTrade
 
 _logger = logging.getLogger(__name__)
@@ -88,6 +90,10 @@ class EngineOutcome:
     action: str
     #: The trade recorded, if any.
     trade: BotTrade | None = None
+    #: Why a "noop" did nothing (a :class:`DecisionOutcome`), else ``None``.
+    detail: DecisionOutcome | None = None
+    #: The broker's message when it rejected the order.
+    message: str | None = None
 
 
 def book_entry_fill(
@@ -133,6 +139,7 @@ def book_entry_fill(
         ) / total
         existing.quantity = total
     bot.cash -= quantity * price + trade.fees
+    _log_fill(bot, trade, order)
     return trade
 
 
@@ -166,7 +173,21 @@ def book_exit_fill(
         else:
             position.quantity -= quantity
     bot.cash += quantity * price - trade.fees
+    _log_fill(bot, trade, order)
     return trade
+
+
+def _log_fill(bot: BotSession, trade: BotTrade, order: Order) -> None:
+    _logger.info(
+        "bot %s: filled %s %s %s @ %s client_order_id=%s reason=%s",
+        bot.id,
+        trade.side,
+        trade.quantity,
+        trade.ticker,
+        trade.filled_price,
+        order.client_order_id,
+        trade.reason,
+    )
 
 
 def _record_trade(
@@ -235,7 +256,7 @@ class ExecutionEngine:
         if journal.has_unresolved(
             self._db, owner_kind=OrderOwnerKind.BOT, owner_id=bot.id, ticker=ticker
         ):
-            _logger.info("bot %s: %s has an unresolved order; not trading it", bot.id, ticker)
+            _logger.debug("bot %s: %s has an unresolved order; not trading it", bot.id, ticker)
             return True
         return False
 
@@ -252,20 +273,29 @@ class ExecutionEngine:
         reason: str,
     ) -> EngineOutcome:
         """Submit a whole-share long entry; on fill create the position and debit cash."""
-        if shares < 1 or self._blocked(bot, ticker):
-            return EngineOutcome(action="noop")
+        if shares < 1:
+            return EngineOutcome(action="noop", detail=DecisionOutcome.TOO_SMALL)
+        if self._blocked(bot, ticker):
+            return EngineOutcome(action="noop", detail=DecisionOutcome.UNRESOLVED_ORDER)
 
-        order = self._submit_and_poll(
-            self._gateway(bot).buy(
+        try:
+            submitted = self._gateway(bot).buy(
                 ticker,
                 float(shares),
                 purpose=reason,
                 broker_symbol=symbol,
                 context={"asset_id": asset_id},
             )
-        )
+        except TradingDisabledError:
+            # The whole deployment may not trade: a bot failure, not a per-order refusal.
+            raise
+        except OrderError as exc:
+            return EngineOutcome(
+                action="noop", detail=DecisionOutcome.REJECTED, message=str(exc)
+            )
+        order = self._submit_and_poll(submitted)
         if order.status is not OrderStatus.FILLED or order.filled_price is None:
-            return EngineOutcome(action="noop")
+            return EngineOutcome(action="noop", detail=DecisionOutcome.NOT_FILLED)
 
         trade_qty = order.filled_quantity or float(shares)
         trade = book_entry_fill(
@@ -308,15 +338,15 @@ class ExecutionEngine:
         quantity = position.quantity
         if quantity <= 0:
             bot.positions.remove(position)
-            return EngineOutcome(action="noop")
+            return EngineOutcome(action="noop", detail=DecisionOutcome.TOO_SMALL)
         if self._blocked(bot, position.ticker):
-            return EngineOutcome(action="noop")
+            return EngineOutcome(action="noop", detail=DecisionOutcome.UNRESOLVED_ORDER)
 
         gateway = self._gateway(bot)
         if position.exit_blocked_at is not None:
             held = gateway.held_quantity(position.alpaca_symbol)
             if held + QUANTITY_EPSILON < quantity:
-                return EngineOutcome(action="noop")
+                return EngineOutcome(action="noop", detail=DecisionOutcome.EXIT_BLOCKED)
 
         try:
             submitted = gateway.sell(
@@ -327,19 +357,13 @@ class ExecutionEngine:
                 context={"asset_id": position.asset_id},
             )
         except WouldShortError:
-            _logger.warning(
-                "bot %s: not selling %s %s — the account holds less",
-                bot.id,
-                quantity,
-                position.ticker,
-            )
             if position.exit_blocked_at is None:
                 position.exit_blocked_at = now
-            return EngineOutcome(action="noop")
+            return EngineOutcome(action="noop", detail=DecisionOutcome.EXIT_BLOCKED)
         position.exit_blocked_at = None
         order = self._submit_and_poll(submitted)
         if order.status is not OrderStatus.FILLED or order.filled_price is None:
-            return EngineOutcome(action="noop")
+            return EngineOutcome(action="noop", detail=DecisionOutcome.NOT_FILLED)
 
         sold = order.filled_quantity or quantity
         trade = book_exit_fill(
@@ -368,7 +392,12 @@ class ExecutionEngine:
         while not order.is_complete and attempts < self._poll_attempts:
             time.sleep(self._poll_interval)
             if order.order_id is not None:
-                refreshed = self._broker.get_order(order.order_id)
+                try:
+                    refreshed = self._broker.get_order(order.order_id)
+                except BrokerError as exc:
+                    # Keep the last known state; reconciliation settles the order later.
+                    _logger.warning("polling order %s failed: %s", order.order_id, exc)
+                    refreshed = None
                 if refreshed is not None:
                     refreshed.client_order_id = order.client_order_id
                     order = refreshed

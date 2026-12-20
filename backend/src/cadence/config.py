@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -123,6 +123,10 @@ class Settings(BaseSettings):
     ALPACA_ALLOW_LIVE: bool = False
     # This deployment's name, shown in the UI header (e.g. "QA", "PRD").
     CADENCE_ENVIRONMENT: str = "QA"
+    # Root log level (DEBUG, INFO, WARNING, ERROR) and output format: human-readable
+    # text, or one JSON object per line for a log store such as Loki.
+    LOG_LEVEL: str = "INFO"
+    LOG_FORMAT: Literal["text", "json"] = "text"
     # Opt-in offline stub for the Alpaca client (no network calls), for the
     # Docker end-to-end smoke or local dev without Alpaca credentials.
     ALPACA_STUB: bool = False
@@ -323,6 +327,9 @@ class Settings(BaseSettings):
     #: Days of bot tick outcomes (``bot_tick_runs``) kept for the dashboard's tick
     #: health; the daily bot snapshot job prunes older rows.
     BOT_TICK_RUN_RETENTION_DAYS: int = 7
+    #: Days of per-bot tick decisions (``bot_tick_decisions``) kept for the bot detail
+    #: page; the daily bot snapshot job prunes older rows.
+    BOT_TICK_DECISION_RETENTION_DAYS: int = 7
     #: While the equity market is open, bot ticks are reported as stale on the dashboard
     #: when none has been recorded for longer than this (the tick runs every 5 minutes).
     BOT_TICK_STALE_MINUTES: int = 15
@@ -364,6 +371,14 @@ class Settings(BaseSettings):
     # reported as unreachable with a timeout detail so a slow or hung backend can
     # never delay the overall /system/status response beyond roughly this value.
     SYSTEM_STATUS_PROBE_TIMEOUT_SECONDS: float = 5.0
+
+    @field_validator("LOG_LEVEL")
+    @classmethod
+    def _check_log_level(cls, value: str) -> str:
+        level = value.strip().upper()
+        if level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
+            raise ValueError(f"unknown log level: {value!r}")
+        return level
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod

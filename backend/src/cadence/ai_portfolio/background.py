@@ -14,6 +14,7 @@ manual trigger both skip sessions already rebalancing.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -35,7 +36,10 @@ from cadence.broker.base import Broker
 from cadence.credentials.context import run_keys
 from cadence.credentials.service import KeySet
 from cadence.database import SessionLocal
+from cadence.logging_config import submit_logged
 from cadence.notify.base import Notifier
+
+logger = logging.getLogger(__name__)
 
 SessionFactory = Callable[[], AbstractContextManager[Session]]
 
@@ -98,8 +102,16 @@ class AIPortfolioJobRunner:
         """
         with self._lock:
             event = service.create_build_event(session, params, owner_user_id=owner_user_id)
-            future = self._executor.submit(
-                self._job_build, event.id, agent, broker, provider, keys
+            future = submit_logged(
+                self._executor,
+                logger,
+                f"AI portfolio build {event.id}",
+                self._job_build,
+                event.id,
+                agent,
+                broker,
+                provider,
+                keys,
             )
             self._active[event.id] = future
         return event
@@ -141,7 +153,10 @@ class AIPortfolioJobRunner:
                 return existing, False
 
             event = service.create_rebalance_event(session, session_id)
-            future = self._executor.submit(
+            future = submit_logged(
+                self._executor,
+                logger,
+                f"AI portfolio rebalance {event.id}",
                 self._job_rebalance,
                 event.id,
                 agent,

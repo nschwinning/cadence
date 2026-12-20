@@ -781,7 +781,11 @@ def _await_fill(broker: Broker, order: Order) -> Order:
         if order.is_complete or order.order_id is None:
             return order
         time.sleep(_FILL_POLL_INTERVAL_SECONDS)
-        refreshed = broker.get_order(order.order_id)
+        try:
+            refreshed = broker.get_order(order.order_id)
+        except BrokerError as exc:
+            _logger.warning("fill poll for order %s failed: %s", order.order_id, exc)
+            continue
         if refreshed is not None:
             order = refreshed
     return order

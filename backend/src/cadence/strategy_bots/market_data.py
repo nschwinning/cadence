@@ -17,6 +17,8 @@ signal.
 
 from __future__ import annotations
 
+import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -67,6 +69,38 @@ def _parse_timestamp(value: str) -> datetime:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=UTC)
     return parsed
+
+
+#: Minutes in a regular US equity session; a day bar counts as one session.
+_SESSION_MINUTES = 390
+_UNIT_MINUTES = {
+    "min": 1,
+    "t": 1,
+    "hour": 60,
+    "h": 60,
+    "day": _SESSION_MINUTES,
+    "d": _SESSION_MINUTES,
+    "week": 5 * _SESSION_MINUTES,
+    "w": 5 * _SESSION_MINUTES,
+    "month": 21 * _SESSION_MINUTES,
+    "m": 21 * _SESSION_MINUTES,
+}
+_TIMEFRAME_RE = re.compile(r"^(\d+)([A-Za-z]+)$")
+_FALLBACK_LOOKBACK_DAYS = 30
+
+
+def lookback_days(timeframe: str, count: int) -> int:
+    """Calendar days a bar request must reach back to return ``count`` bars.
+
+    Sessions needed are rounded up, scaled by 7/5 for weekends, plus five days for
+    holidays and sparse IEX bars. An unrecognised timeframe falls back to 30 days.
+    """
+    match = _TIMEFRAME_RE.match(timeframe.strip())
+    unit = _UNIT_MINUTES.get(match.group(2).lower()) if match else None
+    if match is None or unit is None:
+        return _FALLBACK_LOOKBACK_DAYS
+    sessions = math.ceil(max(count, 1) * int(match.group(1)) * unit / _SESSION_MINUTES)
+    return math.ceil(sessions * 7 / 5) + 5
 
 
 def _parse_bar(raw: Mapping[str, Any]) -> Bar:
@@ -121,9 +155,15 @@ class RestMarketData:
     def latest_bars(
         self, symbol: str, timeframe: str, count: int, *, now: datetime
     ) -> BarsResult:
-        """Fetch the ``count`` most-recent ``timeframe`` bars for ``symbol``."""
+        """Fetch the ``count`` most-recent ``timeframe`` bars for ``symbol``.
+
+        Without ``start`` Alpaca returns only the current day's bars, so the request
+        reaches back across earlier sessions far enough for ``count`` bars.
+        """
+        start = (now - timedelta(days=lookback_days(timeframe, count))).replace(microsecond=0)
         params = {
             "timeframe": timeframe,
+            "start": start.astimezone(UTC).isoformat().replace("+00:00", "Z"),
             "limit": count,
             # Explicit, always — the whole point of the seam.
             "feed": self._feed,

@@ -4522,7 +4522,7 @@ def test_scan_stop_losses_skips_missing_quote(db_session: Session) -> None:
 
 
 def test_scan_stop_losses_isolates_session_failures(
-    db_session: Session, monkeypatch: pytest.MonkeyPatch
+    db_session: Session, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     provider = _seed_universe(db_session, "AAPL", "MSFT")
     # Both sessions share one broker so its in-memory positions cover both builds.
@@ -4548,10 +4548,14 @@ def test_scan_stop_losses_isolates_session_failures(
         }
     )
 
-    outcomes = service.scan_stop_losses(db_session, broker=broker)
+    with caplog.at_level("ERROR", logger="cadence.ai_portfolio"):
+        outcomes = service.scan_stop_losses(db_session, broker=broker)
 
     # The failing session is skipped; the healthy one still stops out.
     assert {o.ticker for o in outcomes} == {"MSFT"}
+    # Its failure is logged with the traceback.
+    [failure] = [r for r in caplog.records if "stop-loss scan failed" in r.getMessage()]
+    assert failure.exc_info is not None
     assert "MSFT" not in _ledger_by_ticker(db_session, s2)
 
 

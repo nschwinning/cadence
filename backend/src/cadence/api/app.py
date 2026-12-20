@@ -45,6 +45,7 @@ from cadence.credentials.errors import (
     MissingKeysError,
 )
 from cadence.credentials.startup import prepare_credentials
+from cadence.logging_config import RequestContextMiddleware, configure_logging
 from cadence.recommendations.background import cleanup_orphaned_runs_on_startup
 from cadence.technical_indicators.background import (
     cleanup_orphaned_runs_on_startup as cleanup_orphaned_indicator_runs_on_startup,
@@ -77,6 +78,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     """Build and configure the FastAPI application."""
+    configure_logging(settings)
     # Register the LiteLLM model-gateway as the SDK's default client when a proxy
     # endpoint is configured. No-op (SDK keeps its implicit OpenAI client) when
     # LITELLM_BASE_URL is empty, so the disabled path and tests are unaffected.
@@ -98,6 +100,8 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    # Added last so it is the outermost layer and every response carries the id.
+    app.add_middleware(RequestContextMiddleware)
 
     @app.exception_handler(ConnectionError)
     async def _broker_unavailable(
@@ -111,6 +115,9 @@ def create_app() -> FastAPI:
         that reliably catches it. Tradability is hard-required, so an add that
         cannot reach the broker is unavailable, not a client error.
         """
+        logger.warning(
+            "broker unavailable: %s %s answered 503: %s", request.method, request.url.path, exc
+        )
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content={"detail": str(exc) or "Brokerage is unavailable"},

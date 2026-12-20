@@ -831,9 +831,9 @@ def run_rebalance_event(
                     portfolio.name, trade_results, realized_pnl
                 ),
             )
-    except Exception as exc:  # noqa: BLE001 - persisted as the event's failure reason
+    except Exception as exc:
         session.rollback()
-        logger.error("AI rebalance %s failed: %s", event_id, exc)
+        logger.exception("AI rebalance %s failed", event_id)
         reason = _humanize_failure(exc)
         _fail_event(
             session,

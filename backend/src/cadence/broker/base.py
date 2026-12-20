@@ -27,7 +27,16 @@ from cadence.broker.models import (
 
 
 class BrokerError(Exception):
-    """Base exception for broker errors."""
+    """Base exception for broker errors.
+
+    ``status_code`` is the broker's HTTP status when the error came from an HTTP
+    response (``None`` otherwise), so callers can tell "not found" (404) apart from
+    rate limiting, server or auth errors.
+    """
+
+    def __init__(self, *args: object, status_code: int | None = None) -> None:
+        super().__init__(*args)
+        self.status_code = status_code
 
 
 class ConnectionError(BrokerError):

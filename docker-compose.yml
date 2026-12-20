@@ -1,3 +1,11 @@
+# Container logs: json-file with rotation, so no container can fill the host's disk
+# (about 30 MB per container at most).
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
 services:
   db:
     image: postgres:16-alpine
@@ -21,6 +29,7 @@ services:
       timeout: 5s
       retries: 10
     restart: unless-stopped
+    logging: *default-logging
 
   litellm:
     # Optional model-provider gateway. Routes agent runs by model alias (gpt-* ->
@@ -54,6 +63,7 @@ services:
       retries: 5
       start_period: 30s
     restart: unless-stopped
+    logging: *default-logging
 
   sentiment-service:
     # News-sentiment scoring sidecar. Serves a dynamically-quantized int8 FinBERT
@@ -75,6 +85,7 @@ services:
       retries: 12
       start_period: 180s
     restart: unless-stopped
+    logging: *default-logging
 
   backend:
     build: ./backend
@@ -151,6 +162,12 @@ services:
       # sessions can score. The backend still degrades gracefully if the sidecar
       # is unreachable.
       SENTIMENT_SERVICE_URL: http://sentiment-service:8080
+      # Logging: level (DEBUG|INFO|WARNING|ERROR) and format (text | json; use json
+      # with the `logging` profile). See docs/environments.md, Logs.
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-text}
+      # Hot reload on source changes; DEV only (.env.dev.example sets it).
+      BACKEND_RELOAD: ${BACKEND_RELOAD:-false}
     ports:
       # Host 8002 -> container 8000 (8000/8001 already used by other apps locally).
       # Bound to 127.0.0.1: reachable on the host for debugging only; the network
@@ -164,10 +181,16 @@ services:
     volumes:
       # Live-mount source for hot reload; deps/venv stay baked in the image
       - ./backend/src:/app/src
-    # Apply migrations (Alembic owns the schema), then run uvicorn with reload
-    command: >
-      sh -c "alembic upgrade head &&
-             uvicorn cadence.api.app:app --host 0.0.0.0 --port 8000 --reload --reload-dir /app/src"
+    # Apply migrations (Alembic owns the schema), then run uvicorn, with hot reload
+    # only when BACKEND_RELOAD=true. `exec` lets uvicorn receive SIGTERM directly.
+    # `$$` keeps expansion in the container shell.
+    command:
+      - sh
+      - -c
+      - |
+        alembic upgrade head || exit 1
+        if [ "$${BACKEND_RELOAD:-false}" = true ]; then set -- --reload --reload-dir /app/src; fi
+        exec uvicorn cadence.api.app:app --host 0.0.0.0 --port 8000 "$$@"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health').status==200 else 1)"]
       interval: 10s
@@ -175,9 +198,10 @@ services:
       retries: 5
       start_period: 30s
     restart: unless-stopped
+    logging: *default-logging
 
   cron:
-    # Daily triggers. On weekday schedules (interpreted in the configured
+    # Scheduled triggers. On weekday schedules (interpreted in the configured
     # timezone) it POSTs two AI-portfolio endpoints, each guarded by the
     # X-Cron-Token shared secret: the daily rebalance (default 09:35 America/
     # New_York, just after the US open) and the end-of-day value snapshot +
@@ -247,129 +271,14 @@ services:
     depends_on:
       backend:
         condition: service_healthy
-    # Install curl + tzdata, stash the token in a file, then generate the
-    # trigger scripts that POST their endpoints with the shared token, and a
-    # crontab with one line per script. `$$` keeps expansion in the container
-    # shell; `\"` embeds a literal quote (not compose interpolation).
-    command: >
-      sh -c "apk add --no-cache curl tzdata >/dev/null &&
-      cp /usr/share/zoneinfo/$${TZ} /etc/localtime 2>/dev/null || true;
-      printf %s \"$${REBALANCE_CRON_TOKEN}\" > /tmp/cron.token &&
-      printf '%s\n'
-      '#!/bin/sh'
-      'set -eu'
-      'B=http://backend:8000/api/v1'
-      'T=$$(cat /tmp/cron.token)'
-      'curl -fsS -X POST -H X-Cron-Token:$$T $$B/ai-portfolio/rebalance-daily >/dev/null'
-      > /usr/local/bin/rebalance.sh &&
-      printf '%s\n'
-      '#!/bin/sh'
-      'set -eu'
-      'B=http://backend:8000/api/v1'
-      'T=$$(cat /tmp/cron.token)'
-      'curl -fsS -X POST -H X-Cron-Token:$$T $$B/ai-portfolio/rebalance-crypto-daily >/dev/null'
-      > /usr/local/bin/crypto-rebalance.sh &&
-      printf '%s\n'
-      '#!/bin/sh'
-      'set -eu'
-      'B=http://backend:8000/api/v1'
-      'T=$$(cat /tmp/cron.token)'
-      'curl -fsS -X POST -H X-Cron-Token:$$T $$B/ai-portfolio/fetch-benchmarks >/dev/null'
-      > /usr/local/bin/benchmark.sh &&
-      printf '%s\n'
-      '#!/bin/sh'
-      'set -eu'
-      'B=http://backend:8000/api/v1'
-      'T=$$(cat /tmp/cron.token)'
-      'curl -fsS -X POST -H X-Cron-Token:$$T $$B/ai-portfolio/snapshot-daily >/dev/null'
-      > /usr/local/bin/snapshot.sh &&
-      printf '%s\n'
-      '#!/bin/sh'
-      'set -eu'
-      'B=http://backend:8000/api/v1'
-      'T=$$(cat /tmp/cron.token)'
-      'curl -fsS -X POST -H X-Cron-Token:$$T $$B/technical-indicators/runs >/dev/null'
-      > /usr/local/bin/indicators.sh &&
-      printf '%s\n'
-      '#!/bin/sh'
-      'set -eu'
-      'B=http://backend:8000/api/v1'
-      'T=$$(cat /tmp/cron.token)'
-      'curl -fsS --max-time 3600 -X POST -H X-Cron-Token:$$T $$B/price-ml/refresh >/dev/null'
-      > /usr/local/bin/price-ml.sh &&
-      printf '%s\n'
-      '#!/bin/sh'
-      'set -eu'
-      'B=http://backend:8000/api/v1'
-      'T=$$(cat /tmp/cron.token)'
-      'curl -fsS --max-time 3600 -X POST -H X-Cron-Token:$$T $$B/assets/fundamentals/refresh >/dev/null'
-      > /usr/local/bin/fundamentals.sh &&
-      printf '%s\n'
-      '#!/bin/sh'
-      'set -eu'
-      'B=http://backend:8000/api/v1'
-      'T=$$(cat /tmp/cron.token)'
-      'curl -fsS -X POST -H X-Cron-Token:$$T $$B/bots/tick >/dev/null'
-      > /usr/local/bin/bot-tick.sh &&
-      printf '%s\n'
-      '#!/bin/sh'
-      'set -eu'
-      'B=http://backend:8000/api/v1'
-      'T=$$(cat /tmp/cron.token)'
-      'curl -fsS -X POST -H X-Cron-Token:$$T $$B/bots/snapshot-daily >/dev/null'
-      > /usr/local/bin/bot-snapshot.sh &&
-      printf '%s\n'
-      '#!/bin/sh'
-      'set -eu'
-      'B=http://backend:8000/api/v1'
-      'T=$$(cat /tmp/cron.token)'
-      'curl -fsS -X POST -H X-Cron-Token:$$T $$B/bot-orchestrators/run-due >/dev/null'
-      > /usr/local/bin/orchestrator.sh &&
-      printf '%s\n'
-      '#!/bin/sh'
-      'set -eu'
-      'B=http://backend:8000/api/v1'
-      'T=$$(cat /tmp/cron.token)'
-      'curl -fsS -X POST -H X-Cron-Token:$$T $$B/ai-portfolio/scan-stop-losses >/dev/null'
-      > /usr/local/bin/stop-loss.sh &&
-      printf '%s\n'
-      '#!/bin/sh'
-      'set -eu'
-      'B=http://backend:8000/api/v1'
-      'T=$$(cat /tmp/cron.token)'
-      'curl -fsS -X POST -H X-Cron-Token:$$T $$B/ai-portfolio/reconcile-daily >/dev/null'
-      > /usr/local/bin/reconcile.sh &&
-      printf '%s\n'
-      '#!/bin/sh'
-      'set -eu'
-      'B=http://backend:8000/api/v1'
-      'T=$$(cat /tmp/cron.token)'
-      'curl -fsS -X POST -H X-Cron-Token:$$T $$B/ai-portfolio/daily-run-snapshot >/dev/null'
-      > /usr/local/bin/learning-snapshot.sh &&
-      printf '%s\n'
-      '#!/bin/sh'
-      'set -eu'
-      'B=http://backend:8000/api/v1'
-      'T=$$(cat /tmp/cron.token)'
-      'curl -fsS -X POST -H X-Cron-Token:$$T $$B/savings-plans/book-due >/dev/null'
-      > /usr/local/bin/savings-plan.sh &&
-      chmod +x /usr/local/bin/rebalance.sh /usr/local/bin/crypto-rebalance.sh /usr/local/bin/benchmark.sh /usr/local/bin/snapshot.sh /usr/local/bin/indicators.sh /usr/local/bin/price-ml.sh /usr/local/bin/fundamentals.sh /usr/local/bin/bot-tick.sh /usr/local/bin/bot-snapshot.sh /usr/local/bin/orchestrator.sh /usr/local/bin/stop-loss.sh /usr/local/bin/reconcile.sh /usr/local/bin/learning-snapshot.sh /usr/local/bin/savings-plan.sh &&
-      echo \"$${REBALANCE_SCHEDULE} /usr/local/bin/rebalance.sh\" > /etc/crontabs/root &&
-      echo \"$${CRYPTO_REBALANCE_SCHEDULE} /usr/local/bin/crypto-rebalance.sh\" >> /etc/crontabs/root &&
-      echo \"$${BENCHMARK_SCHEDULE} /usr/local/bin/benchmark.sh\" >> /etc/crontabs/root &&
-      echo \"$${SNAPSHOT_SCHEDULE} /usr/local/bin/snapshot.sh\" >> /etc/crontabs/root &&
-      echo \"$${INDICATORS_SCHEDULE} /usr/local/bin/indicators.sh\" >> /etc/crontabs/root &&
-      echo \"$${PRICE_ML_SCHEDULE} /usr/local/bin/price-ml.sh\" >> /etc/crontabs/root &&
-      echo \"$${FUNDAMENTALS_SCHEDULE} /usr/local/bin/fundamentals.sh\" >> /etc/crontabs/root &&
-      echo \"$${BOT_TICK_SCHEDULE} /usr/local/bin/bot-tick.sh\" >> /etc/crontabs/root &&
-      echo \"$${BOT_SNAPSHOT_SCHEDULE} /usr/local/bin/bot-snapshot.sh\" >> /etc/crontabs/root &&
-      echo \"$${ORCHESTRATOR_SCHEDULE} /usr/local/bin/orchestrator.sh\" >> /etc/crontabs/root &&
-      echo \"$${STOP_LOSS_SCHEDULE} /usr/local/bin/stop-loss.sh\" >> /etc/crontabs/root &&
-      echo \"$${RECONCILE_SCHEDULE} /usr/local/bin/reconcile.sh\" >> /etc/crontabs/root &&
-      echo \"$${LEARNING_SNAPSHOT_SCHEDULE} /usr/local/bin/learning-snapshot.sh\" >> /etc/crontabs/root &&
-      echo \"$${SAVINGS_PLAN_SCHEDULE} /usr/local/bin/savings-plan.sh\" >> /etc/crontabs/root &&
-      crond -f -l 8"
+    # cron/entrypoint.sh builds the crontab from its job table (the schedules above)
+    # and runs crond; cron/job.sh runs one job and logs start and ok/FAIL lines with
+    # the HTTP status and duration (`docker compose logs cron`).
+    volumes:
+      - ./cron:/cron:ro
+    command: ["sh", "/cron/entrypoint.sh"]
     restart: unless-stopped
+    logging: *default-logging
 
   frontend:
     build: ./frontend
@@ -393,6 +302,7 @@ services:
       # Live-mount source for hot reload; node_modules stays baked in the image
       - ./frontend/src:/app/src
     restart: unless-stopped
+    logging: *default-logging
 
   caddy:
     # The HTTPS entry point: the only way into Cadence from the network. Routes
@@ -415,6 +325,7 @@ services:
       - backend
       - keycloak
     restart: unless-stopped
+    logging: *default-logging
 
   keycloak:
     # Identity provider (realm "cadence"), served under /auth behind Caddy. Its own
@@ -459,6 +370,7 @@ services:
       retries: 30
       start_period: 60s
     restart: unless-stopped
+    logging: *default-logging
 
   keycloak-init:
     # One-shot setup after Keycloak is healthy: the optional one-time seed of a
@@ -477,6 +389,86 @@ services:
       keycloak:
         condition: service_healthy
     restart: "no"
+    logging: *default-logging
+
+  # --- Log store: the optional `logging` profile -------------------------------
+  # Loki keeps this environment's container logs for 14 days, Alloy ships them
+  # there, Grafana shows them and alerts. Off unless the profile is enabled
+  # (COMPOSE_PROFILES=logging in .env, or --profile logging). About 0.6-0.8 GB RAM.
+  # See docs/environments.md, Logs.
+  loki:
+    profiles: ["logging"]
+    image: grafana/loki:3.7.11
+    command: ["-config.file=/etc/loki/cadence.yaml"]
+    environment:
+      GOMEMLIMIT: 320MiB
+    volumes:
+      - ./observability/loki.yaml:/etc/loki/cadence.yaml:ro
+      - lokidata:/loki
+    # Not published: only Alloy and Grafana reach it, on the compose network.
+    mem_limit: 384m
+    restart: unless-stopped
+    logging: *default-logging
+
+  alloy:
+    profiles: ["logging"]
+    image: grafana/alloy:v1.23.0
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    environment:
+      # Collect only this compose project's containers, labelled with its environment.
+      COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-cadence}
+      CADENCE_ENVIRONMENT: ${CADENCE_ENVIRONMENT:-QA}
+      GOMEMLIMIT: 160MiB
+    volumes:
+      # Read access to the host's containers and their logs; nothing else is mounted.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./observability/config.alloy:/etc/alloy/config.alloy:ro
+      # Read positions, so a restart neither re-sends nor skips lines.
+      - alloydata:/var/lib/alloy/data
+    depends_on:
+      - loki
+    mem_limit: 192m
+    restart: unless-stopped
+    logging: *default-logging
+
+  grafana:
+    profiles: ["logging"]
+    image: grafana/grafana:13.4.0
+    # Refuses to start without GF_SECURITY_ADMIN_PASSWORD (required only with this
+    # profile), then provisions the Loki data source, dashboard and alert rules.
+    entrypoint: ["sh", "/etc/cadence-grafana/entrypoint.sh"]
+    environment:
+      # Applied on Grafana's FIRST start only (stored in grafanadata afterwards).
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:-}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      # No plugin downloads from grafana.com at start-up.
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GOMEMLIMIT: 320MiB
+      # Alert notifications; without both keys alerts show in the Grafana UI only.
+      # Falls back to the daily-notification keys.
+      PUSHOVER_USER_KEY: ${GRAFANA_PUSHOVER_USER:-${PUSHOVER_USER:-}}
+      PUSHOVER_API_TOKEN: ${GRAFANA_PUSHOVER_TOKEN:-${PUSHOVER_TOKEN:-}}
+    ports:
+      # Host-local only: reach it through an SSH tunnel (docs/environments.md).
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./observability/grafana:/etc/cadence-grafana:ro
+      - grafanadata:/var/lib/grafana
+    depends_on:
+      - loki
+    # Grafana 13 holds about 250 MB once started; 256m left it constantly at the cap.
+    mem_limit: 384m
+    restart: unless-stopped
+    logging: *default-logging
 
 volumes:
   pgdata:
@@ -484,3 +476,7 @@ volumes:
   # device has to trust a new root certificate.
   caddy_data:
   caddy_config:
+  # Log store (`logging` profile).
+  lokidata:
+  alloydata:
+  grafanadata:

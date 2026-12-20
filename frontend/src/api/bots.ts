@@ -15,6 +15,7 @@ import type {
   BotSessionListResponse,
   BotSessionSummary,
   BotStrategyCatalogEntry,
+  BotTickDecisionListResponse,
   BotTradeListResponse,
   BotValueHistoryResponse,
   BotValueResolution,
@@ -35,6 +36,8 @@ export const botKeys = {
     ['bots', 'session', sessionId, 'value-history', resolution ?? null] as const,
   trades: (sessionId: string, limit?: number, offset?: number) =>
     ['bots', 'session', sessionId, 'trades', limit ?? null, offset ?? null] as const,
+  decisions: (sessionId: string, limit?: number, offset?: number) =>
+    ['bots', 'session', sessionId, 'decisions', limit ?? null, offset ?? null] as const,
 };
 
 /**
@@ -162,6 +165,17 @@ export async function listBotTrades(
   return data;
 }
 
+export async function listBotDecisions(
+  sessionId: string,
+  { limit = 20, offset = 0 }: { limit?: number; offset?: number } = {},
+): Promise<BotTickDecisionListResponse> {
+  const { data } = await apiClient.get<BotTickDecisionListResponse>(
+    `/api/v1/bots/sessions/${encodeURIComponent(sessionId)}/decisions`,
+    { params: { limit, offset } },
+  );
+  return data;
+}
+
 /** React Query hook fetching the registered bot strategy catalog. */
 export function useStrategies() {
   return useQuery<BotStrategyCatalogEntry[]>({
@@ -256,6 +270,22 @@ export function useBotTrades(
   return useQuery<BotTradeListResponse>({
     queryKey: botKeys.trades(sessionId, limit, offset),
     queryFn: () => listBotTrades(sessionId, { limit, offset }),
+    enabled: sessionId.length > 0,
+    placeholderData: (prev) => prev,
+  });
+}
+
+/** Default page size of the recent-decisions panel on the detail page. */
+export const BOT_DECISIONS_PAGE_SIZE = 20;
+
+/** React Query hook fetching one page of a bot session's tick decisions, newest first. */
+export function useBotDecisions(
+  sessionId: string,
+  { limit = BOT_DECISIONS_PAGE_SIZE, offset = 0 }: { limit?: number; offset?: number } = {},
+) {
+  return useQuery<BotTickDecisionListResponse>({
+    queryKey: botKeys.decisions(sessionId, limit, offset),
+    queryFn: () => listBotDecisions(sessionId, { limit, offset }),
     enabled: sessionId.length > 0,
     placeholderData: (prev) => prev,
   });

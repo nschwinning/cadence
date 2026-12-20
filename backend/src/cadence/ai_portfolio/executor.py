@@ -599,8 +599,8 @@ class AIPortfolioExecutor:
                 client_order_id=o.client_order_id,
             )
 
-        except Exception as exc:  # noqa: BLE001 - one ticker must not abort the run
-            logger.error("AI build failed for %s: %s", ticker, exc)
+        except Exception as exc:
+            logger.exception("AI build failed for %s", ticker)
             return TradeResult(
                 ticker=ticker,
                 side="long",
@@ -793,8 +793,8 @@ class AIPortfolioExecutor:
             try:
                 quote = self.broker.get_quote(ticker, cls)
                 price = quote.last or quote.ask
-            except Exception as exc:  # noqa: BLE001 - one ticker must not abort the run
-                logger.error("AI rebalance sizing failed for %s: %s", ticker, exc)
+            except Exception as exc:
+                logger.exception("AI rebalance sizing failed for %s", ticker)
                 skips.append(
                     TradeResult(
                         ticker=ticker,
@@ -1299,8 +1299,8 @@ class AIPortfolioExecutor:
                         filled_quantity=order.filled_quantity,
                     )
                 )
-            except Exception as exc:  # noqa: BLE001 - one ticker must not abort the run
-                logger.error("AI close failed for %s: %s", ticker, exc)
+            except Exception as exc:
+                logger.exception("AI close failed for %s", ticker)
                 results.append(
                     TradeResult(
                         ticker=ticker,

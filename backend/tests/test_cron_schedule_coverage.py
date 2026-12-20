@@ -1,7 +1,8 @@
 """Every cron-token endpoint must actually be scheduled by the compose cron sidecar.
 
-Cron jobs are endpoints plus a crontab line in ``docker-compose.yml``; tests only ever
-call the endpoint, so a job whose crontab line is forgotten passes CI yet never runs.
+Cron jobs are endpoints plus a row in the job table of ``cron/entrypoint.sh`` whose
+schedule variable ``docker-compose.yml`` sets; tests only ever call the endpoint, so a
+job whose row or schedule is forgotten passes CI yet never runs.
 """
 
 from __future__ import annotations
@@ -11,7 +12,9 @@ from pathlib import Path
 
 from cadence.api.app import app
 
-_COMPOSE = Path(__file__).resolve().parents[2] / "docker-compose.yml"
+_REPO = Path(__file__).resolve().parents[2]
+_COMPOSE = _REPO / "docker-compose.yml"
+_ENTRYPOINT = _REPO / "cron" / "entrypoint.sh"
 _API_PREFIX = "/api/v1"
 
 
@@ -30,11 +33,10 @@ def _cron_endpoints() -> set[str]:
 
 
 def _scheduled_endpoints() -> set[str]:
-    """Endpoints whose generated trigger script is also registered in the crontab."""
-    text = _COMPOSE.read_text()
-    scripts = re.findall(r"\$\$B(/[\w/-]+) >/dev/null'\s*>\s*/usr/local/bin/([\w-]+\.sh)", text)
-    in_crontab = set(re.findall(r'/usr/local/bin/([\w-]+\.sh)\\" >>? /etc/crontabs/root', text))
-    return {endpoint for endpoint, script in scripts if script in in_crontab}
+    """Endpoints in the cron job table whose schedule variable compose sets."""
+    jobs = re.findall(r"^[\w-]+\|(\w+)\|(/[\w/-]+)\|\d+$", _ENTRYPOINT.read_text(), re.MULTILINE)
+    compose = _COMPOSE.read_text()
+    return {path for var, path in jobs if re.search(rf"^\s+{var}:", compose, re.MULTILINE)}
 
 
 def test_cron_endpoints_are_discovered() -> None:

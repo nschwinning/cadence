@@ -327,6 +327,23 @@ def test_failed_run_records_reason_and_keeps_prior_assets(
     assert "KEEP" in _tickers(db_session)
 
 
+def test_failed_run_logs_error_with_traceback(
+    db_session: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    run_id = service.create_run(db_session, count=1, categories=["stock"])
+    agent = FakeRecommenderAgent(error=RuntimeError("agent exploded"))
+
+    with caplog.at_level("ERROR", logger="cadence.recommendations"):
+        service.execute_run(
+            db_session, run_id, agent, _eligible_provider(), _broker(), _fundamentals()
+        )
+
+    [record] = caplog.records
+    assert f"recommendation run {run_id} failed" in record.getMessage()
+    assert record.exc_info is not None
+    assert service.get_run(db_session, run_id).status == RunPhase.FAILED.value
+
+
 # --- 4.6 watchlist runs -----------------------------------------------------
 
 

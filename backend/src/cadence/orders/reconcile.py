@@ -159,7 +159,16 @@ def _settle_one(db: Session, broker: Broker, row_id: uuid.UUID) -> bool:
     ).scalar_one_or_none()
     if row is None:
         return False
-    order = broker.get_order_by_client_id(row.client_order_id)
+    try:
+        order = broker.get_order_by_client_id(row.client_order_id)
+    except BrokerError as exc:
+        _logger.warning(
+            "settle: could not look up %s (status=%s): %s",
+            row.client_order_id,
+            exc.status_code,
+            exc,
+        )
+        return False
     now = datetime.now(UTC)
     if order is None:
         row.broker_status = NOT_FOUND_STATUS
@@ -200,8 +209,13 @@ def _resolve_one(db: Session, broker: Broker, row_id: uuid.UUID) -> str:
 
     try:
         order = broker.get_order_by_client_id(row.client_order_id)
-    except BrokerError:
-        _logger.warning("reconcile: could not look up %s", row.client_order_id, exc_info=True)
+    except BrokerError as exc:
+        _logger.warning(
+            "reconcile: could not look up %s (status=%s): %s",
+            row.client_order_id,
+            exc.status_code,
+            exc,
+        )
         return "remaining"
 
     if order is None:

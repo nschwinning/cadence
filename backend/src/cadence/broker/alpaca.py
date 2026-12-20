@@ -41,6 +41,21 @@ from cadence.config import settings
 
 logger = logging.getLogger(__name__)
 
+_QUOTE_WARN_INTERVAL_SECONDS = 60.0
+_quote_warned_at: dict[str, float] = {}
+_quote_warn_lock = threading.Lock()
+
+
+def _warn_quote(symbol: str, exc: Exception) -> None:
+    """Log a quote failure, at most once per symbol per interval."""
+    now = time.monotonic()
+    with _quote_warn_lock:
+        last = _quote_warned_at.get(symbol)
+        if last is not None and now - last < _QUOTE_WARN_INTERVAL_SECONDS:
+            return
+        _quote_warned_at[symbol] = now
+    logger.warning("quote for %s unavailable: %s", symbol, exc)
+
 PAPER_BASE_URL = "https://paper-api.alpaca.markets"
 LIVE_BASE_URL = "https://api.alpaca.markets"
 DATA_BASE_URL = "https://data.alpaca.markets"
@@ -71,14 +86,23 @@ def _outage_open(base_url: str) -> bool:
         return _unreachable_until.get(base_url, 0.0) > time.monotonic()
 
 
-def _record_outage(base_url: str) -> None:
+def _record_outage(base_url: str, cause: object) -> None:
     with _outage_lock:
+        started = base_url not in _unreachable_until
         _unreachable_until[base_url] = time.monotonic() + OUTAGE_COOLDOWN_SECONDS
+    if started:
+        logger.warning("Alpaca unreachable at %s: %s", base_url, cause)
 
 
 def _clear_outage(base_url: str) -> None:
     with _outage_lock:
-        _unreachable_until.pop(base_url, None)
+        recovered = _unreachable_until.pop(base_url, None) is not None
+    if recovered:
+        logger.info("Alpaca reachable again at %s", base_url)
+
+
+def _is_not_found(exc: OrderError) -> bool:
+    return exc.status_code == 404
 
 
 def _parse_iso(value: str | None) -> datetime | None:
@@ -202,10 +226,13 @@ class AlpacaBroker:
             error_msg = str(exc)
             with contextlib.suppress(ValueError, AttributeError, TypeError):
                 error_msg = exc.response.json().get("message", str(exc))
-            raise OrderError(f"Alpaca API error: {error_msg}") from exc
+            status_code = exc.response.status_code if exc.response is not None else None
+            raise OrderError(
+                f"Alpaca API error: {error_msg}", status_code=status_code
+            ) from exc
         except requests.exceptions.RequestException as exc:
             if isinstance(exc, requests.exceptions.ConnectionError):
-                _record_outage(root)
+                _record_outage(root, exc)
             raise ConnectionError(f"Alpaca connection error: {exc}") from exc
 
     # Account mode --------------------------------------------------------
@@ -273,8 +300,10 @@ class AlpacaBroker:
             broker_symbol = to_alpaca_symbol(symbol, AssetClass.EQUITY)
         try:
             pos = self._request("GET", f"/v2/positions/{broker_symbol}")
-        except OrderError:
-            return None
+        except OrderError as exc:
+            if _is_not_found(exc):
+                return None
+            raise
         if not pos:
             return None
         return self._parse_position(pos)
@@ -376,10 +405,13 @@ class AlpacaBroker:
         )
 
         logger.info(
-            "Submitted order: %s %s %s",
+            "Submitted order: %s %s %s order_id=%s client_order_id=%s status=%s",
             order.side.value,
             order.quantity,
             order.symbol,
+            order.broker_order_id,
+            order.client_order_id,
+            order.status.value,
         )
         return order
 
@@ -387,31 +419,45 @@ class AlpacaBroker:
         """Cancel an order; return ``True`` on success."""
         try:
             self._request("DELETE", f"/v2/orders/{order_id}")
-        except OrderError:
+        except OrderError as exc:
+            logger.warning(
+                "Cancel of order %s failed (status=%s): %s", order_id, exc.status_code, exc
+            )
             return False
         logger.info("Cancelled order: %s", order_id)
         return True
 
     def get_order(self, order_id: str) -> Order | None:
-        """Get an order by id, or ``None`` if not found."""
+        """Get an order by id, or ``None`` if the broker has no such order (404).
+
+        Any other failure (rate limit, server or auth error) raises, so callers never
+        mistake an unanswered lookup for a missing order.
+        """
         try:
             result = self._request("GET", f"/v2/orders/{order_id}")
-        except OrderError:
-            return None
+        except OrderError as exc:
+            if _is_not_found(exc):
+                return None
+            raise
         if not result:
             return None
         return self._parse_order(result)
 
     def get_order_by_client_id(self, client_order_id: str) -> Order | None:
-        """Get an order by the client order id it was submitted with, or ``None``."""
+        """Get an order by its client order id, or ``None`` if the broker has none (404).
+
+        Any other failure raises (see :meth:`get_order`).
+        """
         try:
             result = self._request(
                 "GET",
                 "/v2/orders:by_client_order_id",
                 params={"client_order_id": client_order_id},
             )
-        except OrderError:
-            return None
+        except OrderError as exc:
+            if _is_not_found(exc):
+                return None
+            raise
         if not result:
             return None
         return self._parse_order(result)
@@ -535,7 +581,8 @@ class AlpacaBroker:
                     volume=int(trade_data.get("s", 0)) or None,
                     timestamp=_parse_iso(trade_data.get("t")),
                 )
-            except (BrokerError, ValueError, KeyError, TypeError):
+            except (BrokerError, ValueError, KeyError, TypeError) as exc:
+                _warn_quote(symbol, exc)
                 return Quote(symbol=symbol)
 
     def _get_crypto_quote(self, symbol: str) -> Quote:
@@ -578,7 +625,8 @@ class AlpacaBroker:
                 last=float(trade_data.get("p", 0)) or None,
                 timestamp=_parse_iso(trade_data.get("t")),
             )
-        except (BrokerError, ValueError, KeyError, TypeError):
+        except (BrokerError, ValueError, KeyError, TypeError) as exc:
+            _warn_quote(symbol, exc)
             return Quote(symbol=symbol)
 
     def get_quotes(self, symbols: list[str]) -> dict[str, Quote]:
@@ -629,7 +677,8 @@ class AlpacaBroker:
                 params={"symbols": ",".join(alpaca_by_canonical.values())},
                 base_url=DATA_BASE_URL,
             )
-        except (BrokerError, ValueError, KeyError, TypeError):
+        except (BrokerError, ValueError, KeyError, TypeError) as exc:
+            _warn_quote("equity batch", exc)
             return {}
         raw = (result or {}).get("quotes", {}) or {}
         quotes: dict[str, Quote] = {}
@@ -661,7 +710,8 @@ class AlpacaBroker:
                 params={"symbols": ",".join(alpaca_by_canonical.values())},
                 base_url=DATA_BASE_URL,
             )
-        except (BrokerError, ValueError, KeyError, TypeError):
+        except (BrokerError, ValueError, KeyError, TypeError) as exc:
+            _warn_quote("crypto batch", exc)
             return {}
         raw = (result or {}).get("quotes", {}) or {}
         quotes: dict[str, Quote] = {}

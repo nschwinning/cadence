@@ -26,6 +26,7 @@ from fastapi.dependencies.models import Dependant
 
 from cadence.api.cron_auth import require_valid_cron_token
 from cadence.config import settings
+from cadence.logging_config import set_request_user
 
 logger = logging.getLogger(__name__)
 
@@ -173,6 +174,7 @@ def authorize(request: Request) -> None:
         raise _unauthorized("Not authenticated")
     user = decode_token(token)
     request.state.user = user
+    set_request_user(user.sub)
     route = request.scope.get("route")
     role = required_role(request.method, getattr(route, "path", request.url.path))
     # Belt and braces: anything under the Admin area needs admin, whatever the template.

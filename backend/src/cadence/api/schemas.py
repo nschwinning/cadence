@@ -2428,6 +2428,32 @@ class BotTradeListResponse(BaseModel):
     total: int
 
 
+class BotTickDecisionItemRead(BaseModel):
+    """What one tick decided for one symbol or position, and why."""
+
+    ticker: str
+    phase: str
+    outcome: str
+    reason: str
+
+
+class BotTickDecisionRead(BaseModel):
+    """One tick's decisions for a bot session."""
+
+    ticked_at: datetime
+    skipped: bool
+    outcome_counts: dict[str, int]
+    decisions: list[BotTickDecisionItemRead]
+
+
+class BotTickDecisionListResponse(BaseModel):
+    """A page of tick decisions plus the tick count and outcome totals over all ticks."""
+
+    items: list[BotTickDecisionRead]
+    total: int
+    outcome_totals: dict[str, int]
+
+
 class BotValuePointRead(BaseModel):
     """One timestamped portfolio-value point of a bot session's value history.
 

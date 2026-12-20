@@ -1751,6 +1751,46 @@ export interface BotTradeListResponse {
   total: number;
 }
 
+/** What a bot tick decided for a symbol or position. Mirrors `DecisionOutcome`. */
+export type BotDecisionOutcome =
+  | 'no_fresh_data'
+  | 'warming_up'
+  | 'hold'
+  | 'entered'
+  | 'no_slot'
+  | 'too_small'
+  | 'unresolved_order'
+  | 'not_filled'
+  | 'rejected'
+  | 'take_profit'
+  | 'stop_loss'
+  | 'strategy_exit'
+  | 'exit_blocked'
+  | 'drawdown_kill_switch';
+
+/** One symbol's or position's decision in a tick. Mirrors `BotTickDecisionItemRead`. */
+export interface BotTickDecisionItem {
+  ticker: string;
+  phase: 'entry' | 'position' | 'session';
+  outcome: BotDecisionOutcome;
+  reason: string;
+}
+
+/** One tick's decisions for a bot. Mirrors `BotTickDecisionRead`. */
+export interface BotTickDecision {
+  ticked_at: string; // ISO datetime
+  skipped: boolean;
+  outcome_counts: Partial<Record<BotDecisionOutcome, number>>;
+  decisions: BotTickDecisionItem[];
+}
+
+/** A page of tick decisions plus totals over all retained ticks. Mirrors `BotTickDecisionListResponse`. */
+export interface BotTickDecisionListResponse {
+  items: BotTickDecision[];
+  total: number;
+  outcome_totals: Partial<Record<BotDecisionOutcome, number>>;
+}
+
 /** Resolution of a bot session's value-history read. Mirrors `BotValueResolution`. */
 export type BotValueResolution = '5min' | 'hourly' | 'daily' | 'monthly';
 

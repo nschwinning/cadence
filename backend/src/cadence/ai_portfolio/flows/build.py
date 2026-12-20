@@ -196,9 +196,9 @@ def run_build_event(
             event.id,
             session_row.id,
         )
-    except Exception as exc:  # noqa: BLE001 - persisted as the event's failure reason
+    except Exception as exc:
         session.rollback()
-        logger.error("AI portfolio build %s failed: %s", event_id, exc)
+        logger.exception("AI portfolio build %s failed", event_id)
         _fail_event(
             session,
             event_id,

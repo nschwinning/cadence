@@ -1,7 +1,9 @@
 import { useState, type ComponentProps, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
+  BOT_DECISIONS_PAGE_SIZE,
   BOT_TRADES_PAGE_SIZE,
+  useBotDecisions,
   useBotSession,
   useBotKpis,
   useBotSummary,
@@ -23,7 +25,9 @@ import {
   formatRelativeTime,
 } from '../../lib/format';
 import type {
+  BotDecisionOutcome,
   BotKpis,
+  BotTickDecision,
   BotSession,
   SessionSummaryStats,
   TradeExtreme,
@@ -763,6 +767,133 @@ function TradesPanel({ sessionId }: { sessionId: string }) {
   );
 }
 
+const OUTCOME_LABELS: Record<BotDecisionOutcome, string> = {
+  no_fresh_data: 'No fresh data',
+  warming_up: 'Warming up',
+  hold: 'Hold',
+  entered: 'Entered',
+  no_slot: 'No free slot',
+  too_small: 'Too small',
+  unresolved_order: 'Unresolved order',
+  not_filled: 'Not filled',
+  rejected: 'Rejected',
+  take_profit: 'Take profit',
+  stop_loss: 'Stop loss',
+  strategy_exit: 'Strategy exit',
+  exit_blocked: 'Exit blocked',
+  drawdown_kill_switch: 'Drawdown kill-switch',
+};
+
+function outcomeLabel(outcome: string): string {
+  return OUTCOME_LABELS[outcome as BotDecisionOutcome] ?? outcome;
+}
+
+/** Non-zero outcome counts, largest first (ties by label). */
+function sortedCounts(
+  counts: Partial<Record<BotDecisionOutcome, number>>,
+): [BotDecisionOutcome, number][] {
+  return (Object.entries(counts) as [BotDecisionOutcome, number][])
+    .filter(([, n]) => n > 0)
+    .sort(
+      ([a, x], [b, y]) => y - x || outcomeLabel(a).localeCompare(outcomeLabel(b)),
+    );
+}
+
+function TickRow({ tick }: { tick: BotTickDecision }) {
+  const counts = sortedCounts(tick.outcome_counts);
+  return (
+    <li className="border-b border-slate-100 last:border-b-0">
+      <details>
+        <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-2 text-sm hover:bg-slate-50">
+          <span className="tabular-nums text-slate-700">{ts(tick.ticked_at)}</span>
+          {tick.skipped && <span className="text-xs text-amber-700">skipped</span>}
+          <span className="text-xs text-slate-500">
+            {counts.map(([o, n]) => `${outcomeLabel(o)} ${n}`).join(' · ')}
+          </span>
+        </summary>
+        <ul className="space-y-1 px-8 pb-3 text-sm text-slate-700">
+          {tick.decisions.map((d, i) => (
+            <li key={`${d.phase}-${d.ticker}-${i}`}>
+              <span className="font-semibold">{d.ticker || 'Bot'}</span>
+              {' — '}
+              <span>{outcomeLabel(d.outcome)}</span>
+              {d.reason && <span className="text-slate-500"> — {d.reason}</span>}
+            </li>
+          ))}
+        </ul>
+      </details>
+    </li>
+  );
+}
+
+function RecentDecisionsPanel({ sessionId }: { sessionId: string }) {
+  const [page, setPage] = useState(0);
+  const { data, isPending, isError, error, refetch } = useBotDecisions(sessionId, {
+    offset: page * BOT_DECISIONS_PAGE_SIZE,
+  });
+  const ticks = data?.items ?? [];
+  const total = data?.total ?? 0;
+  const totals = sortedCounts(data?.outcome_totals ?? {});
+  const pageCount = Math.max(1, Math.ceil(total / BOT_DECISIONS_PAGE_SIZE));
+  const hasPrev = page > 0;
+  const hasNext = (page + 1) * BOT_DECISIONS_PAGE_SIZE < total;
+  return (
+    <Panel
+      title="Recent decisions"
+      count={data?.total}
+      isPending={isPending}
+      isError={isError}
+      error={error}
+      onRetry={() => void refetch()}
+      isEmpty={total === 0}
+      emptyText="No decisions recorded yet."
+    >
+      <ul
+        aria-label="Decision totals"
+        className="flex flex-wrap gap-2 border-b border-slate-200 px-4 py-3"
+      >
+        {totals.map(([o, n]) => (
+          <li
+            key={o}
+            className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700"
+          >
+            {outcomeLabel(o)} <span className="tabular-nums">{n}</span>
+          </li>
+        ))}
+      </ul>
+      <ul aria-label="Ticks">
+        {ticks.map((tick) => (
+          <TickRow key={tick.ticked_at} tick={tick} />
+        ))}
+      </ul>
+      <nav
+        aria-label="Decision log pagination"
+        className="flex items-center justify-between gap-4 px-4 py-3 text-sm text-slate-600"
+      >
+        <button
+          type="button"
+          onClick={() => setPage((p) => Math.max(0, p - 1))}
+          disabled={!hasPrev}
+          className="rounded border border-slate-300 px-3 py-1 font-medium text-slate-700 enabled:hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          Previous
+        </button>
+        <span className="tabular-nums">
+          Page {page + 1} of {pageCount}
+        </span>
+        <button
+          type="button"
+          onClick={() => setPage((p) => p + 1)}
+          disabled={!hasNext}
+          className="rounded border border-slate-300 px-3 py-1 font-medium text-slate-700 enabled:hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          Next
+        </button>
+      </nav>
+    </Panel>
+  );
+}
+
 /** Date-only display of an ISO timestamp, or an em dash when absent. */
 function dateOnly(value: string | null | undefined): string {
   return value ? new Date(value).toLocaleDateString() : '—';
@@ -996,6 +1127,7 @@ export function BotSessionPage() {
       <PositionsPanel sessionId={id} />
       <BotValueChart sessionId={id} />
       <TradesPanel sessionId={id} />
+      <RecentDecisionsPanel sessionId={id} />
       <OrdersPanel owner="bot" ownerId={id} />
     </section>
   );

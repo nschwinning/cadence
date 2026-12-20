@@ -144,7 +144,15 @@ class OrderGateway:
                     f"{max(held, 0.0):g} the account holds"
                 )
                 journal.record_intent(**record, state=JournalState.REFUSED, error=message)
-                _logger.warning("order gateway: %s (%s)", message, purpose)
+                _logger.warning(
+                    "order gateway: refused %s sell %s %s for %s %s: %s",
+                    purpose,
+                    quantity,
+                    symbol,
+                    self.owner_kind.value,
+                    self.owner_id,
+                    message,
+                )
                 raise WouldShortError(message)
 
         client_order_id = journal.record_intent(**record)
@@ -154,6 +162,17 @@ class OrderGateway:
                 symbol, quantity, asset_class=asset_class, client_order_id=client_order_id
             )
         except Exception as exc:
+            _logger.warning(
+                "order gateway: %s %s %s %s for %s %s %s: %s",
+                purpose,
+                side.value,
+                quantity,
+                symbol,
+                self.owner_kind.value,
+                self.owner_id,
+                "rejected" if isinstance(exc, OrderError) else "outcome unknown",
+                exc,
+            )
             # An explicit broker rejection (``OrderError``) means no order was created:
             # let reconciliation confirm that right away. Anything else (a timeout, a
             # dropped connection) is ambiguous and keeps the owner's lease.

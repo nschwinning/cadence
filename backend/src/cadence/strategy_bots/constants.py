@@ -94,6 +94,33 @@ class SizingMethod(StrEnum):
     ALL_IN = "all_in"
 
 
+class DecisionOutcome(StrEnum):
+    """What a tick did with one symbol or open position, as recorded in its decision log."""
+
+    NO_FRESH_DATA = "no_fresh_data"
+    WARMING_UP = "warming_up"
+    HOLD = "hold"
+    ENTERED = "entered"
+    NO_SLOT = "no_slot"
+    TOO_SMALL = "too_small"
+    UNRESOLVED_ORDER = "unresolved_order"
+    NOT_FILLED = "not_filled"
+    REJECTED = "rejected"
+    TAKE_PROFIT = "take_profit"
+    STOP_LOSS = "stop_loss"
+    STRATEGY_EXIT = "strategy_exit"
+    EXIT_BLOCKED = "exit_blocked"
+    DRAWDOWN_KILL_SWITCH = "drawdown_kill_switch"
+
+
+class DecisionPhase(StrEnum):
+    """Which part of the tick a decision item comes from."""
+
+    ENTRY = "entry"
+    POSITION = "position"
+    SESSION = "session"
+
+
 class StrategyStyle(StrEnum):
     """The family a strategy belongs to — how the bot orchestrator matches it to conditions."""
 

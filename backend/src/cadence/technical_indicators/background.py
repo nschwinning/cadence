@@ -9,6 +9,7 @@ a process restart is failed at startup.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager, contextmanager
@@ -20,9 +21,12 @@ from sqlalchemy.orm import Session
 
 from cadence.assets.market_data import MarketDataProvider, YFinanceMarketDataProvider
 from cadence.database import SessionLocal
+from cadence.logging_config import submit_logged
 from cadence.technical_indicators import service
 from cadence.technical_indicators.constants import TERMINAL_PHASES, RunPhase
 from cadence.technical_indicators.models import TechnicalIndicatorRun
+
+logger = logging.getLogger(__name__)
 
 SessionFactory = Callable[[], AbstractContextManager[Session]]
 ProviderFactory = Callable[[], MarketDataProvider]
@@ -74,7 +78,9 @@ class TechnicalIndicatorJobRunner:
                 if existing is not None:
                     return existing, False
             run = service.create_run(session)
-            self._active = self._executor.submit(self._job, run.id)
+            self._active = submit_logged(
+                self._executor, logger, f"indicator run {run.id}", self._job, run.id
+            )
             return run, True
 
     def status(self, session: Session, run_id: int) -> TechnicalIndicatorRun | None:

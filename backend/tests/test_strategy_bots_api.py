@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -20,6 +20,7 @@ from cadence.config import settings
 from cadence.strategy_bots.market_data import StubMarketData
 from cadence.strategy_bots.models import (
     BotPosition,
+    BotTickDecision,
     BotTrade,
     BotValuePoint,
     BotValueSnapshot,
@@ -536,6 +537,81 @@ def test_trades_pagination_rejects_bad_params(
 def test_trades_unknown_session_404(client: TestClient) -> None:
     resp = client.get(
         "/api/v1/bots/sessions/00000000-0000-0000-0000-000000000000/trades"
+    )
+    assert resp.status_code == 404
+
+
+# Tick decisions ----------------------------------------------------------
+def _add_decision(
+    db_session: Session, sid: str, minute: int, counts: dict[str, int]
+) -> None:
+    db_session.add(
+        BotTickDecision(
+            bot_session_id=uuid.UUID(sid),
+            ticked_at=datetime(2026, 1, 6, 15, 0, tzinfo=UTC) + timedelta(minutes=minute),
+            skipped=False,
+            outcome_counts=counts,
+            items=[
+                {"ticker": "AAPL", "phase": "entry", "outcome": outcome, "reason": "why"}
+                for outcome, n in counts.items()
+                for _ in range(n)
+            ],
+        )
+    )
+
+
+def test_decisions_pagination_newest_first_with_totals(
+    client: TestClient, eligible_asset: Asset, db_session: Session
+) -> None:
+    sid = client.post("/api/v1/bots/sessions", json=_create_payload()).json()["id"]
+    _add_decision(db_session, sid, 0, {"warming_up": 2})
+    _add_decision(db_session, sid, 5, {"hold": 1, "warming_up": 1})
+    _add_decision(db_session, sid, 10, {"entered": 1})
+    db_session.flush()
+    url = f"/api/v1/bots/sessions/{sid}/decisions"
+
+    first = client.get(url, params={"limit": 2})
+    assert first.status_code == 200
+    body = first.json()
+    assert body["total"] == 3
+    assert body["outcome_totals"] == {"warming_up": 3, "hold": 1, "entered": 1}
+    assert [item["outcome_counts"] for item in body["items"]] == [
+        {"entered": 1},
+        {"hold": 1, "warming_up": 1},
+    ]
+    assert body["items"][0]["decisions"] == [
+        {"ticker": "AAPL", "phase": "entry", "outcome": "entered", "reason": "why"}
+    ]
+    assert body["items"][0]["skipped"] is False
+
+    second = client.get(url, params={"limit": 2, "offset": 2}).json()
+    assert second["total"] == 3
+    assert second["outcome_totals"] == body["outcome_totals"]
+    assert [item["outcome_counts"] for item in second["items"]] == [{"warming_up": 2}]
+
+
+def test_decisions_empty_session(client: TestClient, eligible_asset: Asset) -> None:
+    sid = client.post("/api/v1/bots/sessions", json=_create_payload()).json()["id"]
+
+    body = client.get(f"/api/v1/bots/sessions/{sid}/decisions").json()
+
+    assert body == {"items": [], "total": 0, "outcome_totals": {}}
+
+
+@pytest.mark.parametrize("params", [{"limit": 0}, {"limit": 101}, {"offset": -1}])
+def test_decisions_reject_bad_params(
+    client: TestClient, eligible_asset: Asset, params: dict[str, int]
+) -> None:
+    sid = client.post("/api/v1/bots/sessions", json=_create_payload()).json()["id"]
+
+    resp = client.get(f"/api/v1/bots/sessions/{sid}/decisions", params=params)
+
+    assert resp.status_code == 422
+
+
+def test_decisions_unknown_session_404(client: TestClient) -> None:
+    resp = client.get(
+        "/api/v1/bots/sessions/00000000-0000-0000-0000-000000000000/decisions"
     )
     assert resp.status_code == 404
 

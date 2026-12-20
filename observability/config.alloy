@@ -1,0 +1,84 @@
+// Collects the container logs of ONE Cadence environment (its compose project)
+// and pushes them to that environment's Loki, labelled environment / service / level.
+
+discovery.docker "cadence" {
+  host = "unix:///var/run/docker.sock"
+
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=" + sys.env("COMPOSE_PROJECT")]
+  }
+}
+
+discovery.relabel "cadence" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+}
+
+loki.source.docker "cadence" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.cadence.targets
+  relabel_rules = discovery.relabel.cadence.rules
+  forward_to    = [loki.process.cadence.receiver]
+}
+
+loki.process "cadence" {
+  forward_to = [loki.write.local.receiver]
+
+  stage.static_labels {
+    values = {
+      environment = sys.env("CADENCE_ENVIRONMENT"),
+    }
+  }
+
+  // Backend JSON lines (LOG_FORMAT=json). Other lines pass through. Only `level` becomes
+  // a label; logger and request_id stay in the line to keep label cardinality low.
+  stage.json {
+    expressions = {
+      level      = "level",
+      logger     = "logger",
+      request_id = "request_id",
+    }
+  }
+
+  // Text lines: the first upper-case level word (backend text format, Keycloak).
+  stage.match {
+    selector = "{service=~\".+\"} !~ \"^[{]\""
+
+    stage.regex {
+      expression = "^.*?\\b(?P<level>DEBUG|INFO|WARNING|ERROR|CRITICAL)\\b"
+    }
+  }
+
+  stage.labels {
+    values = {
+      level = "",
+    }
+  }
+
+  // Scheduler lines from cron/job.sh: "<time> job=<name> start|ok|FAIL ...".
+  stage.match {
+    selector = "{service=\"cron\"}"
+
+    stage.regex {
+      expression = "job=(?P<job>[^ ]+) (?P<result>start|ok|FAIL)"
+    }
+
+    stage.structured_metadata {
+      values = {
+        job    = "",
+        result = "",
+      }
+    }
+  }
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

@@ -12,6 +12,8 @@ the observable result is identical — the ineligible asset is never persisted.
 
 from __future__ import annotations
 
+import logging
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -52,6 +54,8 @@ from cadence.recommendations.errors import (
     RunNotFoundError,
 )
 from cadence.recommendations.models import RecommendationRun
+
+logger = logging.getLogger(__name__)
 
 
 def create_run(
@@ -207,7 +211,8 @@ def execute_run(
         run.results = outcomes
         run.status = RunPhase.COMPLETED.value
         session.commit()
-    except Exception as exc:  # noqa: BLE001 - persisted as the run's failure reason
+    except Exception as exc:
+        logger.exception("recommendation run %s failed", run_id)
         session.rollback()
         _mark_failed(session, run_id, str(exc) or exc.__class__.__name__)
 

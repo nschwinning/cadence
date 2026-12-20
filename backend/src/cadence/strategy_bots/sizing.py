@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from math import floor
 
-from cadence.strategy_bots.constants import SizingMethod
+from cadence.strategy_bots.constants import DecisionOutcome, SizingMethod
 from cadence.strategy_bots.strategy import Bar
 
 
@@ -125,6 +125,7 @@ def plan_entries(
     atr_k: float,
     max_position_pct: float,
     cash_buffer_pct: float,
+    dropped: dict[str, DecisionOutcome] | None = None,
 ) -> list[PlannedEntry]:
     """Fund entries in order while they fit remaining cash and the position limit.
 
@@ -132,14 +133,17 @@ def plan_entries(
     tick runner wants. Each entry is sized against the *remaining* cash after the ones
     already funded this tick, so the sum of funded cost can never exceed available cash
     (and thus never the budget). Entries that size to zero shares are skipped; funding
-    stops once ``max_positions`` open slots are filled.
+    stops once ``max_positions`` open slots are filled. When ``dropped`` is given, each
+    unfunded candidate's ticker is mapped to why: no free slot, or too small.
     """
     remaining_cash = available_cash
     slots = max_positions - open_positions
     planned: list[PlannedEntry] = []
     for candidate in candidates:
         if slots <= 0:
-            break
+            if dropped is not None:
+                dropped[candidate.ticker] = DecisionOutcome.NO_SLOT
+            continue
         shares = size_position(
             method=sizing_method,
             price=candidate.price,
@@ -152,6 +156,8 @@ def plan_entries(
             cash_buffer_pct=cash_buffer_pct,
         )
         if shares < 1:
+            if dropped is not None:
+                dropped[candidate.ticker] = DecisionOutcome.TOO_SMALL
             continue
         cost = shares * candidate.price
         planned.append(PlannedEntry(candidate=candidate, shares=shares, cost=cost))
