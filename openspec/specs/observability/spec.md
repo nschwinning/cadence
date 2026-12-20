@@ -215,6 +215,12 @@ application SHALL keep running.
 - **WHEN** a line at INFO level contains the word ERROR in its message, such as a logged query
 - **THEN** the line SHALL be labelled INFO and SHALL NOT trigger the error alert
 
+#### Scenario: Log store's own errors
+
+- **WHEN** the log store's own services log an error, such as a cancelled dashboard query
+- **THEN** the error alert SHALL NOT fire, and the dashboard's error panels SHALL show only the
+  application's services
+
 #### Scenario: Store just enabled
 
 - **WHEN** the store is enabled and a daily job has not run yet since

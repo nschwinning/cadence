@@ -29,6 +29,14 @@ loki.source.docker "cadence" {
 loki.process "cadence" {
   forward_to = [loki.write.local.receiver]
 
+  // Known harmless log-stack errors: dashboard queries cancelled by a reload or a time
+  // range change, and Loki's start-up before its ring has formed.
+  stage.match {
+    selector            = "{service=~\"grafana|loki\"} |~ \"context canceled|error notifying scheduler about finished query|empty ring\""
+    action              = "drop"
+    drop_counter_reason = "log_stack_noise"
+  }
+
   stage.static_labels {
     values = {
       environment = sys.env("CADENCE_ENVIRONMENT"),

@@ -8,7 +8,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 3,
   "editable": false,
   "graphTooltip": 1,
   "refresh": "1m",
@@ -53,6 +53,7 @@
           "type": 1
         },
         "definition": "label_values(service)",
+        "regex": "/^(?!(grafana|loki|alloy)$).+/",
         "includeAll": true,
         "multi": true,
         "allValue": ".+",
@@ -119,7 +120,7 @@
           },
           "editorMode": "code",
           "queryType": "range",
-          "expr": "sum(count_over_time({service=~\"$service\", level=~\"ERROR|CRITICAL\"} [$__auto]))"
+          "expr": "sum(count_over_time({service=~\"$service\", service!~\"grafana|loki|alloy\", level=~\"ERROR|CRITICAL\"} [$__auto]))"
         }
       ],
       "fieldConfig": {
@@ -185,7 +186,7 @@
           },
           "editorMode": "code",
           "queryType": "range",
-          "expr": "sum(count_over_time({service=~\"$service\", level=\"WARNING\"} [$__auto]))"
+          "expr": "sum(count_over_time({service=~\"$service\", service!~\"grafana|loki|alloy\", level=\"WARNING\"} [$__auto]))"
         }
       ],
       "fieldConfig": {
@@ -2129,7 +2130,7 @@
           },
           "editorMode": "code",
           "queryType": "range",
-          "expr": "{service=~\"$service\", level=~\"ERROR|CRITICAL\"}"
+          "expr": "{service=~\"$service\", service!~\"grafana|loki|alloy\", level=~\"ERROR|CRITICAL\"}"
         }
       ],
       "options": {
@@ -2167,7 +2168,7 @@
           },
           "editorMode": "code",
           "queryType": "range",
-          "expr": "{service=~\"$service\", level=\"WARNING\"}"
+          "expr": "{service=~\"$service\", service!~\"grafana|loki|alloy\", level=\"WARNING\"}"
         }
       ],
       "options": {
@@ -2205,7 +2206,7 @@
           },
           "editorMode": "code",
           "queryType": "range",
-          "expr": "{service=~\"$service\"} |~ `(?i)$search`"
+          "expr": "{service=~\"$service\", service!~\"grafana|loki|alloy\"} |~ `(?i)$search`"
         }
       ],
       "options": {

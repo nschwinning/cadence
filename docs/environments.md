@@ -223,7 +223,8 @@ then `docker compose up -d --build --wait` as usual (the deploy script needs no 
   status codes and failing endpoints, LLM agent runs, quote failures, and log panels with a
   *Search* box (paste a request id to follow one request). Panels work with either `LOG_FORMAT`.
 - **Alerts** (folder *Cadence*):
-  - any `ERROR` or `CRITICAL` line from any service in the last 5 minutes;
+  - any `ERROR` or `CRITICAL` line from an application service in the last 5 minutes (not
+    Grafana, Loki or Alloy themselves);
   - any cron job `FAIL` in the last 5 minutes;
   - no `ok` line for the daily `snapshot`, `reconcile` or `bot-snapshot` job in 26 hours.
     `bot-snapshot` runs on weekdays only, so its alert is muted from Saturday until Monday
@@ -234,7 +235,9 @@ then `docker compose up -d --build --wait` as usual (the deploy script needs no 
 - **Levels.** The `level` label (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`) comes from each
   line's own level field: the JSON `level`, `level=` in Grafana/Loki/Alloy lines, or the level word
   near the start of a text line. A message that merely mentions "ERROR" is not an error. Grafana
-  itself logs at `warn`.
+  itself logs at `warn`, and the log stack's known harmless errors (cancelled dashboard queries,
+  Loki's start-up "empty ring") are dropped. The dashboard's error, warning and search panels
+  show the application only; the log stack's own lines remain searchable in *Explore*.
 - **Notifications** go to Pushover, using `GRAFANA_PUSHOVER_USER` / `GRAFANA_PUSHOVER_TOKEN`, or
   `PUSHOVER_USER` / `PUSHOVER_TOKEN` when those are blank. With neither set, alerts show only in
   Grafana's *Alerting* page. Use a separate Pushover application per environment so a QA alert

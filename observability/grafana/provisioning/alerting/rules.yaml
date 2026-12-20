@@ -8,6 +8,8 @@ groups:
     folder: Cadence
     interval: 1m
     rules:
+      # The application only: the log stack's own errors (mostly cancelled dashboard
+      # queries) stay searchable in Explore but do not page.
       - uid: cadence-error-lines
         title: ERROR log lines
         condition: C
@@ -19,7 +21,7 @@ groups:
               refId: A
               editorMode: code
               queryType: instant
-              expr: 'sum(count_over_time({level=~"ERROR|CRITICAL"} [5m])) or vector(0)'
+              expr: 'sum(count_over_time({level=~"ERROR|CRITICAL", service!~"grafana|loki|alloy"} [5m])) or vector(0)'
           - refId: B
             datasourceUid: __expr__
             model: { refId: B, type: reduce, expression: A, reducer: last }
@@ -36,7 +38,7 @@ groups:
         for: 0s
         labels: { severity: error }
         annotations:
-          summary: A service logged ERROR or CRITICAL lines in the last 5 minutes.
+          summary: An application service logged ERROR or CRITICAL lines in the last 5 minutes.
           description: Open the Cadence logs dashboard, panel Recent errors.
 
       - uid: cadence-cron-fail
