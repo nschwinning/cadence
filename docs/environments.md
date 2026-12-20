@@ -217,9 +217,11 @@ then `docker compose up -d --build --wait` as usual (the deploy script needs no 
   `docker compose exec grafana grafana cli admin reset-admin-password '<new>'`.
 - **Access.** Grafana listens on `127.0.0.1:${GRAFANA_PORT}` only (QA 3000, DEV 3001). From your
   computer: `ssh -L 3000:127.0.0.1:3000 <pi>`, then open `http://localhost:3000` and log in as
-  `admin`. Anonymous access and sign-up are off. The dashboard is *Cadence → Cadence logs*:
-  errors by service, recent errors, cron job outcomes, order and fill events, bot tick summaries
-  and warnings.
+  `admin`. Anonymous access and sign-up are off. The dashboard is *Cadence → Cadence*: overview
+  tiles (errors, warnings, failed jobs, orders, bot fills, order problems, kill-switch trips,
+  Alpaca outages), scheduled-job runs with a per-job table, trading activity and bot ticks, API
+  status codes and failing endpoints, LLM agent runs, quote failures, and log panels with a
+  *Search* box (paste a request id to follow one request). Panels work with either `LOG_FORMAT`.
 - **Alerts** (folder *Cadence*):
   - any `ERROR` or `CRITICAL` line from any service in the last 5 minutes;
   - any cron job `FAIL` in the last 5 minutes;
