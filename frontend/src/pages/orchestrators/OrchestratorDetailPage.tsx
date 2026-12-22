@@ -255,7 +255,91 @@ function botState(bot: OrchestratorBot): string {
   return 'Stopped';
 }
 
-function BotsPanel({ bots }: { bots: OrchestratorBot[] }) {
+function isFinished(bot: OrchestratorBot): boolean {
+  return botState(bot) === 'Finished';
+}
+
+const STOP_REASON_LABELS: Record<string, string> = {
+  idle: 'Idle',
+  orchestrator: 'Stopped by orchestrator',
+  drawdown_kill_switch: 'Drawdown kill-switch',
+  manual: 'Stopped manually',
+};
+
+function FinishedBotsPanel({ bots }: { bots: OrchestratorBot[] }) {
+  if (bots.length === 0) return null;
+  const sorted = [...bots].sort((a, b) =>
+    (b.capital_returned_at ?? '').localeCompare(a.capital_returned_at ?? ''),
+  );
+  return (
+    <Panel
+      title="Finished bots"
+      count={bots.length}
+      isPending={false}
+      isError={false}
+      isEmpty={false}
+      emptyText=""
+    >
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[760px] border-collapse text-sm">
+          <thead>
+            <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <th className="px-4 py-3">Bot</th>
+              <th className="px-4 py-3">Tickers</th>
+              <th className="px-4 py-3">Reason</th>
+              <th className="px-4 py-3">Finished</th>
+              <th className="px-4 py-3 text-right">Allocated</th>
+              <th className="px-4 py-3 text-right">Final value</th>
+              <th className="px-4 py-3 text-right">Return</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.map((bot) => (
+              <tr key={bot.id} className="border-b border-slate-100">
+                <td className="px-4 py-3 font-semibold">
+                  <Link
+                    to={`/bots/${bot.id}`}
+                    className="text-emerald-700 hover:text-emerald-800 hover:underline"
+                  >
+                    {bot.display_name}
+                  </Link>
+                </td>
+                <td className="px-4 py-3 text-slate-700">{bot.tickers.join(', ')}</td>
+                <td className="px-4 py-3 text-slate-700">
+                  {bot.stop_reason
+                    ? (STOP_REASON_LABELS[bot.stop_reason] ?? bot.stop_reason)
+                    : '—'}
+                </td>
+                <td className="px-4 py-3 text-slate-700">
+                  {new Date(bot.capital_returned_at as string).toLocaleDateString()}
+                </td>
+                <td className="px-4 py-3 text-right tabular-nums text-slate-700">
+                  {formatCurrency(bot.initial_capital)}
+                </td>
+                <td className="px-4 py-3 text-right tabular-nums text-slate-700">
+                  {formatCurrency(bot.current_value)}
+                </td>
+                <td
+                  className={`px-4 py-3 text-right tabular-nums font-medium ${signClass(bot.total_return_pct)}`}
+                >
+                  {formatSignedPercent(bot.total_return_pct)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Panel>
+  );
+}
+
+function BotsPanel({
+  bots,
+  hasFinished,
+}: {
+  bots: OrchestratorBot[];
+  hasFinished: boolean;
+}) {
   return (
     <Panel
       title="Bots"
@@ -263,7 +347,11 @@ function BotsPanel({ bots }: { bots: OrchestratorBot[] }) {
       isPending={false}
       isError={false}
       isEmpty={bots.length === 0}
-      emptyText="No bots yet. The first decision run will deploy them."
+      emptyText={
+        hasFinished
+          ? 'No bots running. The next decision run can deploy new ones.'
+          : 'No bots yet. The first decision run will deploy them.'
+      }
     >
       <div className="overflow-x-auto">
         <table className="w-full min-w-[700px] border-collapse text-sm">
@@ -472,7 +560,11 @@ export function OrchestratorDetailPage() {
       </Link>
       <Header orchestrator={data} />
       <CapitalTiles orchestrator={data} />
-      <BotsPanel bots={data.bots} />
+      <BotsPanel
+        bots={data.bots.filter((bot) => !isFinished(bot))}
+        hasFinished={data.bots.some(isFinished)}
+      />
+      <FinishedBotsPanel bots={data.bots.filter(isFinished)} />
       <RunsPanel orchestratorId={data.id} live={isLiveRunStatus(data.last_run?.status)} />
     </section>
   );

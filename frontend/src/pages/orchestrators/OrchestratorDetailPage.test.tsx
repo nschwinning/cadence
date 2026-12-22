@@ -178,6 +178,41 @@ describe('OrchestratorDetailPage', () => {
       .getByRole('link', { name: 'MA Crossover (Algo 6) · XOM' })
       .closest('tr') as HTMLElement;
     expect(within(stoppedRow).getByText('Selling')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Finished bots' })).not.toBeInTheDocument();
+  });
+
+  it('lists finished bots separately from the current ones', async () => {
+    const finished = {
+      ...detail.bots[1],
+      id: 'b9',
+      display_name: 'Donchian Breakout (Algo 25) · MSFT',
+      tickers: ['MSFT'],
+      stop_reason: 'idle',
+      open_positions: 0,
+      current_value: 2600,
+      total_return_pct: 0.04,
+      stopped_at: '2026-12-22T14:00:00Z',
+      capital_returned_at: '2026-12-22T14:00:00Z',
+    };
+    mockedGet.mockImplementation(routeGet({ bots: [...detail.bots, finished] }));
+    renderDetail();
+
+    const finishedHeading = await screen.findByRole('heading', { name: 'Finished bots' });
+    const finishedPanel = finishedHeading.closest('.rounded-lg') as HTMLElement;
+    const row = within(finishedPanel)
+      .getByRole('link', { name: 'Donchian Breakout (Algo 25) · MSFT' })
+      .closest('tr') as HTMLElement;
+    expect(row).toHaveTextContent('Idle');
+    expect(row).toHaveTextContent('$2,600.00');
+    expect(row).toHaveTextContent('+4.00%');
+    expect(within(finishedPanel).queryByText('XOM')).not.toBeInTheDocument();
+
+    const botsPanel = screen
+      .getByRole('heading', { name: 'Bots' })
+      .closest('.rounded-lg') as HTMLElement;
+    expect(
+      within(botsPanel).queryByRole('link', { name: 'Donchian Breakout (Algo 25) · MSFT' }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows a partial run's market summary, applied and rejected actions", async () => {

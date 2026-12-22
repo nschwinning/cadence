@@ -392,9 +392,10 @@ services:
     logging: *default-logging
 
   # --- Log store: the optional `logging` profile -------------------------------
-  # Loki keeps this environment's container logs for 14 days, Alloy ships them
-  # there, Grafana shows them and alerts. Off unless the profile is enabled
-  # (COMPOSE_PROFILES=logging in .env, or --profile logging). About 0.6-0.8 GB RAM.
+  # Loki keeps this environment's container logs for 14 days and Prometheus its
+  # containers' CPU and memory; Alloy ships both, Grafana shows them and alerts. Off
+  # unless the profile is enabled (COMPOSE_PROFILES=logging in .env, or
+  # --profile logging). About 0.8-1 GB RAM.
   # See docs/environments.md, Logs.
   loki:
     profiles: ["logging"]
@@ -422,15 +423,40 @@ services:
       # Collect only this compose project's containers, labelled with its environment.
       COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-cadence}
       CADENCE_ENVIRONMENT: ${CADENCE_ENVIRONMENT:-QA}
-      GOMEMLIMIT: 160MiB
+      GOMEMLIMIT: 224MiB
     volumes:
-      # Read access to the host's containers and their logs; nothing else is mounted.
+      # Read access to the host's containers and their logs.
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Read access to the containers' CPU and memory counters (cgroups) for cAdvisor.
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
       - ./observability/config.alloy:/etc/alloy/config.alloy:ro
       # Read positions, so a restart neither re-sends nor skips lines.
       - alloydata:/var/lib/alloy/data
     depends_on:
       - loki
+      - prometheus
+    # cAdvisor took it to about 160 MB, against the 192m it had for logs only.
+    mem_limit: 256m
+    restart: unless-stopped
+    logging: *default-logging
+
+  # Container CPU and memory, pushed by Alloy, kept 14 days.
+  prometheus:
+    profiles: ["logging"]
+    image: prom/prometheus:v3.17.0
+    command:
+      - --config.file=/etc/prometheus/cadence.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=14d
+      - --storage.tsdb.retention.size=1GB
+      - --web.enable-remote-write-receiver
+    environment:
+      GOMEMLIMIT: 160MiB
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/cadence.yml:ro
+      - promdata:/prometheus
+    # Not published: only Alloy and Grafana reach it, on the compose network.
     mem_limit: 192m
     restart: unless-stopped
     logging: *default-logging
@@ -467,6 +493,7 @@ services:
       - grafanadata:/var/lib/grafana
     depends_on:
       - loki
+      - prometheus
     # Grafana 13 holds about 250 MB once started; 256m left it constantly at the cap.
     mem_limit: 384m
     restart: unless-stopped
@@ -481,4 +508,5 @@ volumes:
   # Log store (`logging` profile).
   lokidata:
   alloydata:
+  promdata:
   grafanadata:

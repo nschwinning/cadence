@@ -1,0 +1,4 @@
+# Prometheus for one Cadence environment: stores the container CPU and memory
+# metrics Alloy pushes (remote write); it scrapes nothing itself.
+global:
+  scrape_interval: 30s

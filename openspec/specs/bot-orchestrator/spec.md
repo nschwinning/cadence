@@ -494,8 +494,10 @@ The orchestrator area SHALL offer:
   SHALL navigate to the new orchestrator's detail view;
 - a **detail view** showing the configuration; capital tiles for value, return, free
   capital and allocated capital, and an **AI cost** tile with the orchestrator's all-time
-  AI cost; its bots (active, being sold, and finished), each linking to the bot's detail
-  view with preset, tickers, allocated capital, current value and status; and its run
+  AI cost; its current bots (active and being sold), each linking to the bot's detail
+  view with preset, tickers, allocated capital, current value and status; its finished
+  bots (stopped, sold and capital returned) in a separate list, newest first, each with
+  why and when it finished, allocated capital, final value and return; and its run
   history with each run's status, trigger, time, token usage, AI cost, market summary,
   applied and rejected actions with reasons. The detail view SHALL offer **Run now**,
   **Stop** (with confirmation) and **Archive** actions appropriate to the status, and SHALL
@@ -521,6 +523,13 @@ cost of zero SHALL render as `$0.00`.
 - **WHEN** a user opens an orchestrator's detail view
 - **THEN** it SHALL show the capital tiles, its bots linking to their detail views, and its
   run history with market summaries and actions
+
+#### Scenario: Finished bots listed separately
+
+- **WHEN** an orchestrator has two active bots and one bot retired as idle whose capital was
+  returned
+- **THEN** the detail view SHALL list the two active bots under its bots and the retired bot
+  only in a separate finished list, showing that it finished as idle and when
 
 #### Scenario: Run now from the detail view
 

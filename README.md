@@ -80,6 +80,17 @@ sleeve of each session; equities stay frozen):
 ./scripts/run-crypto-rebalance.sh
 ```
 
+Analyse a database dump (e.g. a QA backup's `database-cadence.dump`). It restores the
+dump into a throwaway Postgres container, prints a Markdown report (performance vs
+benchmark, churn, refused orders, idle bots, data freshness, …) and removes the container.
+`--days` sets the look-back window (default 14), `--out` writes the report to a file and
+`--keep` leaves the container up for ad-hoc SQL. The report holds real data, so keep it
+outside the repository:
+
+```sh
+./scripts/analyse-dump.py cadence-qa-2026-12-22.dump --out /tmp/qa-report.md
+```
+
 ## Environment variables
 
 Configured via the root `.env` (see `.env.example`):

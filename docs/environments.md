@@ -199,10 +199,11 @@ each job starts and one when it ends:
 backend's lines for that request.
 
 **Log store (optional `logging` profile).** Loki keeps the environment's container logs for 14
-days, Alloy collects them (only this compose project's containers, labelled `environment`,
-`service` and `level`), and Grafana shows them and sends alerts. Each environment that enables it
-runs its own stack, which costs about 0.6–0.8 GB of RAM: on the Pi, enable it on QA, and on DEV
-only while you need it. To enable it, add to `.env`:
+days, and Prometheus its containers' CPU and memory for 14 days (at most 1 GB). Alloy collects
+both (only this compose project's containers, labelled `environment`, `service` and, for logs,
+`level`), and Grafana shows them and sends alerts. Each environment that enables it runs its own
+stack, which costs about 0.8–1 GB of RAM: on the Pi, enable it on QA, and on DEV only while you
+need it. To enable it, add to `.env`:
 
 ```sh
 COMPOSE_PROFILES=logging          # or pass --profile logging to every docker compose command
@@ -222,6 +223,12 @@ then `docker compose up -d --build --wait` as usual (the deploy script needs no 
   Alpaca outages), scheduled-job runs with a per-job table, trading activity and bot ticks, API
   status codes and failing endpoints, LLM agent runs, quote failures, and log panels with a
   *Search* box (paste a request id to follow one request). Panels work with either `LOG_FORMAT`.
+  *Cadence → Cadence resources* shows CPU (100% = one core) and memory per service, and memory as
+  a share of each service's `mem_limit`, with out-of-memory kills.
+- **Memory on the Pi.** The memory panels need the kernel's memory accounting. If they stay
+  empty and `docker info` warns "No memory limit support", add `cgroup_enable=memory
+  cgroup_memory=1` to `/boot/firmware/cmdline.txt` and reboot (without it, `mem_limit` has no
+  effect either).
 - **Alerts** (folder *Cadence*):
   - any `ERROR` or `CRITICAL` line from an application service in the last 5 minutes (not
     Grafana, Loki or Alloy themselves);
@@ -244,10 +251,11 @@ then `docker compose up -d --build --wait` as usual (the deploy script needs no 
   can't be mistaken for PRD's.
 - **Turning it off:** remove `COMPOSE_PROFILES=logging` and run
   `docker compose --profile logging down`, then `docker compose up -d --wait`. To delete its data:
-  `docker volume rm <project>_lokidata <project>_alloydata <project>_grafanadata` (e.g.
-  `cadence_lokidata`). Never use `down -v` for this: it also deletes the database volume.
-- Alloy reads the Docker socket (read-only), which gives it read access to every container on
-  the host; the profile is opt-in for that reason.
+  `docker volume rm <project>_lokidata <project>_alloydata <project>_promdata <project>_grafanadata`
+  (e.g. `cadence_lokidata`). Never use `down -v` for this: it also deletes the database volume.
+- Alloy reads the Docker socket, `/sys` and `/var/lib/docker` (all read-only), which gives it
+  read access to every container on the host; it keeps only this project's, and the profile is
+  opt-in for that reason.
 
 ## PRD (not set up yet)
 
@@ -278,6 +286,13 @@ PRD trades real money only when every box is ticked. Status as of 2026-12-19.
       the health dot on the dashboard: enable the `logging` profile on PRD with its own Pushover
       target, and check that a forced error and a failed job each reach the phone (see *Logs*).
 - [ ] `alembic check` reports no drift between the models and the migrations.
+- [ ] Version update before going live: bring the container images (Postgres, LiteLLM, Caddy,
+      Keycloak, Alpine, Python, Node, Loki, Alloy, Prometheus, Grafana) and the locked backend
+      and frontend dependencies (`backend/uv.lock`, `frontend/package-lock.json`) to current, supported
+      releases, pinned to exact versions (not floating tags like `caddy:2-alpine`). Read the
+      release notes for breaking changes, especially major versions (e.g. Postgres needs a dump and
+      restore). Do it on the release that will be promoted, **before** its QA period starts,
+      so the 3–4 weeks of QA run on exactly the versions PRD will get.
 
 **Correctness and stability**
 

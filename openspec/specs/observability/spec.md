@@ -184,7 +184,9 @@ enabled, it SHALL collect the log output of every container of that environment,
 with the environment name, the service and, where the line carries one, the level, and keep the
 lines searchable for 14 days. It SHALL provide a pre-configured dashboard showing errors by
 service, scheduled-job outcomes and order events. It SHALL provide alert rules that fire on any
-ERROR line and on a scheduled job that failed or did not run when due. Its user interface SHALL be
+ERROR line and on a scheduled job that failed or did not run when due. It SHALL also keep each of
+the environment's services' CPU and memory use for 14 days and provide a dashboard showing them
+per service, including memory as a share of the service's memory limit. Its user interface SHALL be
 reachable only from the host by default and SHALL require a login. When the store is not enabled,
 the deployment SHALL run exactly as before. When the store is enabled but unavailable, the
 application SHALL keep running.
@@ -220,6 +222,12 @@ application SHALL keep running.
 - **WHEN** the log store's own services log an error, such as a cancelled dashboard query
 - **THEN** the error alert SHALL NOT fire, and the dashboard's error panels SHALL show only the
   application's services
+
+#### Scenario: Resource use per service
+
+- **WHEN** QA runs with the store enabled and another environment runs on the same host
+- **THEN** QA's resource dashboard SHALL show CPU and memory for each of QA's services, and
+  none of the other environment's containers
 
 #### Scenario: Store just enabled
 
