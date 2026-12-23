@@ -229,7 +229,27 @@ def test_environment_endpoint(client: TestClient, monkeypatch: pytest.MonkeyPatc
         "mismatch": False,
         "trading_enabled": True,
         "reason": None,
+        "backtests_enabled": False,
     }
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_environment_endpoint_reports_whether_backtests_are_enabled(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, enabled: bool
+) -> None:
+    monkeypatch.setattr(settings, "BACKTESTS_ENABLED", enabled)
+
+    body = client.get("/api/v1/system/environment").json()
+
+    assert body["backtests_enabled"] is enabled
+
+
+def test_backtests_setting_defaults_to_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("BACKTESTS_ENABLED", raising=False)
+    assert Settings(_env_file=None).BACKTESTS_ENABLED is False
+
+    monkeypatch.setenv("BACKTESTS_ENABLED", "true")
+    assert Settings(_env_file=None).BACKTESTS_ENABLED is True
 
 
 def test_environment_endpoint_without_credentials(

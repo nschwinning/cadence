@@ -10,6 +10,16 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from cadence.assets.category import AssetMembership, AssetScope
+from cadence.backtests.constants import (
+    DEFAULT_FEE_BPS,
+    DEFAULT_INITIAL_CAPITAL,
+    DEFAULT_SLIPPAGE_BPS,
+    DEFAULT_TEST_SHARE,
+    BacktestBarSize,
+    BacktestSegment,
+    BacktestStatus,
+)
+from cadence.backtests.documents import BacktestSettings, Coverage
 from cadence.config import settings
 from cadence.dashboard.constants import DashboardRange
 from cadence.paper_trading.constants import (
@@ -24,7 +34,7 @@ from cadence.recommendations.constants import RunTarget
 from cadence.savings_plans.constants import PaymentOutcome, SavingsPlanFrequency
 from cadence.savings_plans.errors import InvalidSavingsPlanError
 from cadence.savings_plans.schedule import SavingsPlanTerms, validate_terms
-from cadence.strategy_bots.constants import BotValueResolution
+from cadence.strategy_bots.constants import BotValueResolution, MarketDataFeed
 
 # Churn-control bounds, shared by the build request and the post-build change.
 ChurnMinTradeUsd = Annotated[float, Field(ge=0, le=1_000_000)]
@@ -1860,6 +1870,8 @@ class EnvironmentRead(BaseModel):
     trading_enabled: bool
     #: Why trading is disabled; ``None`` while it is enabled.
     reason: str | None
+    #: Whether this deployment offers backtests.
+    backtests_enabled: bool
 
 
 class SystemStatusRead(BaseModel):
@@ -2674,3 +2686,200 @@ class CredentialSaveRequest(BaseModel):
     user: str | None = None
     token: str | None = None
 
+
+# --- Backtests ----------------------------------------------------------------------
+# Returns, drawdowns and shares are fractions (0.01 = 1%).
+
+
+class BacktestCreateRequest(BaseModel):
+    """What to simulate. The service checks presets, stocks, period and size (422)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    preset_keys: list[str] = Field(min_length=1)
+    bar_sizes: list[BacktestBarSize] = Field(min_length=1)
+    #: ``null`` = every stock eligible now.
+    tickers: list[str] | None
+    start: date
+    end: date
+    initial_capital: float = Field(default=DEFAULT_INITIAL_CAPITAL, gt=0, le=1_000_000_000)
+    test_share: float = Field(default=DEFAULT_TEST_SHARE, gt=0, lt=1)
+    fee_bps: float = Field(default=DEFAULT_FEE_BPS, ge=0, le=1_000)
+    slippage_bps: float = Field(default=DEFAULT_SLIPPAGE_BPS, ge=0, le=1_000)
+    feed: MarketDataFeed = MarketDataFeed.IEX
+
+
+class BacktestOptionsRead(BaseModel):
+    """Defaults and limits for the start form."""
+
+    start: date
+    end: date
+    initial_capital: float
+    test_share: float
+    fee_bps: float
+    slippage_bps: float
+    feed: MarketDataFeed
+    earliest_start: date
+    max_bar_evaluations: int
+    #: Regular-hours bars per stock and trading day, by bar size.
+    bars_per_day: dict[BacktestBarSize, int]
+
+
+class BacktestFiguresRead(BaseModel):
+    """One combination's figures in one segment; ``null`` = cannot be computed."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    total_return: float
+    max_drawdown: float
+    closed_trades: int
+    winner_share: float | None
+    average_trade_bps: float | None
+    profit_factor: float | None
+    median_holding_seconds: float | None
+    time_invested_share: float | None
+    total_cost: float
+    open_positions: int
+    drawdown_stopped_at: datetime | None
+
+
+class BacktestCombinationRead(BaseModel):
+    """One preset on one bar size. ``*_excess``: difference to holding the same stocks."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    preset_key: str
+    preset_name: str
+    bar_size: BacktestBarSize
+    selection: BacktestFiguresRead | None
+    test: BacktestFiguresRead | None
+    selection_excess: float | None
+    test_excess: float | None
+
+
+class BacktestRunSummaryRead(BaseModel):
+    """A run in the list, with its best combination of the selection period."""
+
+    id: uuid.UUID
+    owner_user_id: uuid.UUID
+    owner: str | None
+    status: BacktestStatus
+    step: str | None
+    combinations_done: int
+    combinations_total: int
+    error: str | None
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+    start: date
+    end: date
+    bar_sizes: list[BacktestBarSize]
+    stock_count: int
+    preset_names: list[str]
+    best: BacktestCombinationRead | None
+
+
+class BacktestListResponse(BaseModel):
+    """Runs (newest first) plus the total."""
+
+    items: list[BacktestRunSummaryRead]
+    total: int
+
+
+class BacktestSegmentRead(BaseModel):
+    segment: BacktestSegment
+    first_day: date
+    last_day: date
+
+
+class BacktestHoldRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    total_return: float
+    max_drawdown: float
+
+
+class BacktestComparisonRead(BaseModel):
+    """Buying at the start of a segment and holding; ``null`` without any bars."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    bar_size: BacktestBarSize
+    segment: BacktestSegment
+    #: The run's stocks in equal amounts.
+    equal_weight: BacktestHoldRead | None
+    #: SPY.
+    market: BacktestHoldRead | None
+
+
+class BacktestRunRead(BacktestRunSummaryRead):
+    """One run with its settings, bar coverage and ranked combinations."""
+
+    settings: BacktestSettings
+    segments: list[BacktestSegmentRead]
+    coverage: list[Coverage]
+    comparisons: list[BacktestComparisonRead]
+    #: Best selection return first; combinations without a result last.
+    combinations: list[BacktestCombinationRead]
+    limits: list[str]
+
+
+class BacktestStockRead(BaseModel):
+    """One stock's trades within a result; ``profit`` includes a position still open."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    ticker: str
+    closed_trades: int
+    winners: int
+    profit: float
+
+
+class BacktestSegmentResultRead(BaseModel):
+    """One combination in one segment. Value lists hold one entry per trading day."""
+
+    segment: BacktestSegment
+    first_day: date
+    last_day: date
+    figures: BacktestFiguresRead
+    excess: float | None
+    comparison: BacktestComparisonRead
+    daily_values: list[tuple[date, float]]
+    equal_weight_values: list[tuple[date, float]]
+    market_values: list[tuple[date, float]]
+    stocks: list[BacktestStockRead]
+
+
+class BacktestResultRead(BaseModel):
+    """One combination with both segments, as far as they have a result."""
+
+    run_id: uuid.UUID
+    preset_key: str
+    preset_name: str
+    bar_size: BacktestBarSize
+    initial_capital: float
+    segments: list[BacktestSegmentResultRead]
+
+
+class BacktestTradeRead(BaseModel):
+    """One simulated position; without exit fields it was still open at the end."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    ticker: str
+    quantity: int
+    entry_at: datetime
+    entry_price: float
+    entry_reason: str
+    exit_at: datetime | None
+    exit_price: float | None
+    exit_reason: str | None
+    cost: float
+    profit: float
+
+
+class BacktestTradeListResponse(BaseModel):
+    items: list[BacktestTradeRead]
+    total: int

@@ -12,6 +12,11 @@ from collections.abc import Callable
 
 from sqlalchemy.orm import Session
 
+from cadence.backtests.bars import (
+    AlpacaHistoricalBars,
+    HistoricalBars,
+    StubHistoricalBars,
+)
 from cadence.broker.alpaca import AlpacaBroker
 from cadence.broker.base import Broker
 from cadence.broker.stub import StubBroker
@@ -46,6 +51,15 @@ def market_data_for(keys: KeySet) -> MarketData:
         return StubMarketData()
     assert keys.alpaca is not None
     return RestMarketData(api_key=keys.alpaca.key_id, secret_key=keys.alpaca.secret)
+
+
+def historical_bars_for(keys: KeySet) -> HistoricalBars:
+    """The source of past bars for a key set (offline under the Alpaca stub)."""
+    keys.require(Provider.ALPACA)
+    if settings.ALPACA_STUB:
+        return StubHistoricalBars()
+    assert keys.alpaca is not None
+    return AlpacaHistoricalBars(api_key=keys.alpaca.key_id, secret_key=keys.alpaca.secret)
 
 
 def notifier_for(keys: KeySet) -> Notifier:

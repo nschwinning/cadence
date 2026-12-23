@@ -1,13 +1,26 @@
-import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
+import { apiClient } from '../../api/client';
 import { Sidebar } from './Sidebar';
 
+vi.mock('../../api/client', () => ({ apiClient: { get: vi.fn() } }));
+
+const mockedGet = vi.mocked(apiClient.get);
+
+beforeEach(() => {
+  mockedGet.mockReset().mockResolvedValue({ data: { backtests_enabled: false } });
+});
+
 function renderSidebar(initialEntry: string | { pathname: string; state: unknown } = '/') {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <MemoryRouter initialEntries={[initialEntry]}>
-      <Sidebar isOpen={false} onClose={() => {}} />
-    </MemoryRouter>,
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <Sidebar isOpen={false} onClose={() => {}} />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -107,5 +120,31 @@ describe('Sidebar', () => {
 
     expect(isHighlighted(screen.getByRole('link', { name: /orchestrators/i }))).toBe(true);
     expect(isHighlighted(screen.getByRole('link', { name: /^bots$/i }))).toBe(false);
+  });
+
+  it('renders Backtests directly after Orchestrators where backtests are enabled', async () => {
+    mockedGet.mockResolvedValue({ data: { backtests_enabled: true } });
+    renderSidebar('/backtests/run-1');
+
+    const backtests = await screen.findByRole('link', { name: 'Backtests' });
+    expect(backtests).toHaveAttribute('href', '/backtests');
+    expect(isHighlighted(backtests)).toBe(true);
+    const labels = screen.getAllByRole('link').map((link) => link.textContent?.trim());
+    expect(labels[labels.indexOf('Orchestrators') + 1]).toBe('Backtests');
+  });
+
+  it('hides Backtests where they are disabled', async () => {
+    const { container } = renderSidebar();
+
+    await waitFor(() => expect(mockedGet).toHaveBeenCalled());
+    await waitFor(() => expect(container).not.toBeEmptyDOMElement());
+    expect(screen.queryByRole('link', { name: 'Backtests' })).not.toBeInTheDocument();
+  });
+
+  it('hides Backtests while the environment status is unknown', () => {
+    mockedGet.mockReturnValue(new Promise(() => {}));
+    renderSidebar();
+
+    expect(screen.queryByRole('link', { name: 'Backtests' })).not.toBeInTheDocument();
   });
 });

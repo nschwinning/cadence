@@ -4,6 +4,7 @@ from cadence.api.routers.account import router as account_router
 from cadence.api.routers.admin import router as admin_router
 from cadence.api.routers.ai_portfolio import router as ai_portfolio_router
 from cadence.api.routers.assets import router as assets_router
+from cadence.api.routers.backtests import router as backtests_router
 from cadence.api.routers.bot_orchestrators import router as bot_orchestrators_router
 from cadence.api.routers.bots import router as bots_router
 from cadence.api.routers.credentials import (
@@ -31,6 +32,7 @@ __all__ = [
     "admin_router",
     "ai_portfolio_router",
     "assets_router",
+    "backtests_router",
     "bot_orchestrators_router",
     "bots_router",
     "dashboard_router",

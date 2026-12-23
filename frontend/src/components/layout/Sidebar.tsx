@@ -6,12 +6,14 @@ import { WatchlistIcon } from '../icons/WatchlistIcon';
 import { PortfoliosIcon } from '../icons/PortfoliosIcon';
 import { BotsIcon } from '../icons/BotsIcon';
 import { OrchestratorIcon } from '../icons/OrchestratorIcon';
+import { BacktestsIcon } from '../icons/BacktestsIcon';
 import { RunsIcon } from '../icons/RunsIcon';
 import { TechnicalIndicatorsIcon } from '../icons/TechnicalIndicatorsIcon';
 import { SystemIcon } from '../icons/SystemIcon';
 import { AccountIcon } from '../icons/AccountIcon';
 import { AdminIcon } from '../icons/AdminIcon';
 import { KeyIcon } from '../icons/KeyIcon';
+import { useEnvironment } from '../../api/system';
 import type { Role } from '../../auth/roles';
 import { useRoles } from '../../auth/useRoles';
 
@@ -30,6 +32,8 @@ interface NavItem {
   end?: boolean;
   /** Shown only to users holding this role. */
   role?: Role;
+  /** Shown only where the deployment offers backtests. */
+  requiresBacktests?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
@@ -46,6 +50,12 @@ const NAV_ITEMS: NavItem[] = [
     to: '/orchestrators',
     label: 'Orchestrators',
     icon: <OrchestratorIcon className="h-5 w-5" />,
+  },
+  {
+    to: '/backtests',
+    label: 'Backtests',
+    icon: <BacktestsIcon className="h-5 w-5" />,
+    requiresBacktests: true,
   },
   { to: '/runs', label: 'Runs', icon: <RunsIcon className="h-5 w-5" /> },
   {
@@ -65,6 +75,12 @@ const NAV_ITEMS: NavItem[] = [
  */
 export function Sidebar({ isOpen, onClose }: SidebarProps) {
   const roles = useRoles();
+  const { data: environment } = useEnvironment();
+  const visibleItems = NAV_ITEMS.filter(
+    (item) =>
+      (!item.role || roles.has(item.role)) &&
+      (!item.requiresBacktests || environment?.backtests_enabled === true),
+  );
   const location = useLocation();
   const navState = location.state as { from?: string } | null;
   // An asset detail page (`/assets/:ticker`) opened from the watchlist belongs to
@@ -91,7 +107,7 @@ export function Sidebar({ isOpen, onClose }: SidebarProps) {
       >
         <nav className="p-3" aria-label="Main">
           <ul className="m-0 list-none p-0">
-            {NAV_ITEMS.filter((item) => !item.role || roles.has(item.role)).map((item) => (
+            {visibleItems.map((item) => (
               <li key={item.to}>
                 <NavLink
                   to={item.to}

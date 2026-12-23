@@ -24,6 +24,8 @@ rebalance**.
   multi-session comparison charts, benchmark overlays, sector-performance
   breakdowns, per-portfolio AI (LLM) cost, and daily P&L reports via Pushover.
   Each AI run is recorded for per-run performance attribution.
+- **Backtests** (QA only, off by default) — run bot presets over past prices on 5-minute,
+  hourly and daily bars and compare them with buy-and-hold. See *Backtests* below.
 
 ## Tech stack
 
@@ -91,6 +93,32 @@ outside the repository:
 ./scripts/analyse-dump.py cadence-qa-2026-12-22.dump --out /tmp/qa-report.md
 ```
 
+## Backtests
+
+With `BACKTESTS_ENABLED=true` the sidebar shows "Backtests". A run takes presets, bar sizes, stocks
+and a period, and simulates every combination with the live bots' rules. It places no orders.
+While the switch is off, the menu entry is hidden and `/api/v1/backtests` answers 404.
+
+- **Prices** come from Alpaca (split-adjusted, IEX or SIP) with the user's own API keys. They are
+  stored in the database, so later runs download only missing days.
+- **Two periods:** combinations are ranked by the selection period. The test period (by default the
+  last 30%) is simulated separately and shows whether a good result held on unused days.
+- **Limits of the results** are listed with every run. The most important one: only today's stock
+  list is tested, so delisted companies are missing and results look better than they were.
+- **One run at a time**, in its own low-priority process. `BACKTEST_MAX_BAR_EVALUATIONS` rejects
+  runs that are too large.
+
+"Download report" saves a succeeded run as a ZIP:
+
+| File | Content |
+|---|---|
+| `report.md` | summary, ranking, limits and a description of the files |
+| `settings.json` | every setting of the run, including the presets' parameters |
+| `results.csv` | all figures, one row per combination and period |
+| `trades.csv` | every simulated trade |
+| `daily_values.csv` | value per trading day of each combination and both buy-and-hold comparisons |
+| `data_coverage.csv` | the price bars found per stock |
+
 ## Environment variables
 
 Configured via the root `.env` (see `.env.example`):
@@ -106,6 +134,8 @@ Configured via the root `.env` (see `.env.example`):
   route agent calls through a LiteLLM proxy; empty disables and calls go direct),
   `LITELLM_DATABASE_URL` (optional — the LiteLLM spend-log database that powers
   the dashboard's per-portfolio AI cost; empty hides the cost figures)
+- Backtests: `BACKTESTS_ENABLED` (default `false`), `BACKTEST_MAX_BAR_EVALUATIONS` (default
+  60000000; presets × stocks × bars)
 - Daily rebalance trigger: `REBALANCE_CRON_TOKEN` (plus `CRON_TZ` /
   `REBALANCE_SCHEDULE` for the cron sidecar)
 - Weekend crypto-only rebalance: `CRYPTO_REBALANCE_SCHEDULE` (default

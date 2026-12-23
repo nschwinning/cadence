@@ -46,7 +46,7 @@ context: |
   ALPACA_STUB, REBALANCE_CRON_TOKEN.
 
   Out of scope for this project: technical indicators, price-history ingestion,
-  backtesting, Interactive Brokers, and the multi-agent stock-discovery pipeline.
+  Interactive Brokers, and the multi-agent stock-discovery pipeline.
 
 # Project context (optional)
 # This is shown to AI when creating artifacts.

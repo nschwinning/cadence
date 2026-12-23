@@ -1,0 +1,225 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { AxiosError, AxiosHeaders } from 'axios';
+import { MemoryRouter } from 'react-router-dom';
+import { ASSET_PAGE_SIZES } from '../../api/assets';
+import { apiClient } from '../../api/client';
+import type { BacktestRunSummary } from '../../types/api';
+import { BacktestsPage } from './BacktestsPage';
+import { OPTIONS, makeRun, makeRunSummary } from './backtestFixtures';
+
+vi.mock('../../api/client', () => ({
+  apiClient: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
+}));
+
+const mockedGet = vi.mocked(apiClient.get);
+const mockedPost = vi.mocked(apiClient.post);
+const mockedDelete = vi.mocked(apiClient.delete);
+
+const PRESETS = [
+  { key: 'rsi_course', display_name: 'RSI course', description: 'Buys oversold stocks.' },
+  { key: 'turtle', display_name: 'Turtle', description: 'Buys breakouts.' },
+];
+
+let runs: BacktestRunSummary[] = [];
+let universeSize = 100;
+
+function rejection(detail: string): AxiosError {
+  const config = { headers: new AxiosHeaders() };
+  return new AxiosError('rejected', 'ERR_BAD_REQUEST', config, undefined, {
+    status: 422,
+    statusText: '',
+    headers: {},
+    config,
+    data: { detail },
+  });
+}
+
+function renderPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <BacktestsPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+async function openForm() {
+  await userEvent.click(screen.getByRole('button', { name: 'New backtest' }));
+  await screen.findByRole('checkbox', { name: 'RSI course' });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  runs = [];
+  universeSize = 100;
+  mockedGet.mockImplementation((url: string, config?: { params?: unknown }) => {
+    if (url.endsWith('/backtests/options')) return Promise.resolve({ data: OPTIONS });
+    if (url.endsWith('/bots/presets')) return Promise.resolve({ data: PRESETS });
+    if (url.endsWith('/backtests')) {
+      return Promise.resolve({ data: { items: runs, total: runs.length } });
+    }
+    if (url.endsWith('/me')) return Promise.resolve({ data: { user_id: 'user-1' } });
+    const params = config?.params;
+    const limit =
+      typeof params === 'object' && params !== null && 'limit' in params ? params.limit : undefined;
+    if (!ASSET_PAGE_SIZES.some((size) => size === limit)) {
+      return Promise.reject(rejection('limit must be one of (20, 50, 100)'));
+    }
+    return Promise.resolve({ data: { items: [], total: universeSize } });
+  });
+});
+
+describe('list', () => {
+  it('shows a run with its best combination and that combination’s test result', async () => {
+    runs = [makeRunSummary()];
+    renderPage();
+
+    const row = (await screen.findByText('RSI course · 1 hour')).closest('tr');
+    expect(row).toHaveTextContent('22.12.2025 – 21.12.2026');
+    expect(row).toHaveTextContent('5 minutes, 1 hour, 1 day');
+    expect(row).toHaveTextContent('Selection +12.00% · Test -3.00%');
+  });
+
+  it('shows what a running backtest is doing', async () => {
+    runs = [
+      makeRunSummary({
+        status: 'running',
+        step: 'Loading prices',
+        combinations_done: 1,
+        best: null,
+      }),
+    ];
+    renderPage();
+
+    expect(await screen.findByText(/1 of 3 combinations · Loading prices/)).toBeInTheDocument();
+  });
+
+  it('shows why a run failed', async () => {
+    runs = [makeRunSummary({ status: 'failed', error: 'No price data', best: null })];
+    renderPage();
+
+    expect(await screen.findByText('No price data')).toBeInTheDocument();
+  });
+
+  it('cancels a running backtest', async () => {
+    runs = [makeRunSummary({ status: 'running' })];
+    mockedPost.mockResolvedValue({ data: makeRun({ status: 'cancelled' }) });
+    renderPage();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+
+    expect(mockedPost).toHaveBeenCalledWith(`/api/v1/backtests/${runs[0]?.id}/cancel`);
+  });
+
+  it('deletes a run only after confirmation', async () => {
+    runs = [makeRunSummary()];
+    mockedDelete.mockResolvedValue({});
+    renderPage();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+    expect(mockedDelete).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm delete' }));
+    expect(mockedDelete).toHaveBeenCalledWith(`/api/v1/backtests/${runs[0]?.id}`);
+  });
+
+  it('offers no actions on another user’s run', async () => {
+    runs = [makeRunSummary({ owner_user_id: 'user-2' })];
+    renderPage();
+
+    await screen.findByText('RSI course · 1 hour');
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument(),
+    );
+  });
+});
+
+describe('start form', () => {
+  it('starts a run with the defaults and shows it in the list', async () => {
+    const queued = makeRun({ status: 'queued', combinations_done: 0, best: null });
+    mockedPost.mockImplementation(() => {
+      runs = [queued];
+      return Promise.resolve({ data: queued });
+    });
+    renderPage();
+    await openForm();
+
+    await userEvent.click(screen.getByRole('checkbox', { name: 'RSI course' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Start backtest' }));
+
+    expect(await screen.findByText(/0 of 3 combinations/)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(mockedPost).toHaveBeenCalledWith('/api/v1/backtests', {
+      preset_keys: ['rsi_course'],
+      bar_sizes: ['5Min', '1Hour', '1Day'],
+      tickers: null,
+      start: '2025-12-22',
+      end: '2026-12-21',
+      initial_capital: 10_000,
+      test_share: 0.3,
+      fee_bps: 0,
+      slippage_bps: 3,
+      feed: 'iex',
+    });
+  });
+
+  it('shows the server’s reason and keeps the entries after a rejection', async () => {
+    mockedPost.mockRejectedValue(rejection('The period must end before today'));
+    renderPage();
+    await openForm();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Turtle' }));
+    const capital = screen.getByLabelText('Capital (USD)');
+    await userEvent.clear(capital);
+    await userEvent.type(capital, '25000');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Start backtest' }));
+
+    expect(await screen.findByText('The period must end before today')).toBeInTheDocument();
+    expect(capital).toHaveValue(25_000);
+    expect(screen.getByRole('checkbox', { name: 'Turtle' })).toBeChecked();
+  });
+
+  it('cannot be submitted without a preset', async () => {
+    renderPage();
+    await openForm();
+
+    expect(screen.getByRole('button', { name: 'Start backtest' })).toBeDisabled();
+  });
+
+  it('cannot be submitted with an empty number', async () => {
+    renderPage();
+    await openForm();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'RSI course' }));
+
+    await userEvent.clear(screen.getByLabelText('Fee per order (bps)'));
+
+    expect(screen.getByRole('button', { name: 'Start backtest' })).toBeDisabled();
+  });
+
+  it('selects and clears all presets at once', async () => {
+    renderPage();
+    await openForm();
+    const presets = screen.getByRole('group', { name: /Presets/ });
+
+    await userEvent.click(within(presets).getByRole('button', { name: 'Select all' }));
+    expect(screen.getByRole('checkbox', { name: 'Turtle' })).toBeChecked();
+
+    await userEvent.click(within(presets).getByRole('button', { name: 'Clear all' }));
+    expect(screen.getByRole('checkbox', { name: 'Turtle' })).not.toBeChecked();
+  });
+
+  it('warns about a run above the work limit', async () => {
+    universeSize = 10_000;
+    renderPage();
+    await openForm();
+
+    await userEvent.click(screen.getByRole('checkbox', { name: 'RSI course' }));
+
+    expect(await screen.findByText(/This will probably be rejected/)).toBeInTheDocument();
+  });
+});

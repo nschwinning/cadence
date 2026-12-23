@@ -17,6 +17,8 @@ export function AssetPicker({
   onChange,
   wholeUniverse,
   onWholeUniverseChange,
+  wholeUniverseLabel = 'Trade the whole eligible universe',
+  wholeUniverseNote = 'The bot will trade every eligible universe equity, resolved at creation.',
 }: {
   /** Currently selected tickers (uppercase). */
   selected: string[];
@@ -24,6 +26,8 @@ export function AssetPicker({
   /** Whether "whole universe" is chosen (individual picks ignored when true). */
   wholeUniverse: boolean;
   onWholeUniverseChange: (value: boolean) => void;
+  wholeUniverseLabel?: string;
+  wholeUniverseNote?: string;
 }) {
   const [search, setSearch] = useState('');
   const listboxId = useId();
@@ -72,12 +76,12 @@ export function AssetPicker({
           onChange={(e) => onWholeUniverseChange(e.target.checked)}
           className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
         />
-        Trade the whole eligible universe
+        {wholeUniverseLabel}
       </label>
 
       {wholeUniverse ? (
         <p className="rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-          The bot will trade every eligible universe equity, resolved at creation.
+          {wholeUniverseNote}
         </p>
       ) : (
         <>

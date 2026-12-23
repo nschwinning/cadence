@@ -132,6 +132,9 @@ services:
       ALPACA_ALLOW_LIVE: ${ALPACA_ALLOW_LIVE:-false}
       # This deployment's name, shown in the UI header (e.g. QA, PRD).
       CADENCE_ENVIRONMENT: ${CADENCE_ENVIRONMENT:-QA}
+      # Offers the Backtests area (QA only) and its largest run (presets x stocks x bars).
+      BACKTESTS_ENABLED: ${BACKTESTS_ENABLED:-false}
+      BACKTEST_MAX_BAR_EVALUATIONS: ${BACKTEST_MAX_BAR_EVALUATIONS:-60000000}
       # Authentication (Keycloak realm "cadence"). Every /api/v1 route needs a token;
       # set AUTH_ENABLED=false ONLY for local development. The issuer is the public
       # URL users open (via Caddy); signing keys are fetched over the compose network.

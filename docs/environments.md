@@ -14,6 +14,7 @@ environment: a new name means a new, empty database volume.
 | Header badge | `DEV · Mock` (blue) | `QA · Paper` (grey) | `PRD · Live` (red) |
 | AI keys | separate low-budget key | normal key | separate key with its own budget |
 | Daily AI jobs | parked (manual runs only) | on | on |
+| Backtests (`BACKTESTS_ENABLED`) | off; on only to try the feature with made-up prices | on | off |
 | Version | `main` | head of the latest `release/2026.N` or fix branch `release/2026.N.P` | a tag `v2026.N.P` |
 | Host | the Pi, next to QA; stop it when idle | the Pi | own host preferred; never next to a running DEV |
 | Data | disposable | kept | kept and backed up |
@@ -175,6 +176,12 @@ docker compose up -d --build --wait
 Moving QA to a fix branch or the next release is a deliberate change of the branch name. Never
 deploy QA from `main`.
 
+**Backtests** are switched on only here: set `BACKTESTS_ENABLED=true` in QA's `.env` and recreate the
+backend (`docker compose up -d backend`). A run uses one CPU core at low priority, one run at a time.
+If the bots' 5-minute checks fall behind while one is running, cancel it and lower
+`BACKTEST_MAX_BAR_EVALUATIONS`. The downloaded price bars are left out of
+`scripts/backup-cadence.sh`, because they can be downloaded again; runs and results are included.
+
 ## Logs
 
 **Settings** (in `.env`, read by the backend at start):
@@ -260,7 +267,7 @@ then `docker compose up -d --build --wait` as usual (the deploy script needs no 
 ## PRD (not set up yet)
 
 Same as QA in `~/apps/cadence-prd`, checking out a tag (`git checkout v2026.N.P`) with
-`ALPACA_PAPER=false`, the live keys and `ALPACA_ALLOW_LIVE=true`.
+`ALPACA_PAPER=false`, the live keys and `ALPACA_ALLOW_LIVE=true`. Leave `BACKTESTS_ENABLED` at `false`.
 
 ### Production-readiness checklist
 

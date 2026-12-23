@@ -17,6 +17,7 @@ from cadence.api.routers import (
     admin_router,
     ai_portfolio_router,
     assets_router,
+    backtests_router,
     bot_orchestrators_router,
     bots_router,
     dashboard_router,
@@ -34,6 +35,10 @@ from cadence.api.routers import (
     technical_indicators_router,
 )
 from cadence.auth import authorize
+from cadence.backtests.background import (
+    cleanup_orphaned_runs_on_startup as cleanup_orphaned_backtests_on_startup,
+)
+from cadence.backtests.background import shutdown_backtest_runner
 from cadence.bot_orchestrator.background import (
     cleanup_orphaned_runs_on_startup as cleanup_orphaned_orchestrator_runs_on_startup,
 )
@@ -58,9 +63,9 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Application lifespan. Schema is owned by Alembic; no table creation here.
 
-    On startup, any recommendation run, AI portfolio event, indicator run or
-    orchestrator decision run left non-terminal by a prior process (e.g. a restart
-    mid-job) is marked failed so it never appears stuck.
+    On startup, any recommendation run, AI portfolio event, indicator run,
+    orchestrator decision run or backtest left non-terminal by a prior process (e.g. a
+    restart mid-job) is marked failed so it never appears stuck.
     """
     if not settings.AUTH_ENABLED:
         logger.warning(
@@ -73,7 +78,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     cleanup_orphaned_events_on_startup()
     cleanup_orphaned_indicator_runs_on_startup()
     cleanup_orphaned_orchestrator_runs_on_startup()
+    cleanup_orphaned_backtests_on_startup()
     yield
+    shutdown_backtest_runner()
 
 
 def create_app() -> FastAPI:
@@ -167,6 +174,7 @@ def create_app() -> FastAPI:
     app.include_router(ai_portfolio_router, prefix="/api/v1")
     app.include_router(bots_router, prefix="/api/v1")
     app.include_router(bot_orchestrators_router, prefix="/api/v1")
+    app.include_router(backtests_router, prefix="/api/v1")
     app.include_router(technical_indicators_router, prefix="/api/v1")
     app.include_router(price_ml_router, prefix="/api/v1")
     app.include_router(system_router, prefix="/api/v1")

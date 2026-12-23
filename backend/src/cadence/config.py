@@ -366,6 +366,12 @@ class Settings(BaseSettings):
     #: Default maximum number of concurrent open positions per bot session.
     BOT_MAX_POSITIONS: int = 10
 
+    #: Offers the Backtests area (menu, pages and API). Meant for QA; while it is off the
+    #: API answers 404 and the web app hides the area.
+    BACKTESTS_ENABLED: bool = False
+    #: Largest accepted backtest, in bar evaluations (presets x stocks x bars).
+    BACKTEST_MAX_BAR_EVALUATIONS: int = 60_000_000
+
     # Per-probe timeout (seconds) for the system-status endpoint. Each external
     # backend is live-probed concurrently; a probe that exceeds this bound is
     # reported as unreachable with a timeout detail so a slow or hung backend can

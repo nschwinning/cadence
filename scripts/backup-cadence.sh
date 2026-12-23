@@ -130,9 +130,12 @@ done
 
 # Transactionally consistent dumps of both databases on the shared instance, in
 # pg_restore's custom format. The `cadence` role owns/accesses both (the backend
-# and the litellm proxy both connect as cadence:cadence).
+# and the litellm proxy both connect as cadence:cadence). The backtests' price bars are
+# left out: they are large and can be downloaded again.
 /usr/bin/docker compose exec -T db \
   pg_dump -U cadence -d cadence -Fc \
+  --exclude-table-data=historical_bar_days \
+  --exclude-table-data=historical_bar_ranges \
   >"${backup_dir}/database-cadence.dump"
 
 /usr/bin/docker compose exec -T db \

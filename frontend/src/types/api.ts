@@ -1542,6 +1542,8 @@ export interface EnvironmentStatus {
   trading_enabled: boolean;
   /** Why trading is disabled; null while it is enabled. */
   reason: string | null;
+  /** Whether this deployment offers backtests (`BACKTESTS_ENABLED`). */
+  backtests_enabled: boolean;
 }
 
 // --- Strategy bots ----------------------------------------------------------
@@ -2243,4 +2245,200 @@ export interface MissingKeysError {
   /** True when the missing keys are the platform's (an admin must add them). */
   platform: boolean;
   detail: string;
+}
+
+// --- Backtests ---------------------------------------------------------------
+// Returns, drawdowns and shares are fractions (0.01 = 1%); dates are `YYYY-MM-DD`.
+
+export type BacktestBarSize = '5Min' | '1Hour' | '1Day';
+export type BacktestFeed = 'iex' | 'sip';
+export type BacktestStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+/** The two separately simulated parts of a run's period. */
+export type BacktestSegment = 'selection' | 'test';
+
+export interface BacktestCreateRequest {
+  readonly preset_keys: readonly string[];
+  readonly bar_sizes: readonly BacktestBarSize[];
+  /** null = every stock eligible now. */
+  readonly tickers: readonly string[] | null;
+  readonly start: string;
+  readonly end: string;
+  readonly initial_capital: number;
+  readonly test_share: number;
+  readonly fee_bps: number;
+  readonly slippage_bps: number;
+  readonly feed: BacktestFeed;
+}
+
+/** Response of `GET /api/v1/backtests/options`: defaults and limits of the start form. */
+export interface BacktestOptions {
+  readonly start: string;
+  readonly end: string;
+  readonly initial_capital: number;
+  readonly test_share: number;
+  readonly fee_bps: number;
+  readonly slippage_bps: number;
+  readonly feed: BacktestFeed;
+  readonly earliest_start: string;
+  readonly max_bar_evaluations: number;
+  /** Regular-hours bars per stock and trading day. */
+  readonly bars_per_day: Readonly<Record<BacktestBarSize, number>>;
+}
+
+/** One combination's figures in one segment; null = cannot be computed. */
+export interface BacktestFigures {
+  /** The result's id, used in its address. */
+  readonly id: string;
+  readonly total_return: number;
+  readonly max_drawdown: number;
+  readonly closed_trades: number;
+  readonly winner_share: number | null;
+  readonly average_trade_bps: number | null;
+  readonly profit_factor: number | null;
+  readonly median_holding_seconds: number | null;
+  readonly time_invested_share: number | null;
+  readonly total_cost: number;
+  readonly open_positions: number;
+  readonly drawdown_stopped_at: string | null;
+}
+
+/** One preset on one bar size. `*_excess` is the difference to holding the same stocks. */
+export interface BacktestCombination {
+  readonly preset_key: string;
+  readonly preset_name: string;
+  readonly bar_size: BacktestBarSize;
+  readonly selection: BacktestFigures | null;
+  readonly test: BacktestFigures | null;
+  readonly selection_excess: number | null;
+  readonly test_excess: number | null;
+}
+
+export interface BacktestRunSummary {
+  readonly id: string;
+  readonly owner_user_id: string;
+  readonly owner: string | null;
+  readonly status: BacktestStatus;
+  /** What a running backtest is doing now. */
+  readonly step: string | null;
+  readonly combinations_done: number;
+  readonly combinations_total: number;
+  readonly error: string | null;
+  readonly created_at: string;
+  readonly started_at: string | null;
+  readonly finished_at: string | null;
+  readonly start: string;
+  readonly end: string;
+  readonly bar_sizes: readonly BacktestBarSize[];
+  readonly stock_count: number;
+  readonly preset_names: readonly string[];
+  /** The best combination of the selection period. */
+  readonly best: BacktestCombination | null;
+}
+
+export interface BacktestListResponse {
+  readonly items: readonly BacktestRunSummary[];
+  readonly total: number;
+}
+
+/** The settings a run was started with, as far as the views show them. */
+export interface BacktestSettings {
+  readonly stocks: readonly { readonly ticker: string }[];
+  readonly test_share: number;
+  readonly initial_capital: number;
+  readonly costs: { readonly fee_bps: number; readonly slippage_bps: number };
+  readonly feed: BacktestFeed;
+}
+
+export interface BacktestSegmentPeriod {
+  readonly segment: BacktestSegment;
+  readonly first_day: string;
+  readonly last_day: string;
+}
+
+/** The bars one stock had in the run's period, at one bar size. */
+export interface BacktestCoverage {
+  readonly bar_size: BacktestBarSize;
+  readonly ticker: string;
+  /** null = no bars at all. */
+  readonly first_day: string | null;
+  readonly last_day: string | null;
+  readonly days: number;
+  readonly bars: number;
+  readonly starts_late: boolean;
+}
+
+export interface BacktestHoldFigures {
+  readonly total_return: number;
+  readonly max_drawdown: number;
+}
+
+/** Buying at the start of a segment and holding; null without any bars. */
+export interface BacktestComparison {
+  readonly bar_size: BacktestBarSize;
+  readonly segment: BacktestSegment;
+  /** The run's stocks in equal amounts. */
+  readonly equal_weight: BacktestHoldFigures | null;
+  /** SPY. */
+  readonly market: BacktestHoldFigures | null;
+}
+
+export interface BacktestRun extends BacktestRunSummary {
+  readonly settings: BacktestSettings;
+  readonly segments: readonly BacktestSegmentPeriod[];
+  readonly coverage: readonly BacktestCoverage[];
+  readonly comparisons: readonly BacktestComparison[];
+  /** Best selection return first; combinations without a result last. */
+  readonly combinations: readonly BacktestCombination[];
+  readonly limits: readonly string[];
+}
+
+/** One stock's trades within a result; `profit` includes a position still open. */
+export interface BacktestStockSummary {
+  readonly ticker: string;
+  readonly closed_trades: number;
+  readonly winners: number;
+  readonly profit: number;
+}
+
+/** A trading day and the account's value at its end. */
+export type BacktestDailyValue = readonly [day: string, value: number];
+
+export interface BacktestSegmentResult extends BacktestSegmentPeriod {
+  readonly figures: BacktestFigures;
+  readonly excess: number | null;
+  readonly comparison: BacktestComparison;
+  readonly daily_values: readonly BacktestDailyValue[];
+  readonly equal_weight_values: readonly BacktestDailyValue[];
+  readonly market_values: readonly BacktestDailyValue[];
+  readonly stocks: readonly BacktestStockSummary[];
+}
+
+/** One combination with both segments, as far as they have a result. */
+export interface BacktestResult {
+  readonly run_id: string;
+  readonly preset_key: string;
+  readonly preset_name: string;
+  readonly bar_size: BacktestBarSize;
+  readonly initial_capital: number;
+  readonly segments: readonly BacktestSegmentResult[];
+}
+
+/** One simulated position; without exit fields it was still open at the end. */
+export interface BacktestTrade {
+  readonly id: number;
+  readonly ticker: string;
+  readonly quantity: number;
+  readonly entry_at: string;
+  readonly entry_price: number;
+  readonly entry_reason: string;
+  readonly exit_at: string | null;
+  readonly exit_price: number | null;
+  readonly exit_reason: string | null;
+  readonly cost: number;
+  readonly profit: number;
+}
+
+export interface BacktestTradeListResponse {
+  readonly items: readonly BacktestTrade[];
+  readonly total: number;
 }

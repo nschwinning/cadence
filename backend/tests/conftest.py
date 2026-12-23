@@ -35,6 +35,7 @@ from cadence.api.keys import (
 from cadence.api.routers.assets import get_fundamentals_provider
 from cadence.assets import models as _assets_models  # noqa: F401
 from cadence.assets.fundamentals import FundamentalsProvider
+from cadence.backtests import models as _backtests_models  # noqa: F401
 from cadence.bot_orchestrator import models as _bot_orchestrator_models  # noqa: F401
 from cadence.broker import Broker
 from cadence.broker import alpaca as alpaca_module

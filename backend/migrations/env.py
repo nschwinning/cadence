@@ -7,6 +7,7 @@ from alembic import context
 from cadence.accounts import models as _accounts_models  # noqa: F401
 from cadence.ai_portfolio import models as _ai_portfolio_models  # noqa: F401
 from cadence.assets import models as _assets_models  # noqa: F401
+from cadence.backtests import models as _backtests_models  # noqa: F401
 from cadence.bot_orchestrator import models as _bot_orchestrator_models  # noqa: F401
 from cadence.broker_account import models as _broker_account_models  # noqa: F401
 from cadence.config import settings

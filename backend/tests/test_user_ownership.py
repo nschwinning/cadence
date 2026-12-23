@@ -15,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from tests.backtest_fixtures import add_result, create_run
 from tests.test_auth import _token, auth_on  # noqa: F401  (fixture)
 
 from cadence.accounts.models import LEGACY_OWNER_ID, User
@@ -24,6 +25,7 @@ from cadence.ai_portfolio.models import AIPortfolioEvent
 from cadence.api.app import app
 from cadence.assets.models import Asset
 from cadence.auth import AuthUser
+from cadence.backtests.constants import BacktestStatus
 from cadence.bot_orchestrator import runs as orchestrator_runs
 from cadence.bot_orchestrator import service as orchestrator_service
 from cadence.bot_orchestrator.constants import OrchestratorTrigger
@@ -94,9 +96,13 @@ def users(client: TestClient, auth_on: None, db_session: Session) -> dict[str, u
 
 @pytest.fixture
 def alice_data(
-    db_session: Session, users: dict[str, uuid.UUID], asset: Asset
+    db_session: Session,
+    users: dict[str, uuid.UUID],
+    asset: Asset,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> dict[str, uuid.UUID]:
     """One of each owned object, belonging to Alice."""
+    monkeypatch.setattr(settings, "BACKTESTS_ENABLED", True)
     owner = users["alice"]
     portfolio = portfolios_service.create_portfolio(
         db_session, name="Alice P", stocks=["AAPL"], owner_user_id=owner
@@ -133,6 +139,11 @@ def alice_data(
         db_session, label="Alice O", capital=10_000.0, owner_user_id=owner
     )
     run = orchestrator_runs.queue_run(db_session, orchestrator, OrchestratorTrigger.MANUAL)
+    backtest = create_run(db_session, owner=owner, status=BacktestStatus.SUCCEEDED)
+    backtest.buy_and_hold = [
+        {"bar_size": "1Day", "segment": "selection", "equal_weight": None, "market": None}
+    ]
+    backtest_result = add_result(db_session, backtest)
     db_session.flush()
     return {
         "portfolio_id": portfolio.id,
@@ -141,6 +152,8 @@ def alice_data(
         "bot_id": bot.id,
         "orchestrator_id": orchestrator.id,
         "run_id": run.id,
+        "backtest_id": backtest.id,
+        "result_id": backtest_result.id,
     }
 
 
@@ -354,6 +367,7 @@ _PARAM_IDS = {
     "event_id": "event_id",
     "orchestrator_id": "orchestrator_id",
     "run_id": "run_id",
+    "result_id": "result_id",
 }
 
 
@@ -369,6 +383,8 @@ def _owned_routes(alice: dict[str, uuid.UUID]) -> list[tuple[str, str]]:
             if name == "session_id":
                 key = "bot_id" if template.startswith("/api/v1/bots/") else "session_id"
                 values[name] = alice[key]
+            elif name == "run_id" and template.startswith("/api/v1/backtests/"):
+                values[name] = alice["backtest_id"]
             elif name in _PARAM_IDS:
                 values[name] = alice[_PARAM_IDS[name]]
         if len(values) != len(params):

@@ -10,6 +10,10 @@ import { BotsPage } from './pages/bots/BotsPage';
 import { BotSessionPage } from './pages/bots/BotSessionPage';
 import { OrchestratorsPage } from './pages/orchestrators/OrchestratorsPage';
 import { OrchestratorDetailPage } from './pages/orchestrators/OrchestratorDetailPage';
+import { BacktestsGate } from './pages/backtests/BacktestsGate';
+import { BacktestsPage } from './pages/backtests/BacktestsPage';
+import { BacktestRunPage } from './pages/backtests/BacktestRunPage';
+import { BacktestResultPage } from './pages/backtests/BacktestResultPage';
 import { StrategiesPage } from './pages/bots/StrategiesPage';
 import { StrategyDetailPage } from './pages/bots/StrategyDetailPage';
 import { RunsPage } from './pages/runs/RunsPage';
@@ -48,6 +52,14 @@ export function App() {
         <Route path="bots/:id" element={<BotSessionPage />} />
         <Route path="orchestrators" element={<OrchestratorsPage />} />
         <Route path="orchestrators/:id" element={<OrchestratorDetailPage />} />
+        <Route element={<BacktestsGate />}>
+          <Route path="backtests" element={<BacktestsPage />} />
+          <Route path="backtests/:runId" element={<BacktestRunPage />} />
+          <Route
+            path="backtests/:runId/results/:resultId"
+            element={<BacktestResultPage />}
+          />
+        </Route>
         {/* Legacy routes: the paper-trading area merged into Portfolios. */}
         <Route
           path="paper-trading"

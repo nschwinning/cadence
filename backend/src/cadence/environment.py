@@ -46,6 +46,8 @@ class EnvironmentStatus:
     mismatch: bool
     trading_enabled: bool
     reason: str | None
+    #: Whether this deployment offers backtests (``BACKTESTS_ENABLED``).
+    backtests_enabled: bool = False
 
 
 def configured_mode() -> AccountMode:
@@ -117,6 +119,7 @@ def resolve_environment(
         mismatch=mismatch,
         trading_enabled=reason is None,
         reason=reason,
+        backtests_enabled=settings.BACKTESTS_ENABLED,
     )
 
 

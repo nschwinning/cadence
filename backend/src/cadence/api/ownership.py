@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from cadence.accounts.service import CurrentAccount, ensure_can_act, ensure_can_read
 from cadence.ai_portfolio.models import AIPortfolioEvent
+from cadence.backtests.models import BacktestRun
 from cadence.bot_orchestrator.models import BotOrchestrator, BotOrchestratorRun
 from cadence.database import get_db
 from cadence.paper_trading.models import PaperTradingSession
@@ -66,6 +67,12 @@ def orchestrator_run_owner(db: Session, run_id: uuid.UUID) -> uuid.UUID | None:
         select(BotOrchestrator.owner_user_id)
         .join(BotOrchestratorRun, BotOrchestratorRun.orchestrator_id == BotOrchestrator.id)
         .where(BotOrchestratorRun.id == run_id)
+    ).scalar_one_or_none()
+
+
+def backtest_owner(db: Session, run_id: uuid.UUID) -> uuid.UUID | None:
+    return db.execute(
+        select(BacktestRun.owner_user_id).where(BacktestRun.id == run_id)
     ).scalar_one_or_none()
 
 
@@ -120,6 +127,14 @@ def read_orchestrator_run(run_id: uuid.UUID, account: CurrentAccount, db: DbSess
     _read(orchestrator_run_owner(db, run_id), account)
 
 
+def read_backtest(run_id: uuid.UUID, account: CurrentAccount, db: DbSession) -> None:
+    _read(backtest_owner(db, run_id), account)
+
+
+def act_backtest(run_id: uuid.UUID, account: CurrentAccount, db: DbSession) -> None:
+    _act(backtest_owner(db, run_id), account)
+
+
 ReadPortfolio = Depends(read_portfolio)
 ActPortfolio = Depends(act_portfolio)
 ReadSession = Depends(read_session)
@@ -130,3 +145,5 @@ ActBot = Depends(act_bot)
 ReadOrchestrator = Depends(read_orchestrator)
 ActOrchestrator = Depends(act_orchestrator)
 ReadOrchestratorRun = Depends(read_orchestrator_run)
+ReadBacktest = Depends(read_backtest)
+ActBacktest = Depends(act_backtest)
