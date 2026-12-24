@@ -1,6 +1,6 @@
 import type {
   BacktestBarSize,
-  BacktestRunSummary,
+  BacktestListItem,
   BacktestSegment,
   BacktestStatus,
 } from '../../types/api';
@@ -17,6 +17,11 @@ export const BAR_SIZE_LABELS: Readonly<Record<BacktestBarSize, string>> = {
 export const SEGMENT_LABELS: Readonly<Record<BacktestSegment, string>> = {
   selection: 'Selection period',
   test: 'Test period',
+};
+
+export const KIND_LABELS: Readonly<Record<BacktestListItem['kind'], string>> = {
+  bots: 'Bots',
+  portfolio: 'Portfolio',
 };
 
 export const PRIMARY_BUTTON_CLASS =
@@ -40,11 +45,11 @@ export function BacktestStatusBadge({ status }: { status: BacktestStatus }) {
   );
 }
 
-/** What a live run is doing and how many combinations are done. */
+/** What a live run is doing and how many of its simulations are done. */
 export function BacktestProgress({
   run,
 }: {
-  run: Pick<BacktestRunSummary, 'step' | 'combinations_done' | 'combinations_total'>;
+  run: Pick<BacktestListItem, 'kind' | 'step' | 'combinations_done' | 'combinations_total'>;
 }) {
   return (
     <div className="flex flex-col gap-1">
@@ -55,7 +60,8 @@ export function BacktestProgress({
         className="h-1.5 w-32 appearance-none overflow-hidden rounded bg-slate-200 [&::-moz-progress-bar]:bg-emerald-500 [&::-webkit-progress-bar]:bg-slate-200 [&::-webkit-progress-value]:bg-emerald-500"
       />
       <span className="text-xs text-slate-500">
-        {run.combinations_done} of {run.combinations_total} combinations
+        {run.combinations_done} of {run.combinations_total}{' '}
+        {run.kind === 'bots' ? 'combinations' : 'simulations'}
         {run.step !== null && ` · ${run.step}`}
       </span>
     </div>

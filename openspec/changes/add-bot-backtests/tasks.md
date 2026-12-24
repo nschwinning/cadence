@@ -2,7 +2,7 @@
 
 ## 1. Check the price history
 
-- [ ] 1.1 Write a read-only check, run by the user in the QA backend container, that asks Alpaca for
+- [x] 1.1 Write a read-only check, run by the user in the QA backend container, that asks Alpaca for
   the first 5-minute, hourly and daily bars of a few stocks on IEX and SIP. Verify: the earliest dates and the
   response format are recorded in `design.md`, and the default period is adjusted if needed.
 

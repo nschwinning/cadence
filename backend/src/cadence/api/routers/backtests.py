@@ -8,7 +8,7 @@ run until it has ended. Every route answers 404 while ``BACKTESTS_ENABLED`` is o
 from __future__ import annotations
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
@@ -31,8 +31,16 @@ from cadence.api.schemas import (
     BacktestStockRead,
     BacktestTradeListResponse,
     BacktestTradeRead,
+    DecisionCheckRead,
+    IndicatorEffectRead,
+    PortfolioBacktestCreateRequest,
+    PortfolioBacktestOptionsRead,
+    PortfolioBacktestResultRead,
+    PortfolioBacktestRunRead,
+    PortfolioBacktestSummaryRead,
+    PortfolioSeriesRead,
 )
-from cadence.backtests import service
+from cadence.backtests import portfolio_service, service
 from cadence.backtests.background import BacktestRunner, get_backtest_runner
 from cadence.backtests.constants import (
     BARS_PER_DAY,
@@ -41,8 +49,12 @@ from cadence.backtests.constants import (
     DEFAULT_SLIPPAGE_BPS,
     DEFAULT_TEST_SHARE,
     EARLIEST_START,
+    PORTFOLIO_EARLIEST_STARTS,
+    PORTFOLIO_MIN_CAPITAL,
+    PORTFOLIO_RESULT_LIMITS,
     RESULT_LIMITS,
     BacktestBarSize,
+    BacktestKind,
     BacktestStatus,
 )
 from cadence.backtests.documents import BacktestSettings, Comparison, Coverage
@@ -54,6 +66,9 @@ from cadence.backtests.errors import (
 )
 from cadence.backtests.metrics import Costs
 from cadence.backtests.models import BacktestResult, BacktestRun
+from cadence.backtests.portfolio_documents import PortfolioFigures, PortfolioSettings
+from cadence.backtests.portfolio_figures import decision_checks, indicator_effect
+from cadence.backtests.portfolio_report import build_portfolio_report
 from cadence.backtests.report import build_report
 from cadence.config import settings
 from cadence.database import get_db
@@ -84,25 +99,32 @@ def _http_error(exc: BacktestError) -> HTTPException:
 
 
 # Serialisation -------------------------------------------------------------------------
+def _shared(run: BacktestRun, run_settings: BacktestSettings | PortfolioSettings) -> dict[str, Any]:
+    """The fields both kinds of runs have."""
+    return {
+        "id": run.id,
+        "owner_user_id": run.owner_user_id,
+        "owner": run.owner,
+        "status": BacktestStatus(run.status),
+        "step": run.step,
+        "combinations_done": run.combinations_done,
+        "combinations_total": run.combinations_total,
+        "error": run.error,
+        "created_at": run.created_at,
+        "started_at": run.started_at,
+        "finished_at": run.finished_at,
+        "start": run_settings.start,
+        "end": run_settings.end,
+        "stock_count": len(run_settings.stocks),
+    }
+
+
 def _summary(run: BacktestRun, combinations: list[service.Combination]) -> BacktestRunSummaryRead:
     run_settings = BacktestSettings.model_validate(run.settings)
     best = combinations[0]
     return BacktestRunSummaryRead(
-        id=run.id,
-        owner_user_id=run.owner_user_id,
-        owner=run.owner,
-        status=BacktestStatus(run.status),
-        step=run.step,
-        combinations_done=run.combinations_done,
-        combinations_total=run.combinations_total,
-        error=run.error,
-        created_at=run.created_at,
-        started_at=run.started_at,
-        finished_at=run.finished_at,
-        start=run_settings.start,
-        end=run_settings.end,
+        **_shared(run, run_settings),
         bar_sizes=run_settings.bar_sizes,
-        stock_count=len(run_settings.stocks),
         preset_names=[preset.display_name for preset in run_settings.presets],
         best=BacktestCombinationRead.model_validate(best) if best.selection else None,
     )
@@ -125,6 +147,38 @@ def _detail(db: Session, run: BacktestRun) -> BacktestRunRead:
         ],
         combinations=[BacktestCombinationRead.model_validate(row) for row in combinations],
         limits=list(RESULT_LIMITS),
+    )
+
+
+def _portfolio_detail(db: Session, run: BacktestRun) -> PortfolioBacktestRunRead:
+    run_settings = PortfolioSettings.model_validate(run.settings)
+    # A cancelled run can hold the simulations it had finished; they are not a result.
+    succeeded = run.status == BacktestStatus.SUCCEEDED
+    return PortfolioBacktestRunRead(
+        **_shared(run, run_settings),
+        settings=run_settings,
+        coverage=[Coverage.model_validate(row) for row in run.coverage],
+        result=_portfolio_result(db, run) if succeeded else None,
+        limits=list(PORTFOLIO_RESULT_LIMITS),
+    )
+
+
+def _portfolio_result(db: Session, run: BacktestRun) -> PortfolioBacktestResultRead:
+    results = portfolio_service.results(db, run.id)
+    figures = {
+        series: PortfolioFigures.model_validate(row.figures) for series, row in results.items()
+    }
+    return PortfolioBacktestResultRead(
+        checks=[DecisionCheckRead.model_validate(row) for row in decision_checks(figures)],
+        indicator_effect=IndicatorEffectRead.model_validate(indicator_effect(figures)),
+        series=[
+            PortfolioSeriesRead(
+                series=series,
+                figures=figures[series],
+                daily_values=[(day, value) for day, value in row.daily_values],
+            )
+            for series, row in results.items()
+        ],
     )
 
 
@@ -196,16 +250,28 @@ def list_backtests(
 ) -> BacktestListResponse:
     """Runs, newest first."""
     runs, total = service.list_runs(db, owner_ids=owner_ids, limit=limit, offset=offset)
-    combinations = service.combinations(db, runs)
+    combinations = service.combinations(
+        db, [run for run in runs if run.kind == BacktestKind.BOTS]
+    )
     return BacktestListResponse(
-        items=[_summary(run, combinations[run.id]) for run in runs], total=total
+        items=[
+            _summary(run, combinations[run.id])
+            if run.kind == BacktestKind.BOTS
+            else PortfolioBacktestSummaryRead(
+                **_shared(run, PortfolioSettings.model_validate(run.settings))
+            )
+            for run in runs
+        ],
+        total=total,
     )
 
 
 @router.get("/options", response_model=BacktestOptionsRead)
 def get_backtest_options() -> BacktestOptionsRead:
-    """Defaults and limits for the start form."""
-    start, end = service.default_period(service.market_today())
+    """Defaults and limits for the start forms."""
+    today = service.market_today()
+    start, end = service.default_period(today)
+    portfolio = portfolio_service.default_request(today)
     return BacktestOptionsRead(
         start=start,
         end=end,
@@ -217,20 +283,72 @@ def get_backtest_options() -> BacktestOptionsRead:
         earliest_start=EARLIEST_START,
         max_bar_evaluations=settings.BACKTEST_MAX_BAR_EVALUATIONS,
         bars_per_day=BARS_PER_DAY,
+        portfolio=PortfolioBacktestOptionsRead(
+            earliest_starts=PORTFOLIO_EARLIEST_STARTS,
+            end=portfolio.end,
+            initial_capital=portfolio.initial_capital,
+            min_initial_capital=PORTFOLIO_MIN_CAPITAL,
+            fee_bps=portfolio.costs.fee_bps,
+            slippage_bps=portfolio.costs.slippage_bps,
+            feed=portfolio.feed,
+        ),
     )
 
 
-@router.get("/{run_id}", response_model=BacktestRunRead, dependencies=[ReadBacktest])
-def get_backtest(run_id: uuid.UUID, db: DbSession) -> BacktestRunRead:
-    """One run with its settings, coverage and ranked combinations."""
+@router.post(
+    "/portfolio", response_model=PortfolioBacktestRunRead, status_code=status.HTTP_202_ACCEPTED
+)
+def start_portfolio_backtest(
+    payload: PortfolioBacktestCreateRequest,
+    db: DbSession,
+    account: CurrentAccount,
+    resolver: KeyResolverDep,
+    runner: RunnerDep,
+) -> PortfolioBacktestRunRead:
+    """Queue a run of the portfolio rules. 409 without Alpaca keys, 422 when a limit is broken."""
+    defaults = portfolio_service.default_request(service.market_today())
+    request = portfolio_service.PortfolioRequest(
+        start=payload.start or PORTFOLIO_EARLIEST_STARTS[payload.feed],
+        end=payload.end or defaults.end,
+        initial_capital=payload.initial_capital,
+        costs=Costs(fee_bps=payload.fee_bps, slippage_bps=payload.slippage_bps),
+        feed=payload.feed,
+    )
     try:
-        return _detail(db, service.get_run(db, run_id))
+        run = portfolio_service.create_run(
+            db, request, owner_user_id=account.user_id, keys=resolver.keys(account.user_id)
+        )
+    except InvalidBacktestError as exc:
+        raise _http_error(exc) from exc
+    db.commit()
+    runner.submit(run.id)
+    return _portfolio_detail(db, run)
+
+
+@router.get(
+    "/portfolio/{run_id}", response_model=PortfolioBacktestRunRead, dependencies=[ReadBacktest]
+)
+def get_portfolio_backtest(run_id: uuid.UUID, db: DbSession) -> PortfolioBacktestRunRead:
+    """One portfolio run with its settings, coverage and, once succeeded, its result."""
+    try:
+        return _portfolio_detail(db, service.get_run(db, run_id, BacktestKind.PORTFOLIO))
     except BacktestNotFoundError as exc:
         raise _http_error(exc) from exc
 
 
-@router.post("/{run_id}/cancel", response_model=BacktestRunRead, dependencies=[ActBacktest])
-def cancel_backtest(run_id: uuid.UUID, db: DbSession, runner: RunnerDep) -> BacktestRunRead:
+@router.get("/{run_id}", response_model=BacktestRunRead, dependencies=[ReadBacktest])
+def get_backtest(run_id: uuid.UUID, db: DbSession) -> BacktestRunRead:
+    """One bot run with its settings, coverage and ranked combinations."""
+    try:
+        return _detail(db, service.get_run(db, run_id, BacktestKind.BOTS))
+    except BacktestNotFoundError as exc:
+        raise _http_error(exc) from exc
+
+
+@router.post("/{run_id}/cancel", dependencies=[ActBacktest])
+def cancel_backtest(
+    run_id: uuid.UUID, db: DbSession, runner: RunnerDep
+) -> BacktestRunRead | PortfolioBacktestRunRead:
     """Cancel a queued or running run. 409 once it has ended."""
     try:
         run = service.cancel_run(db, run_id)
@@ -238,7 +356,7 @@ def cancel_backtest(run_id: uuid.UUID, db: DbSession, runner: RunnerDep) -> Back
         raise _http_error(exc) from exc
     db.commit()
     runner.cancel(run_id)
-    return _detail(db, run)
+    return _detail(db, run) if run.kind == BacktestKind.BOTS else _portfolio_detail(db, run)
 
 
 @router.delete(
@@ -264,7 +382,7 @@ def get_backtest_result(
 ) -> BacktestResultRead:
     """The combination a result belongs to, with both segments and their daily values."""
     try:
-        run = service.get_run(db, run_id)
+        run = service.get_run(db, run_id, BacktestKind.BOTS)
         result = service.get_result(db, run_id, result_id)
     except BacktestNotFoundError as exc:
         raise _http_error(exc) from exc
@@ -317,7 +435,8 @@ def download_backtest_report(run_id: uuid.UUID, db: DbSession) -> Response:
     """The run as a ZIP of a readable summary, its settings and CSV files. 409 unless succeeded."""
     try:
         run = service.get_run(db, run_id)
-        content = build_report(db, run)
+        build = build_report if run.kind == BacktestKind.BOTS else build_portfolio_report
+        content = build(db, run)
     except (BacktestNotFoundError, BacktestStateError) as exc:
         raise _http_error(exc) from exc
     name = f"backtest-{run.created_at:%Y-%m-%d}-{str(run.id)[:8]}.zip"

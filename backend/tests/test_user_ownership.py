@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from tests.backtest_fixtures import add_result, create_run
+from tests.portfolio_backtest_fixtures import add_stocks, create_portfolio_run
 from tests.test_auth import _token, auth_on  # noqa: F401  (fixture)
 
 from cadence.accounts.models import LEGACY_OWNER_ID, User
@@ -144,6 +145,10 @@ def alice_data(
         {"bar_size": "1Day", "segment": "selection", "equal_weight": None, "market": None}
     ]
     backtest_result = add_result(db_session, backtest)
+    add_stocks(db_session)
+    portfolio_backtest = create_portfolio_run(
+        db_session, owner=owner, status=BacktestStatus.CANCELLED
+    )
     db_session.flush()
     return {
         "portfolio_id": portfolio.id,
@@ -153,6 +158,7 @@ def alice_data(
         "orchestrator_id": orchestrator.id,
         "run_id": run.id,
         "backtest_id": backtest.id,
+        "portfolio_backtest_id": portfolio_backtest.id,
         "result_id": backtest_result.id,
     }
 
@@ -384,7 +390,8 @@ def _owned_routes(alice: dict[str, uuid.UUID]) -> list[tuple[str, str]]:
                 key = "bot_id" if template.startswith("/api/v1/bots/") else "session_id"
                 values[name] = alice[key]
             elif name == "run_id" and template.startswith("/api/v1/backtests/"):
-                values[name] = alice["backtest_id"]
+                is_portfolio = template.startswith("/api/v1/backtests/portfolio/")
+                values[name] = alice["portfolio_backtest_id" if is_portfolio else "backtest_id"]
             elif name in _PARAM_IDS:
                 values[name] = alice[_PARAM_IDS[name]]
         if len(values) != len(params):

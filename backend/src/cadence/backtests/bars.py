@@ -155,6 +155,9 @@ def _parse_bar(raw: dict[str, Any]) -> Bar:
     )
 
 
+_STUB_BASE_DAY = date(2022, 1, 1)
+
+
 class StubHistoricalBars:
     """Repeatable random price series without network access, for DEV and tests.
 
@@ -196,10 +199,11 @@ class StubHistoricalBars:
 
     @staticmethod
     def _level(symbol: str, day: date) -> float:
-        """A smooth yearly and monthly swing around a fixed level per symbol."""
+        """A smooth yearly and monthly swing around a steady trend per symbol."""
         seed = _seeded(symbol)
         base, phase = seed.uniform(40, 400), seed.uniform(0, 2 * math.pi)
         position = day.toordinal()
+        base *= math.exp(seed.uniform(-0.2, 0.4) * (day - _STUB_BASE_DAY).days / 365)
         swing = 0.2 * math.sin(2 * math.pi * position / 365 + phase)
         ripple = 0.05 * math.sin(2 * math.pi * position / 23 + phase)
         return base * (1 + swing + ripple)

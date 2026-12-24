@@ -2270,7 +2270,27 @@ export interface BacktestCreateRequest {
   readonly feed: BacktestFeed;
 }
 
-/** Response of `GET /api/v1/backtests/options`: defaults and limits of the start form. */
+export interface PortfolioBacktestCreateRequest {
+  readonly start: string;
+  readonly end: string;
+  readonly initial_capital: number;
+  readonly fee_bps: number;
+  readonly slippage_bps: number;
+  readonly feed: BacktestFeed;
+}
+
+export interface PortfolioBacktestOptions {
+  /** The first allowed start and the default one, by price feed. */
+  readonly earliest_starts: Readonly<Record<BacktestFeed, string>>;
+  readonly end: string;
+  readonly initial_capital: number;
+  readonly min_initial_capital: number;
+  readonly fee_bps: number;
+  readonly slippage_bps: number;
+  readonly feed: BacktestFeed;
+}
+
+/** Response of `GET /api/v1/backtests/options`: defaults and limits of the start forms. */
 export interface BacktestOptions {
   readonly start: string;
   readonly end: string;
@@ -2283,6 +2303,7 @@ export interface BacktestOptions {
   readonly max_bar_evaluations: number;
   /** Regular-hours bars per stock and trading day. */
   readonly bars_per_day: Readonly<Record<BacktestBarSize, number>>;
+  readonly portfolio: PortfolioBacktestOptions;
 }
 
 /** One combination's figures in one segment; null = cannot be computed. */
@@ -2313,7 +2334,8 @@ export interface BacktestCombination {
   readonly test_excess: number | null;
 }
 
-export interface BacktestRunSummary {
+/** What the runs of both kinds share. */
+export interface BacktestRunBase {
   readonly id: string;
   readonly owner_user_id: string;
   readonly owner: string | null;
@@ -2328,15 +2350,27 @@ export interface BacktestRunSummary {
   readonly finished_at: string | null;
   readonly start: string;
   readonly end: string;
-  readonly bar_sizes: readonly BacktestBarSize[];
   readonly stock_count: number;
+}
+
+/** A bot run in the list. */
+export interface BacktestRunSummary extends BacktestRunBase {
+  readonly kind: 'bots';
+  readonly bar_sizes: readonly BacktestBarSize[];
   readonly preset_names: readonly string[];
   /** The best combination of the selection period. */
   readonly best: BacktestCombination | null;
 }
 
+/** A portfolio run in the list. */
+export interface PortfolioBacktestSummary extends BacktestRunBase {
+  readonly kind: 'portfolio';
+}
+
+export type BacktestListItem = BacktestRunSummary | PortfolioBacktestSummary;
+
 export interface BacktestListResponse {
-  readonly items: readonly BacktestRunSummary[];
+  readonly items: readonly BacktestListItem[];
   readonly total: number;
 }
 
@@ -2441,4 +2475,100 @@ export interface BacktestTrade {
 export interface BacktestTradeListResponse {
   readonly items: readonly BacktestTrade[];
   readonly total: number;
+}
+
+/** The simulated variants (main first) and comparisons of a portfolio run. */
+export type PortfolioSeriesKey =
+  | 'main'
+  | 'broader'
+  | 'shorter_lookback'
+  | 'without_indicators'
+  | 'equal_weight'
+  | 'spy'
+  | 'main_10bps'
+  | 'equal_weight_10bps';
+
+/** The settings a portfolio run was started with, as far as the views show them. */
+export interface PortfolioBacktestSettings {
+  readonly stocks: readonly { readonly ticker: string }[];
+  readonly initial_capital: number;
+  readonly costs: { readonly fee_bps: number; readonly slippage_bps: number };
+  readonly feed: BacktestFeed;
+  /** Whether period, feed, capital and costs were the defaults. */
+  readonly is_default: boolean;
+}
+
+export interface PortfolioYearReturn {
+  readonly year: number;
+  readonly total_return: number;
+  /** The run covers only a part of the year. */
+  readonly is_partial: boolean;
+}
+
+export interface PortfolioFigures {
+  readonly total_return: number;
+  readonly yearly_return: number;
+  readonly max_drawdown: number;
+  readonly yearly_volatility: number;
+  readonly first_half_return: number;
+  readonly second_half_return: number;
+  readonly years: readonly PortfolioYearReturn[];
+  readonly average_positions: number;
+  readonly average_cash_share: number;
+  /** Half of all purchases and sales per year, as a share of the average value. */
+  readonly yearly_turnover: number;
+  readonly orders: number;
+  readonly total_cost: number;
+}
+
+export interface PortfolioSeries {
+  readonly series: PortfolioSeriesKey;
+  readonly figures: PortfolioFigures;
+  readonly daily_values: readonly BacktestDailyValue[];
+}
+
+export type PortfolioMeasure =
+  | 'total_return'
+  | 'first_half_return'
+  | 'second_half_return'
+  | 'max_drawdown';
+
+/** The two figures a decision check compares. */
+export interface PortfolioComparedFigures {
+  readonly measure: PortfolioMeasure;
+  readonly series: PortfolioSeriesKey;
+  readonly value: number;
+  readonly reference_series: PortfolioSeriesKey;
+  readonly reference_value: number;
+}
+
+export interface PortfolioDecisionCheck {
+  readonly number: number;
+  readonly description: string;
+  readonly passed: boolean;
+  readonly comparisons: readonly PortfolioComparedFigures[];
+}
+
+/** The main variant's figures minus those of the variant without indicators. */
+export interface PortfolioIndicatorEffect {
+  readonly total_return: number;
+  readonly max_drawdown: number;
+  readonly yearly_volatility: number;
+  readonly yearly_turnover: number;
+  readonly total_cost: number;
+}
+
+export interface PortfolioBacktestResult {
+  readonly checks: readonly PortfolioDecisionCheck[];
+  readonly indicator_effect: PortfolioIndicatorEffect;
+  /** The four variants (main first), the comparisons, then the two with higher costs. */
+  readonly series: readonly PortfolioSeries[];
+}
+
+export interface PortfolioBacktestRun extends PortfolioBacktestSummary {
+  readonly settings: PortfolioBacktestSettings;
+  readonly coverage: readonly BacktestCoverage[];
+  /** null unless the run has succeeded. */
+  readonly result: PortfolioBacktestResult | null;
+  readonly limits: readonly string[];
 }

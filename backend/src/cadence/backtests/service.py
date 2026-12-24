@@ -23,12 +23,14 @@ from cadence.backtests.constants import (
     LIVE_STATUSES,
     MIN_SEGMENT_TRADING_DAYS,
     BacktestBarSize,
+    BacktestKind,
     BacktestSegment,
     BacktestStatus,
 )
 from cadence.backtests.documents import (
     BacktestSettings,
     Comparison,
+    Document,
     PresetSettings,
     Stock,
 )
@@ -111,10 +113,29 @@ def create_run(
     """Validate ``request`` and store it as a queued run (not committed)."""
     keys.require(Provider.ALPACA)
     run_settings = _frozen_settings(session, request, today or market_today())
+    return queue_run(
+        session,
+        BacktestKind.BOTS,
+        run_settings,
+        owner_user_id=owner_user_id,
+        simulations=len(run_settings.presets) * len(run_settings.bar_sizes),
+    )
+
+
+def queue_run(
+    session: Session,
+    kind: BacktestKind,
+    run_settings: Document,
+    *,
+    owner_user_id: uuid.UUID,
+    simulations: int,
+) -> BacktestRun:
+    """Store a validated run as queued (not committed)."""
     run = BacktestRun(
         owner_user_id=owner_user_id,
+        kind=kind,
         status=BacktestStatus.QUEUED,
-        combinations_total=len(run_settings.presets) * len(run_settings.bar_sizes),
+        combinations_total=simulations,
         settings=run_settings.model_dump(mode="json"),
     )
     session.add(run)
@@ -188,12 +209,18 @@ def _validated_days(request: BacktestRequest, today: date) -> list[date]:
     return days
 
 
-def _stocks(session: Session, tickers: Sequence[str] | None) -> list[Stock]:
+def eligible_stocks(session: Session) -> list[Stock]:
+    """Every stock eligible now, by ticker."""
     # That module is part of an import cycle which only resolves in the API's import order;
     # the worker process imports this one on its own.
     from cadence.strategy_bots.service import resolve_universe_equities
 
-    eligible = {asset.ticker: asset for asset in resolve_universe_equities(session)}
+    assets = sorted(resolve_universe_equities(session), key=lambda asset: asset.ticker)
+    return [Stock(ticker=asset.ticker, symbol=_symbol(asset)) for asset in assets]
+
+
+def _stocks(session: Session, tickers: Sequence[str] | None) -> list[Stock]:
+    eligible = {stock.ticker: stock for stock in eligible_stocks(session)}
     if tickers is None:
         chosen: Collection[str] = eligible
     else:
@@ -205,7 +232,7 @@ def _stocks(session: Session, tickers: Sequence[str] | None) -> list[Stock]:
             )
     if not chosen:
         raise InvalidBacktestError("Choose at least one stock")
-    return [Stock(ticker=ticker, symbol=_symbol(eligible[ticker])) for ticker in sorted(chosen)]
+    return [eligible[ticker] for ticker in sorted(chosen)]
 
 
 def _symbol(asset: Asset) -> str:
@@ -228,9 +255,12 @@ def _check_work_limit(
 
 
 # Reading -------------------------------------------------------------------------------
-def get_run(session: Session, run_id: uuid.UUID) -> BacktestRun:
+def get_run(
+    session: Session, run_id: uuid.UUID, kind: BacktestKind | None = None
+) -> BacktestRun:
+    """The run; with ``kind``, a run of the other kind counts as not found."""
     run = session.get(BacktestRun, run_id)
-    if run is None:
+    if run is None or (kind is not None and run.kind != kind):
         raise BacktestNotFoundError(f"Backtest {run_id} not found")
     return run
 
@@ -253,7 +283,7 @@ def list_runs(
 def combinations(
     session: Session, runs: Iterable[BacktestRun]
 ) -> dict[uuid.UUID, list[Combination]]:
-    """Each run's combinations, best selection return first. Daily values stay unloaded."""
+    """Each bot run's combinations, best selection return first. Daily values stay unloaded."""
     runs = list(runs)
     results: dict[tuple[uuid.UUID, str, str, str], BacktestResult] = {
         (result.run_id, result.preset_key, result.bar_size, result.segment): result

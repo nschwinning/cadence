@@ -9,9 +9,11 @@ import {
   listBacktestTrades,
   useBacktest,
   useBacktests,
+  usePortfolioBacktest,
   useStartBacktest,
+  useStartPortfolioBacktest,
 } from './backtests';
-import { makeRun, makeRunSummary } from '../pages/backtests/backtestFixtures';
+import { makePortfolioRun, makeRun, makeRunSummary } from '../pages/backtests/backtestFixtures';
 
 vi.mock('./client', () => ({
   apiClient: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
@@ -49,6 +51,21 @@ describe('polling', () => {
     await act(() => vi.advanceTimersByTimeAsync(LIVE_BACKTEST_POLL_MS * 5));
 
     expect(mockedGet).toHaveBeenCalledTimes(2);
+  });
+
+  it('polls a running portfolio backtest and stops once it has ended', async () => {
+    mockedGet
+      .mockResolvedValueOnce({ data: makePortfolioRun({ status: 'running', result: null }) })
+      .mockResolvedValue({ data: makePortfolioRun() });
+    const { result } = renderHook(() => usePortfolioBacktest('run-1'), { wrapper });
+    await waitFor(() => expect(result.current.data?.status).toBe('running'));
+
+    await act(() => vi.advanceTimersByTimeAsync(LIVE_BACKTEST_POLL_MS));
+    await waitFor(() => expect(result.current.data?.status).toBe('succeeded'));
+    await act(() => vi.advanceTimersByTimeAsync(LIVE_BACKTEST_POLL_MS * 5));
+
+    expect(mockedGet).toHaveBeenCalledTimes(2);
+    expect(mockedGet).toHaveBeenCalledWith('/api/v1/backtests/portfolio/run-1');
   });
 
   it('polls the list only while one of its runs is live', async () => {
@@ -101,6 +118,29 @@ it('reloads the list after a run was started', async () => {
   );
 
   await waitFor(() => expect(mockedGet).toHaveBeenCalledTimes(2));
+});
+
+it('reloads the list after a portfolio run was started', async () => {
+  mockedGet.mockResolvedValue({ data: { items: [], total: 0 } });
+  mockedPost.mockResolvedValue({ data: makePortfolioRun({ status: 'queued', result: null }) });
+  const { result } = renderHook(
+    () => ({ list: useBacktests(0, false), start: useStartPortfolioBacktest() }),
+    { wrapper },
+  );
+  await waitFor(() => expect(result.current.list.isSuccess).toBe(true));
+  const request = {
+    start: '2017-02-01',
+    end: '2026-12-21',
+    initial_capital: 10_000,
+    fee_bps: 0,
+    slippage_bps: 3,
+    feed: 'sip',
+  } as const;
+
+  act(() => result.current.start.mutate(request));
+
+  await waitFor(() => expect(mockedGet).toHaveBeenCalledTimes(2));
+  expect(mockedPost).toHaveBeenCalledWith('/api/v1/backtests/portfolio', request);
 });
 
 it('filters trades by stock only when one is chosen', async () => {

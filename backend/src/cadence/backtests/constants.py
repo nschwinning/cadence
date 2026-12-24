@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import date
 from enum import StrEnum
 
+from cadence.strategy_bots.constants import MarketDataFeed
+
 
 class BacktestBarSize(StrEnum):
     """Signal bar sizes a run can compare. The value is Alpaca's ``timeframe``."""
@@ -12,6 +14,26 @@ class BacktestBarSize(StrEnum):
     FIVE_MIN = "5Min"
     ONE_HOUR = "1Hour"
     ONE_DAY = "1Day"
+
+
+class BacktestKind(StrEnum):
+    """What a run tests."""
+
+    BOTS = "bots"
+    PORTFOLIO = "portfolio"
+
+
+class PortfolioSeries(StrEnum):
+    """The simulations of a portfolio backtest, in the order they are calculated and shown."""
+
+    MAIN = "main"
+    BROADER = "broader"
+    SHORTER_LOOKBACK = "shorter_lookback"
+    WITHOUT_INDICATORS = "without_indicators"
+    EQUAL_WEIGHT = "equal_weight"
+    SPY = "spy"
+    MAIN_10BPS = "main_10bps"
+    EQUAL_WEIGHT_10BPS = "equal_weight_10bps"
 
 
 class BacktestStatus(StrEnum):
@@ -49,6 +71,18 @@ DEFAULT_TEST_SHARE = 0.3
 DEFAULT_FEE_BPS = 0.0
 DEFAULT_SLIPPAGE_BPS = 3.0
 
+#: The first start of a portfolio backtest that leaves the rules a year of prices, per feed.
+PORTFOLIO_EARLIEST_STARTS = {
+    MarketDataFeed.SIP: date(2017, 2, 1),
+    MarketDataFeed.IEX: date(2021, 8, 2),
+}
+PORTFOLIO_DEFAULT_FEED = MarketDataFeed.SIP
+#: Less would run into the minimum trade with the positions of the broader variant.
+PORTFOLIO_MIN_CAPITAL = 5_000.0
+PORTFOLIO_MIN_STOCKS = 30
+#: Slippage of the two additional simulations with higher costs.
+PORTFOLIO_HIGHER_SLIPPAGE_BPS = 10.0
+
 #: The market comparison; loaded with every run, never traded by it.
 MARKET_SYMBOL = "SPY"
 
@@ -70,4 +104,14 @@ RESULT_LIMITS = (
     "deployed yet."),
     ("The first hourly bar starts at 9:00, before the 9:30 market open, and shortened trading days "
     "are treated as full ones."),
+)
+
+#: The same for portfolio runs.
+PORTFOLIO_RESULT_LIMITS = (
+    ("Today's stock list is used for the whole period. This favours stocks that did well, and it "
+    "flatters the ranking in particular. The comparison with equal weights of the same stocks is "
+    "therefore fairer than the one with SPY."),
+    "Dividends are missing on all sides, and cash earns no interest.",
+    ("The period can reject the rules, but it cannot prove them. It contains only a few "
+    "independent market phases."),
 )

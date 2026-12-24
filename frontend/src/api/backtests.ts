@@ -2,13 +2,15 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { apiClient } from './client';
 import type {
   BacktestCreateRequest,
+  BacktestListItem,
   BacktestListResponse,
   BacktestOptions,
   BacktestResult,
   BacktestRun,
-  BacktestRunSummary,
   BacktestStatus,
   BacktestTradeListResponse,
+  PortfolioBacktestCreateRequest,
+  PortfolioBacktestRun,
 } from '../types/api';
 
 const BASE = '/api/v1/backtests';
@@ -38,6 +40,7 @@ export const backtestKeys = {
   list: (page: number, allUsers: boolean) => ['backtests', 'list', page, allUsers] as const,
   options: ['backtests', 'options'] as const,
   detail: (runId: string) => ['backtests', 'detail', runId] as const,
+  portfolioDetail: (runId: string) => ['backtests', 'portfolio', runId] as const,
   result: (runId: string, resultId: string) =>
     ['backtests', 'result', runId, resultId] as const,
   trades: (query: TradeQuery) => ['backtests', 'trades', query] as const,
@@ -77,8 +80,21 @@ export async function startBacktest(request: BacktestCreateRequest): Promise<Bac
   return data;
 }
 
-export async function cancelBacktest(runId: string): Promise<BacktestRun> {
-  const { data } = await apiClient.post<BacktestRun>(`${BASE}/${runId}/cancel`);
+export async function getPortfolioBacktest(runId: string): Promise<PortfolioBacktestRun> {
+  const { data } = await apiClient.get<PortfolioBacktestRun>(`${BASE}/portfolio/${runId}`);
+  return data;
+}
+
+export async function startPortfolioBacktest(
+  request: PortfolioBacktestCreateRequest,
+): Promise<PortfolioBacktestRun> {
+  const { data } = await apiClient.post<PortfolioBacktestRun>(`${BASE}/portfolio`, request);
+  return data;
+}
+
+/** Cancels a run of either kind. */
+export async function cancelBacktest(runId: string): Promise<BacktestListItem> {
+  const { data } = await apiClient.post<BacktestListItem>(`${BASE}/${runId}/cancel`);
   return data;
 }
 
@@ -118,7 +134,7 @@ export async function listBacktestTrades({
  * not send the signed-in user's token.
  */
 export async function downloadBacktestReport(
-  run: Pick<BacktestRunSummary, 'id' | 'created_at'>,
+  run: Pick<BacktestListItem, 'id' | 'created_at'>,
 ): Promise<void> {
   const { data } = await apiClient.get<Blob>(`${BASE}/${run.id}/report`, {
     responseType: 'blob',
@@ -153,15 +169,25 @@ export function useBacktestOptions() {
   });
 }
 
-/** One run with its ranked combinations; polls while it is queued or running. */
+function pollWhileLive(run: Pick<BacktestListItem, 'status'> | undefined): number | false {
+  return run !== undefined && isLiveBacktest(run.status) ? LIVE_BACKTEST_POLL_MS : false;
+}
+
+/** One bot run with its ranked combinations; polls while it is queued or running. */
 export function useBacktest(runId: string) {
   return useQuery<BacktestRun>({
     queryKey: backtestKeys.detail(runId),
     queryFn: () => getBacktest(runId),
-    refetchInterval: (query) => {
-      const run = query.state.data;
-      return run !== undefined && isLiveBacktest(run.status) ? LIVE_BACKTEST_POLL_MS : false;
-    },
+    refetchInterval: (query) => pollWhileLive(query.state.data),
+  });
+}
+
+/** One portfolio run with its result; polls while it is queued or running. */
+export function usePortfolioBacktest(runId: string) {
+  return useQuery<PortfolioBacktestRun>({
+    queryKey: backtestKeys.portfolioDetail(runId),
+    queryFn: () => getPortfolioBacktest(runId),
+    refetchInterval: (query) => pollWhileLive(query.state.data),
   });
 }
 
@@ -182,7 +208,7 @@ export function useBacktestTrades(query: TradeQuery) {
   });
 }
 
-/** Queue a run; the list then shows it and polls its progress. */
+/** Queue a bot run; the list then shows it and polls its progress. */
 export function useStartBacktest() {
   const queryClient = useQueryClient();
   return useMutation<BacktestRun, unknown, BacktestCreateRequest>({
@@ -191,10 +217,19 @@ export function useStartBacktest() {
   });
 }
 
-/** Cancel a queued or running run. */
+/** Queue a portfolio run; the list then shows it and polls its progress. */
+export function useStartPortfolioBacktest() {
+  const queryClient = useQueryClient();
+  return useMutation<PortfolioBacktestRun, unknown, PortfolioBacktestCreateRequest>({
+    mutationFn: startPortfolioBacktest,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: backtestKeys.all }),
+  });
+}
+
+/** Cancel a queued or running run of either kind. */
 export function useCancelBacktest() {
   const queryClient = useQueryClient();
-  return useMutation<BacktestRun, unknown, string>({
+  return useMutation<BacktestListItem, unknown, string>({
     mutationFn: cancelBacktest,
     // Also after a refusal: the run has then ended in the meantime.
     onSettled: () => queryClient.invalidateQueries({ queryKey: backtestKeys.all }),
@@ -212,7 +247,7 @@ export function useDeleteBacktest() {
 
 /** Save a run's report ZIP in the browser. */
 export function useDownloadBacktestReport() {
-  return useMutation<void, unknown, Pick<BacktestRunSummary, 'id' | 'created_at'>>({
+  return useMutation<void, unknown, Pick<BacktestListItem, 'id' | 'created_at'>>({
     mutationFn: downloadBacktestReport,
   });
 }

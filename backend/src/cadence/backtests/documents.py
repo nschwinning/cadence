@@ -18,11 +18,11 @@ from cadence.backtests.simulator import Sizing
 from cadence.strategy_bots.constants import MarketDataFeed
 
 
-class _Document(BaseModel):
+class Document(BaseModel):
     model_config = ConfigDict(frozen=True)
 
 
-class PresetSettings(_Document):
+class PresetSettings(Document):
     """A bot preset as it was when the run started."""
 
     key: str
@@ -34,13 +34,13 @@ class PresetSettings(_Document):
     drawdown_stop_pct: float
 
 
-class Stock(_Document):
+class Stock(Document):
     ticker: str
     #: Alpaca's spelling, under which the bars are stored.
     symbol: str
 
 
-class BacktestSettings(_Document):
+class BacktestSettings(Document):
     """Everything that determines a run's results."""
 
     presets: list[PresetSettings]
@@ -63,7 +63,7 @@ class BacktestSettings(_Document):
         }
 
 
-class Coverage(_Document):
+class Coverage(Document):
     """The bars one stock had in the run's period, at one bar size."""
 
     bar_size: BacktestBarSize
@@ -80,7 +80,7 @@ class Coverage(_Document):
         return self.first_day is None
 
 
-class HoldFigures(_Document):
+class HoldFigures(Document):
     """What buying at the start of a segment and holding returned."""
 
     total_return: float
@@ -88,7 +88,7 @@ class HoldFigures(_Document):
     daily_values: list[tuple[date, float]]
 
 
-class Comparison(_Document):
+class Comparison(Document):
     """Buy-and-hold at one bar size in one segment; ``None`` without any bars."""
 
     bar_size: BacktestBarSize

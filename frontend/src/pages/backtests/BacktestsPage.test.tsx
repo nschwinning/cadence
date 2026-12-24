@@ -6,9 +6,15 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { MemoryRouter } from 'react-router-dom';
 import { ASSET_PAGE_SIZES } from '../../api/assets';
 import { apiClient } from '../../api/client';
-import type { BacktestRunSummary } from '../../types/api';
+import type { BacktestListItem } from '../../types/api';
 import { BacktestsPage } from './BacktestsPage';
-import { OPTIONS, makeRun, makeRunSummary } from './backtestFixtures';
+import {
+  OPTIONS,
+  makePortfolioRun,
+  makePortfolioSummary,
+  makeRun,
+  makeRunSummary,
+} from './backtestFixtures';
 
 vi.mock('../../api/client', () => ({
   apiClient: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
@@ -23,7 +29,7 @@ const PRESETS = [
   { key: 'turtle', display_name: 'Turtle', description: 'Buys breakouts.' },
 ];
 
-let runs: BacktestRunSummary[] = [];
+let runs: BacktestListItem[] = [];
 let universeSize = 100;
 
 function rejection(detail: string): AxiosError {
@@ -51,6 +57,11 @@ function renderPage() {
 async function openForm() {
   await userEvent.click(screen.getByRole('button', { name: 'New backtest' }));
   await screen.findByRole('checkbox', { name: 'RSI course' });
+}
+
+async function openPortfolioForm() {
+  await openForm();
+  await userEvent.click(screen.getByRole('radio', { name: 'Portfolio backtest' }));
 }
 
 beforeEach(() => {
@@ -83,6 +94,31 @@ describe('list', () => {
     expect(row).toHaveTextContent('22.12.2025 – 21.12.2026');
     expect(row).toHaveTextContent('5 minutes, 1 hour, 1 day');
     expect(row).toHaveTextContent('Selection +12.00% · Test -3.00%');
+  });
+
+  it('marks each run with its type and links to the matching page', async () => {
+    const botRun = makeRunSummary();
+    const portfolioRun = makePortfolioSummary();
+    runs = [portfolioRun, botRun];
+    renderPage();
+
+    const botRow = (await screen.findByRole('cell', { name: 'Bots' })).closest('tr');
+    const portfolioRow = screen.getByRole('cell', { name: 'Portfolio' }).closest('tr');
+    if (!botRow || !portfolioRow) throw new Error('A run is missing in the list');
+    expect(within(botRow).getByRole('link')).toHaveAttribute('href', `/backtests/${botRun.id}`);
+    expect(within(portfolioRow).getByRole('link')).toHaveAttribute(
+      'href',
+      `/backtests/portfolio/${portfolioRun.id}`,
+    );
+  });
+
+  it('counts the simulations of a running portfolio backtest', async () => {
+    runs = [
+      makePortfolioSummary({ status: 'running', step: 'Simulating SPY', combinations_done: 5 }),
+    ];
+    renderPage();
+
+    expect(await screen.findByText(/5 of 8 simulations · Simulating SPY/)).toBeInTheDocument();
   });
 
   it('shows what a running backtest is doing', async () => {
@@ -221,5 +257,76 @@ describe('start form', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'RSI course' }));
 
     expect(await screen.findByText(/This will probably be rejected/)).toBeInTheDocument();
+  });
+});
+
+describe('portfolio start form', () => {
+  it('starts a run with the defaults and shows it as a portfolio run', async () => {
+    const queued = makePortfolioRun({ status: 'queued', combinations_done: 0, result: null });
+    mockedPost.mockImplementation(() => {
+      runs = [queued];
+      return Promise.resolve({ data: queued });
+    });
+    renderPage();
+    await openPortfolioForm();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Start backtest' }));
+
+    expect(await screen.findByRole('cell', { name: 'Portfolio' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(mockedPost).toHaveBeenCalledWith('/api/v1/backtests/portfolio', {
+      start: '2017-02-01',
+      end: '2026-12-21',
+      initial_capital: 10_000,
+      fee_bps: 0,
+      slippage_bps: 3,
+      feed: 'sip',
+    });
+  });
+
+  it('shows the server’s reason and keeps the entries after a rejection', async () => {
+    mockedPost.mockRejectedValue(rejection('Only 12 stocks are eligible, at least 30 are needed'));
+    renderPage();
+    await openPortfolioForm();
+    const capital = screen.getByLabelText('Capital (USD)');
+    await userEvent.clear(capital);
+    await userEvent.type(capital, '25000');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Start backtest' }));
+
+    expect(
+      await screen.findByText('Only 12 stocks are eligible, at least 30 are needed'),
+    ).toBeInTheDocument();
+    expect(capital).toHaveValue(25_000);
+    expect(screen.getByRole('radio', { name: 'Portfolio backtest' })).toBeChecked();
+  });
+
+  it('describes the rules and the four fixed variants', async () => {
+    renderPage();
+    await openPortfolioForm();
+
+    expect(screen.getByRole('heading', { name: 'The rules' })).toBeInTheDocument();
+    for (const variant of ['Main:', 'Broader:', 'Shorter look-back:', 'Without indicators:']) {
+      expect(screen.getByText(variant)).toBeInTheDocument();
+    }
+  });
+
+  it('moves the default start when the price source changes', async () => {
+    renderPage();
+    await openPortfolioForm();
+
+    await userEvent.selectOptions(screen.getByLabelText('Price source'), 'iex');
+
+    expect(screen.getByLabelText('From')).toHaveValue('2021-08-02');
+  });
+
+  it('cannot be submitted with less than the minimum capital', async () => {
+    renderPage();
+    await openPortfolioForm();
+    const capital = screen.getByLabelText('Capital (USD)');
+    await userEvent.clear(capital);
+    await userEvent.type(capital, '4999');
+
+    expect(screen.getByRole('button', { name: 'Start backtest' })).toBeDisabled();
   });
 });

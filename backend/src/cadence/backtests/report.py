@@ -66,7 +66,7 @@ _TRADE_COLUMNS = (
     "profit_usd",
 )
 _DAILY_VALUE_COLUMNS = ("series", "preset_key", "bar_size", "segment", "date", "value_usd")
-_COVERAGE_COLUMNS = (
+COVERAGE_COLUMNS = (
     "bar_size",
     "ticker",
     "first_day",
@@ -80,8 +80,7 @@ _Holds = dict[tuple[str, str], Comparison]
 
 
 def build_report(session: Session, run: BacktestRun) -> bytes:
-    if run.status != BacktestStatus.SUCCEEDED:
-        raise BacktestStateError("The report is available once the backtest has succeeded")
+    require_succeeded(run)
     settings = BacktestSettings.model_validate(run.settings)
     combinations = service.combinations(session, [run])[run.id]
     coverage = [Coverage.model_validate(row) for row in run.coverage]
@@ -92,19 +91,24 @@ def build_report(session: Session, run: BacktestRun) -> bytes:
     with ZipFile(buffer, "w", ZIP_DEFLATED) as archive:
         archive.writestr("report.md", _summary(run, settings, combinations, comparisons, coverage))
         archive.writestr("settings.json", json.dumps(run.settings, indent=2))
-        _write_csv(archive, "results.csv", _RESULT_COLUMNS, _result_rows(combinations, holds))
-        _write_csv(archive, "trades.csv", _TRADE_COLUMNS, _trade_rows(session, run))
-        _write_csv(
+        write_csv(archive, "results.csv", _RESULT_COLUMNS, _result_rows(combinations, holds))
+        write_csv(archive, "trades.csv", _TRADE_COLUMNS, _trade_rows(session, run))
+        write_csv(
             archive,
             "daily_values.csv",
             _DAILY_VALUE_COLUMNS,
             _daily_value_rows(session, run, comparisons),
         )
-        _write_csv(archive, "data_coverage.csv", _COVERAGE_COLUMNS, _coverage_rows(coverage))
+        write_csv(archive, "data_coverage.csv", COVERAGE_COLUMNS, coverage_rows(coverage))
     return buffer.getvalue()
 
 
-def _write_csv(
+def require_succeeded(run: BacktestRun) -> None:
+    if run.status != BacktestStatus.SUCCEEDED:
+        raise BacktestStateError("The report is available once the backtest has succeeded")
+
+
+def write_csv(
     archive: ZipFile, name: str, columns: Sequence[str], rows: Iterable[Sequence[Any]]
 ) -> None:
     with (
@@ -116,7 +120,7 @@ def _write_csv(
         writer.writerows(rows)
 
 
-def _utc(moment: datetime | None) -> str | None:
+def utc(moment: datetime | None) -> str | None:
     return None if moment is None else moment.astimezone(UTC).isoformat()
 
 
@@ -154,7 +158,7 @@ def _result_rows(
                 result.time_invested_share,
                 result.total_cost,
                 result.open_positions,
-                _utc(result.drawdown_stopped_at),
+                utc(result.drawdown_stopped_at),
             )
 
 
@@ -187,7 +191,7 @@ def _trade_rows(session: Session, run: BacktestRun) -> Iterator[Sequence[Any]]:
         .execution_options(yield_per=5_000)
     )
     for row in rows:
-        yield [_utc(value) if isinstance(value, datetime) else value for value in row]
+        yield [utc(value) if isinstance(value, datetime) else value for value in row]
 
 
 def _daily_value_rows(
@@ -210,7 +214,7 @@ def _daily_value_rows(
                 yield (series, None, comparison.bar_size, comparison.segment, day, value)
 
 
-def _coverage_rows(coverage: Sequence[Coverage]) -> Iterator[Sequence[Any]]:
+def coverage_rows(coverage: Sequence[Coverage]) -> Iterator[Sequence[Any]]:
     for row in coverage:
         yield (
             row.bar_size,
@@ -224,6 +228,16 @@ def _coverage_rows(coverage: Sequence[Coverage]) -> Iterator[Sequence[Any]]:
 
 
 # Readable summary ----------------------------------------------------------------------
+def coverage_gaps(coverage: Sequence[Coverage]) -> list[str]:
+    """One line per stock without bars, or with a later first bar than the period."""
+    return [
+        f"- {row.ticker} ({row.bar_size}): "
+        + ("no bars, left out" if row.missing else f"first bar on {row.first_day}")
+        for row in coverage
+        if row.missing or row.starts_late
+    ] or ["None."]
+
+
 def _summary(
     run: BacktestRun,
     settings: BacktestSettings,
@@ -240,7 +254,7 @@ def _summary(
     write(
         "# Backtest report",
         "",
-        f"Run `{run.id}`, started {_utc(run.created_at)}, finished {_utc(run.finished_at)}.",
+        f"Run `{run.id}`, started {utc(run.created_at)}, finished {utc(run.finished_at)}.",
         "",
         "## Settings",
         "",
@@ -254,9 +268,9 @@ def _summary(
         f"- Starting capital: {settings.initial_capital:,.2f} USD per combination and period",
         f"- Costs per trade side: fee {settings.costs.fee_bps:g} bps, "
         f"slippage {settings.costs.slippage_bps:g} bps",
-        f"- Sizing: {sizing.method}, risk {_percent(sizing.risk_pct)} per position, "
-        f"at most {_percent(sizing.max_position_pct)} per position and "
-        f"{sizing.max_positions} positions, cash buffer {_percent(sizing.cash_buffer_pct)}",
+        f"- Sizing: {sizing.method}, risk {percent(sizing.risk_pct)} per position, "
+        f"at most {percent(sizing.max_position_pct)} per position and "
+        f"{sizing.max_positions} positions, cash buffer {percent(sizing.cash_buffer_pct)}",
         f"- Stocks ({len(settings.stocks)}): "
         + ", ".join(stock.ticker for stock in settings.stocks),
         "",
@@ -293,17 +307,7 @@ def _summary(
             *_hold_cells(comparison.market),
         ]
         write(f"| {' | '.join(cells)} |")
-    gaps = [row for row in coverage if row.missing or row.starts_late]
-    write("", "## Missing price data", "")
-    write(
-        *(
-            f"- {row.ticker} ({row.bar_size}): "
-            + ("no bars, left out" if row.missing else f"first bar on {row.first_day}")
-            for row in gaps
-        )
-        if gaps
-        else ["None."]
-    )
+    write("", "## Missing price data", "", *coverage_gaps(coverage))
     write("", "## Limits of these results", "", *(f"- {limit}" for limit in RESULT_LIMITS))
     write(
         "",
@@ -325,7 +329,7 @@ def _days(days: tuple[date, date]) -> str:
     return f"{days[0]} to {days[1]}"
 
 
-def _percent(value: float | None) -> str:
+def percent(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.2%}"
 
 
@@ -333,16 +337,16 @@ def _figure_cells(result: BacktestResult | None, excess: float | None) -> list[s
     if result is None:
         return ["no data", "", "", "", ""]
     return [
-        _percent(result.total_return),
+        percent(result.total_return),
         "n/a" if excess is None else f"{excess * 100:+.2f}",
-        _percent(result.max_drawdown),
+        percent(result.max_drawdown),
         str(result.closed_trades),
-        _percent(result.winner_share),
+        percent(result.winner_share),
     ]
 
 
 def _hold_cells(hold: HoldFigures | None) -> list[str]:
     return ["n/a", "n/a"] if hold is None else [
-        _percent(hold.total_return),
-        _percent(hold.max_drawdown),
+        percent(hold.total_return),
+        percent(hold.max_drawdown),
     ]

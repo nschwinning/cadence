@@ -10,75 +10,30 @@ import { QueryErrorState } from '../../components/QueryErrorState';
 import type {
   BacktestBarSize,
   BacktestFeed,
+  BacktestListItem,
   BacktestOptions,
   BotPreset,
 } from '../../types/api';
+import { StartPortfolioBacktestForm } from './StartPortfolioBacktestForm';
+import {
+  DateInput,
+  FeedSelect,
+  MAX_CAPITAL,
+  NumberInput,
+  isValidCost,
+  isValidPeriod,
+  parseNumber,
+} from './backtestFormFields';
 import { BAR_SIZES, BAR_SIZE_LABELS, PRIMARY_BUTTON_CLASS } from './backtestUi';
 
-const FIELD_CLASS =
-  'mt-1 w-full rounded border px-3 py-1.5 text-sm text-slate-900 focus:outline-none focus:ring-1';
-const OK_BORDER = 'border-slate-300 focus:border-emerald-500 focus:ring-emerald-500';
-const BAD_BORDER = 'border-red-400 focus:border-red-500 focus:ring-red-500';
 const CHECKBOX_CLASS =
   'h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500';
 
-const FEEDS: readonly { readonly value: BacktestFeed; readonly label: string }[] = [
-  { value: 'iex', label: 'IEX (one exchange, free)' },
-  { value: 'sip', label: 'SIP (all exchanges)' },
-];
-
-const MAX_CAPITAL = 1_000_000_000;
-const MAX_COST_BPS = 1_000;
 const TRADING_DAYS_PER_CALENDAR_DAY = 252 / 365;
 const MS_PER_DAY = 86_400_000;
 
 function toggled<Value>(values: readonly Value[], value: Value): readonly Value[] {
   return values.includes(value) ? values.filter((entry) => entry !== value) : [...values, value];
-}
-
-/** The number in a text field; NaN for an empty one, which `Number` would read as 0. */
-function parseNumber(text: string): number {
-  return text.trim() === '' ? Number.NaN : Number(text);
-}
-
-function NumberInput({
-  id,
-  label,
-  hint,
-  value,
-  invalid,
-  onChange,
-}: {
-  id: string;
-  label: string;
-  hint: string;
-  value: string;
-  invalid: boolean;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <div>
-      <label htmlFor={id} className="block text-sm font-medium text-slate-700">
-        {label}
-      </label>
-      <input
-        id={id}
-        type="number"
-        step="any"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        aria-invalid={invalid || undefined}
-        aria-describedby={`${id}-hint`}
-        className={`${FIELD_CLASS} ${invalid ? BAD_BORDER : OK_BORDER}`}
-      />
-      <p
-        id={`${id}-hint`}
-        className={`mt-1 text-xs ${invalid ? 'text-red-700' : 'text-slate-500'}`}
-      >
-        {hint}
-      </p>
-    </div>
-  );
 }
 
 /** Roughly how much work the server will count for these settings. */
@@ -102,7 +57,7 @@ function estimateEvaluations({
   return presets * stocks * barsPerDay * calendarDays * TRADING_DAYS_PER_CALENDAR_DAY;
 }
 
-function Fields({
+function BotFields({
   options,
   presets,
   onStarted,
@@ -144,10 +99,10 @@ function Fields({
   const testShare = parseNumber(testPercent) / 100;
   const testShareValid = testShare > 0 && testShare < 1;
   const feeValue = parseNumber(fee);
-  const feeValid = feeValue >= 0 && feeValue <= MAX_COST_BPS;
+  const feeValid = isValidCost(feeValue);
   const slippageValue = parseNumber(slippage);
-  const slippageValid = slippageValue >= 0 && slippageValue <= MAX_COST_BPS;
-  const periodValid = firstDay !== '' && lastDay !== '' && firstDay <= lastDay;
+  const slippageValid = isValidCost(slippageValue);
+  const periodValid = isValidPeriod(firstDay, lastDay);
 
   const canSubmit =
     presetKeys.length > 0 &&
@@ -261,32 +216,22 @@ function Fields({
       </fieldset>
 
       <div className="grid gap-4 sm:grid-cols-3">
-        <div>
-          <label htmlFor="backtest-start" className="block text-sm font-medium text-slate-700">
-            From
-          </label>
-          <input
-            id="backtest-start"
-            type="date"
-            min={options.earliest_start}
-            value={firstDay}
-            onChange={(event) => setFirstDay(event.target.value)}
-            className={`${FIELD_CLASS} ${periodValid ? OK_BORDER : BAD_BORDER}`}
-          />
-        </div>
-        <div>
-          <label htmlFor="backtest-end" className="block text-sm font-medium text-slate-700">
-            To
-          </label>
-          <input
-            id="backtest-end"
-            type="date"
-            min={options.earliest_start}
-            value={lastDay}
-            onChange={(event) => setLastDay(event.target.value)}
-            className={`${FIELD_CLASS} ${periodValid ? OK_BORDER : BAD_BORDER}`}
-          />
-        </div>
+        <DateInput
+          id="backtest-start"
+          label="From"
+          min={options.earliest_start}
+          value={firstDay}
+          invalid={!periodValid}
+          onChange={setFirstDay}
+        />
+        <DateInput
+          id="backtest-end"
+          label="To"
+          min={options.earliest_start}
+          value={lastDay}
+          invalid={!periodValid}
+          onChange={setLastDay}
+        />
         <NumberInput
           id="backtest-test-share"
           label="Test period (%)"
@@ -319,26 +264,7 @@ function Fields({
           invalid={!slippageValid}
           onChange={setSlippage}
         />
-        <div>
-          <label htmlFor="backtest-feed" className="block text-sm font-medium text-slate-700">
-            Price source
-          </label>
-          <select
-            id="backtest-feed"
-            value={feed}
-            onChange={(event) => {
-              const chosen = FEEDS.find((entry) => entry.value === event.target.value);
-              if (chosen) setFeed(chosen.value);
-            }}
-            className={`${FIELD_CLASS} ${OK_BORDER}`}
-          >
-            {FEEDS.map((entry) => (
-              <option key={entry.value} value={entry.value}>
-                {entry.label}
-              </option>
-            ))}
-          </select>
-        </div>
+        <FeedSelect id="backtest-feed" value={feed} onChange={setFeed} />
       </div>
 
       {estimate !== undefined && estimate > 0 && (
@@ -369,15 +295,63 @@ function Fields({
   );
 }
 
-/** The form that queues a backtest, pre-filled with the server's defaults. */
+const KINDS: readonly {
+  readonly value: BacktestListItem['kind'];
+  readonly label: string;
+  readonly description: string;
+}[] = [
+  {
+    value: 'bots',
+    label: 'Bot backtest',
+    description: 'Runs bot presets on single stocks and ranks them.',
+  },
+  {
+    value: 'portfolio',
+    label: 'Portfolio backtest',
+    description: 'Runs one fixed rule system on all eligible stocks.',
+  },
+];
+
+/** The form that queues a bot or a portfolio backtest, pre-filled with the server's defaults. */
 export function StartBacktestForm({ onStarted }: { onStarted: () => void }) {
+  const [kind, setKind] = useState<BacktestListItem['kind']>('bots');
   const options = useBacktestOptions();
   const presets = usePresets();
-  const failed = [options, presets].find((query) => query.isError);
+  const needed = kind === 'bots' ? [options, presets] : [options];
+  const failed = needed.find((query) => query.isError);
+  const isLoading = !failed && needed.some((query) => query.isPending);
 
   return (
     <div className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
       <h2 className="text-lg font-semibold text-slate-900">New backtest</h2>
+      <fieldset className="mt-4">
+        <legend className="text-sm font-medium text-slate-700">Type</legend>
+        <div className="mt-1 grid gap-3 sm:grid-cols-2">
+          {KINDS.map((entry) => (
+            <label
+              key={entry.value}
+              className="flex items-start gap-2 rounded border border-slate-200 p-3 text-sm has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50"
+            >
+              <input
+                type="radio"
+                name="backtest-kind"
+                value={entry.value}
+                checked={kind === entry.value}
+                onChange={() => setKind(entry.value)}
+                aria-describedby={`backtest-kind-${entry.value}`}
+                aria-label={entry.label}
+                className="mt-0.5 h-4 w-4 border-slate-300 text-emerald-600 focus:ring-emerald-500"
+              />
+              <span>
+                <span className="font-medium text-slate-900">{entry.label}</span>
+                <span id={`backtest-kind-${entry.value}`} className="block text-slate-500">
+                  {entry.description}
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
       {failed && (
         <QueryErrorState
           className="mt-4"
@@ -387,10 +361,13 @@ export function StartBacktestForm({ onStarted }: { onStarted: () => void }) {
           retrying={failed.isFetching}
         />
       )}
-      {!failed && options.data && presets.data && (
-        <Fields options={options.data} presets={presets.data} onStarted={onStarted} />
+      {!failed && kind === 'bots' && options.data && presets.data && (
+        <BotFields options={options.data} presets={presets.data} onStarted={onStarted} />
       )}
-      {!failed && !(options.data && presets.data) && (
+      {!failed && kind === 'portfolio' && options.data && (
+        <StartPortfolioBacktestForm options={options.data.portfolio} onStarted={onStarted} />
+      )}
+      {isLoading && (
         <p role="status" className="mt-4 text-sm text-slate-500">
           Loading…
         </p>

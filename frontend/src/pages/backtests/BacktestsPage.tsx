@@ -17,17 +17,18 @@ import { Modal } from '../../components/Modal';
 import { Pagination } from '../../components/Pagination';
 import { QueryErrorState } from '../../components/QueryErrorState';
 import { formatTooltipDate } from '../../lib/format';
-import type { BacktestRunSummary } from '../../types/api';
+import type { BacktestListItem, BacktestRunSummary } from '../../types/api';
 import { StartBacktestForm } from './StartBacktestForm';
 import {
   BAR_SIZE_LABELS,
   BacktestProgress,
   BacktestStatusBadge,
+  KIND_LABELS,
   PRIMARY_BUTTON_CLASS,
   SignedReturn,
 } from './backtestUi';
 
-function RunActions({ run }: { run: BacktestRunSummary }) {
+function RunActions({ run }: { run: BacktestListItem }) {
   const isOwn = useIsOwn(run.owner_user_id);
   const canTrade = useHasRole('trader');
   const cancel = useCancelBacktest();
@@ -86,8 +87,10 @@ function RunActions({ run }: { run: BacktestRunSummary }) {
   );
 }
 
+const NO_VALUE = <span className="text-slate-400">—</span>;
+
 function BestCombination({ run }: { run: BacktestRunSummary }) {
-  if (run.best === null) return <span className="text-slate-400">—</span>;
+  if (run.best === null) return NO_VALUE;
   return (
     <div>
       <p className="text-slate-900">
@@ -101,17 +104,20 @@ function BestCombination({ run }: { run: BacktestRunSummary }) {
   );
 }
 
-function RunRow({ run, showOwner }: { run: BacktestRunSummary; showOwner: boolean }) {
+function RunRow({ run, showOwner }: { run: BacktestListItem; showOwner: boolean }) {
+  // Bar sizes, presets and a best combination exist only for bot runs.
+  const botRun = run.kind === 'bots' ? run : null;
   return (
     <tr className="border-b border-slate-100 align-top hover:bg-slate-50">
       <td className="px-4 py-3 font-semibold">
         <Link
-          to={`/backtests/${run.id}`}
+          to={botRun ? `/backtests/${run.id}` : `/backtests/portfolio/${run.id}`}
           className="text-emerald-700 hover:text-emerald-800 hover:underline"
         >
           {new Date(run.created_at).toLocaleString()}
         </Link>
       </td>
+      <td className="px-4 py-3 text-slate-700">{KIND_LABELS[run.kind]}</td>
       <td className="px-4 py-3">
         <div className="flex flex-col items-start gap-1">
           <BacktestStatusBadge status={run.status} />
@@ -125,17 +131,17 @@ function RunRow({ run, showOwner }: { run: BacktestRunSummary; showOwner: boolea
         {formatTooltipDate(run.start)} – {formatTooltipDate(run.end)}
       </td>
       <td className="px-4 py-3 text-slate-700">
-        {run.bar_sizes.map((size) => BAR_SIZE_LABELS[size]).join(', ')}
+        {botRun ? botRun.bar_sizes.map((size) => BAR_SIZE_LABELS[size]).join(', ') : NO_VALUE}
       </td>
       <td className="px-4 py-3 text-right tabular-nums text-slate-700">{run.stock_count}</td>
       <td
         className="px-4 py-3 text-right tabular-nums text-slate-700"
-        title={run.preset_names.join(', ')}
+        title={botRun?.preset_names.join(', ')}
       >
-        {run.preset_names.length}
+        {botRun ? botRun.preset_names.length : NO_VALUE}
       </td>
       <td className="px-4 py-3">
-        <BestCombination run={run} />
+        {botRun ? <BestCombination run={botRun} /> : NO_VALUE}
       </td>
       {showOwner && <td className="px-4 py-3 text-slate-600">{ownerLabel(run.owner)}</td>}
       <td className="px-4 py-3">
@@ -203,7 +209,8 @@ export function BacktestsPage() {
         )}
         {runs.data?.total === 0 && (
           <p className="p-6 text-slate-500">
-            No backtests yet. A backtest runs bot presets over past prices, without placing orders.
+            No backtests yet. A backtest runs bot presets or the portfolio rules over past prices,
+            without placing orders.
           </p>
         )}
         {runs.data && runs.data.total > 0 && (
@@ -213,6 +220,7 @@ export function BacktestsPage() {
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50">
                     <th className={TH_CLASS}>Started</th>
+                    <th className={TH_CLASS}>Type</th>
                     <th className={TH_CLASS}>Status</th>
                     <th className={TH_CLASS}>Period</th>
                     <th className={TH_CLASS}>Bar sizes</th>

@@ -182,6 +182,11 @@ If the bots' 5-minute checks fall behind while one is running, cancel it and low
 `BACKTEST_MAX_BAR_EVALUATIONS`. The downloaded price bars are left out of
 `scripts/backup-cadence.sh`, because they can be downloaded again; runs and results are included.
 
+A **portfolio backtest** shares that queue and priority. It loads daily bars only, so
+`BACKTEST_MAX_BAR_EVALUATIONS` does not apply to it. Its default settings use SIP prices since
+2017-02-01. Only a run with these defaults counts for the decision about live rules portfolios; its
+rules, six checks and report files are described in the README under *Portfolio backtests*.
+
 ## Logs
 
 **Settings** (in `.env`, read by the backend at start):

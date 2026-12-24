@@ -1,9 +1,10 @@
 """ORM models for backtests.
 
-* ``BacktestRun`` — one run: frozen settings, progress, outcome, bar coverage and the
-  buy-and-hold comparison.
+* ``BacktestRun`` — one run of either kind: frozen settings, progress, outcome, bar coverage
+  and, for bots, the buy-and-hold comparison.
 * ``BacktestResult`` — one preset on one bar size in one segment (selection or test).
 * ``BacktestTrade`` — one simulated round trip; without exit fields it was still open.
+* ``PortfolioBacktestResult`` — one simulation of a portfolio backtest.
 * ``HistoricalBarDay`` / ``HistoricalBarRange`` — downloaded bars, shared by all runs, and
   the date ranges already requested. Both can be downloaded again and are left out of backups.
 """
@@ -34,7 +35,13 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from cadence.accounts.models import LEGACY_OWNER_ID, User
-from cadence.backtests.constants import BacktestBarSize, BacktestSegment, BacktestStatus
+from cadence.backtests.constants import (
+    BacktestBarSize,
+    BacktestKind,
+    BacktestSegment,
+    BacktestStatus,
+    PortfolioSeries,
+)
 from cadence.database import Base
 from cadence.strategy_bots.constants import MarketDataFeed
 
@@ -70,6 +77,9 @@ class BacktestRun(Base):
         """The owner's username (``None`` for the legacy owner before it is linked)."""
         return self.owner_account.username if self.owner_account is not None else None
 
+    kind: Mapped[str] = mapped_column(
+        _enum_column(BacktestKind), nullable=False, server_default=BacktestKind.BOTS.value
+    )
     status: Mapped[str] = mapped_column(
         _enum_column(BacktestStatus),
         nullable=False,
@@ -77,11 +87,11 @@ class BacktestRun(Base):
     )
     # What the run is doing right now, in words.
     step: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # Finished and planned combinations (preset x bar size).
+    # Finished and planned combinations (preset x bar size), or simulations of a portfolio run.
     combinations_done: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     combinations_total: Mapped[int] = mapped_column(Integer, nullable=False)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # A dumped ``BacktestSettings``.
+    # A dumped ``BacktestSettings`` or, for a portfolio run, ``PortfolioSettings``.
     settings: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     # One dumped ``Coverage`` per bar size and stock.
     coverage: Mapped[list[dict[str, Any]]] = mapped_column(
@@ -98,6 +108,9 @@ class BacktestRun(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     results: Mapped[list[BacktestResult]] = relationship(
+        back_populates="run", cascade="all, delete-orphan", passive_deletes=True
+    )
+    portfolio_results: Mapped[list[PortfolioBacktestResult]] = relationship(
         back_populates="run", cascade="all, delete-orphan", passive_deletes=True
     )
 
@@ -170,6 +183,32 @@ class BacktestTrade(Base):
     profit: Mapped[float] = mapped_column(Float, nullable=False)
 
     result: Mapped[BacktestResult] = relationship(back_populates="trades")
+
+
+class PortfolioBacktestResult(Base):
+    """One simulation of a portfolio backtest: a variant, a comparison or one at higher costs."""
+
+    __tablename__ = "portfolio_backtest_results"
+    __table_args__ = (
+        UniqueConstraint("run_id", "series", name="uq_portfolio_backtest_result_series"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
+    )
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("backtest_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    series: Mapped[str] = mapped_column(_enum_column(PortfolioSeries), nullable=False)
+    # A dumped ``PortfolioFigures``.
+    figures: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    # ``[[ISO date, value], ...]``, one entry per trading day.
+    daily_values: Mapped[list[list[Any]]] = mapped_column(JSONB, nullable=False)
+    # Dumped ``MonthlyRanking`` and ``OrderRecord`` documents; only the report needs them.
+    rankings: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, deferred=True)
+    orders: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, deferred=True)
+
+    run: Mapped[BacktestRun] = relationship(back_populates="portfolio_results")
 
 
 class HistoricalBarDay(Base):

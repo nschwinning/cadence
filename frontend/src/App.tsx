@@ -14,6 +14,7 @@ import { BacktestsGate } from './pages/backtests/BacktestsGate';
 import { BacktestsPage } from './pages/backtests/BacktestsPage';
 import { BacktestRunPage } from './pages/backtests/BacktestRunPage';
 import { BacktestResultPage } from './pages/backtests/BacktestResultPage';
+import { PortfolioBacktestPage } from './pages/backtests/PortfolioBacktestPage';
 import { StrategiesPage } from './pages/bots/StrategiesPage';
 import { StrategyDetailPage } from './pages/bots/StrategyDetailPage';
 import { RunsPage } from './pages/runs/RunsPage';
@@ -55,6 +56,7 @@ export function App() {
         <Route element={<BacktestsGate />}>
           <Route path="backtests" element={<BacktestsPage />} />
           <Route path="backtests/:runId" element={<BacktestRunPage />} />
+          <Route path="backtests/portfolio/:runId" element={<PortfolioBacktestPage />} />
           <Route
             path="backtests/:runId/results/:resultId"
             element={<BacktestResultPage />}

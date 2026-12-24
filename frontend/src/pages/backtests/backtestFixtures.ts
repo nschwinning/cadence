@@ -7,6 +7,10 @@ import type {
   BacktestRun,
   BacktestRunSummary,
   BacktestTrade,
+  PortfolioBacktestRun,
+  PortfolioBacktestSummary,
+  PortfolioFigures,
+  PortfolioSeries,
 } from '../../types/api';
 
 export function makeFigures(overrides: Partial<BacktestFigures> = {}): BacktestFigures {
@@ -47,6 +51,7 @@ export function makeRunSummary(
 ): BacktestRunSummary {
   return {
     id: '0a1b2c3d-0000-4000-8000-000000000000',
+    kind: 'bots',
     owner_user_id: 'user-1',
     owner: 'alice',
     status: 'succeeded',
@@ -125,6 +130,15 @@ export const OPTIONS: BacktestOptions = {
   earliest_start: '2016-01-01',
   max_bar_evaluations: 60_000_000,
   bars_per_day: { '5Min': 78, '1Hour': 7, '1Day': 1 },
+  portfolio: {
+    earliest_starts: { sip: '2017-02-01', iex: '2021-08-02' },
+    end: '2026-12-21',
+    initial_capital: 10_000,
+    min_initial_capital: 5_000,
+    fee_bps: 0,
+    slippage_bps: 3,
+    feed: 'sip',
+  },
 };
 
 export function makeResult(): BacktestResult {
@@ -201,6 +215,174 @@ export function makeTrade(overrides: Partial<BacktestTrade> = {}): BacktestTrade
     exit_reason: 'Take-profit reached',
     cost: 0.6,
     profit: 49.4,
+    ...overrides,
+  };
+}
+
+export function makePortfolioFigures(
+  overrides: Partial<PortfolioFigures> = {},
+): PortfolioFigures {
+  return {
+    total_return: 0.9,
+    yearly_return: 0.07,
+    max_drawdown: 0.2,
+    yearly_volatility: 0.15,
+    first_half_return: 0.4,
+    second_half_return: 0.357,
+    years: [
+      { year: 2025, total_return: 0.3, is_partial: true },
+      { year: 2026, total_return: 0.46, is_partial: false },
+    ],
+    average_positions: 11.4,
+    average_cash_share: 0.12,
+    yearly_turnover: 1.8,
+    orders: 420,
+    total_cost: 86.5,
+    ...overrides,
+  };
+}
+
+export function makePortfolioSummary(
+  overrides: Partial<PortfolioBacktestSummary> = {},
+): PortfolioBacktestSummary {
+  return {
+    id: '9f8e7d6c-0000-4000-8000-000000000000',
+    kind: 'portfolio',
+    owner_user_id: 'user-1',
+    owner: 'alice',
+    status: 'succeeded',
+    step: null,
+    combinations_done: 8,
+    combinations_total: 8,
+    error: null,
+    created_at: '2026-12-24T09:00:00Z',
+    started_at: '2026-12-24T09:00:01Z',
+    finished_at: '2026-12-24T09:05:00Z',
+    start: '2025-12-22',
+    end: '2026-12-21',
+    stock_count: 130,
+    ...overrides,
+  };
+}
+
+const PORTFOLIO_SERIES: readonly PortfolioSeries[] = [
+  {
+    series: 'main',
+    figures: makePortfolioFigures(),
+    daily_values: [
+      ['2026-12-18', 18_900],
+      ['2026-12-21', 19_000],
+    ],
+  },
+  {
+    series: 'broader',
+    figures: makePortfolioFigures({ total_return: 0.8 }),
+    daily_values: [
+      ['2026-12-18', 17_900],
+      ['2026-12-21', 18_000],
+    ],
+  },
+  {
+    series: 'shorter_lookback',
+    figures: makePortfolioFigures({ total_return: 0.6 }),
+    daily_values: [
+      ['2026-12-18', 15_900],
+      ['2026-12-21', 16_000],
+    ],
+  },
+  {
+    series: 'without_indicators',
+    figures: makePortfolioFigures({
+      total_return: 1.2,
+      max_drawdown: 0.35,
+      yearly_volatility: 0.21,
+      yearly_turnover: 1.5,
+      total_cost: 70,
+    }),
+    daily_values: [
+      ['2026-12-18', 21_900],
+      ['2026-12-21', 22_000],
+    ],
+  },
+  {
+    series: 'equal_weight',
+    figures: makePortfolioFigures({ total_return: 0.7, max_drawdown: 0.33 }),
+    daily_values: [
+      ['2026-12-18', 16_900],
+      ['2026-12-21', 17_000],
+    ],
+  },
+  {
+    series: 'spy',
+    figures: makePortfolioFigures({ total_return: 1.0, max_drawdown: 0.25 }),
+    daily_values: [['2026-12-21', 20_000]],
+  },
+  {
+    series: 'main_10bps',
+    figures: makePortfolioFigures({ total_return: 0.85 }),
+    daily_values: [['2026-12-21', 18_500]],
+  },
+  {
+    series: 'equal_weight_10bps',
+    figures: makePortfolioFigures({ total_return: 0.69 }),
+    daily_values: [['2026-12-21', 16_900]],
+  },
+];
+
+export function makePortfolioRun(
+  overrides: Partial<PortfolioBacktestRun> = {},
+): PortfolioBacktestRun {
+  return {
+    ...makePortfolioSummary(),
+    settings: {
+      stocks: [{ ticker: 'AAPL' }, { ticker: 'MSFT' }],
+      initial_capital: 10_000,
+      costs: { fee_bps: 0, slippage_bps: 3 },
+      feed: 'sip',
+      is_default: true,
+    },
+    coverage: [],
+    result: {
+      checks: [
+        {
+          number: 1,
+          description: 'The rules return more than equal weights over the whole period',
+          passed: true,
+          comparisons: [
+            {
+              measure: 'total_return',
+              series: 'main',
+              value: 0.9,
+              reference_series: 'equal_weight',
+              reference_value: 0.7,
+            },
+          ],
+        },
+        {
+          number: 3,
+          description: 'The rules return more than SPY over the whole period',
+          passed: false,
+          comparisons: [
+            {
+              measure: 'total_return',
+              series: 'main',
+              value: 0.9,
+              reference_series: 'spy',
+              reference_value: 1.0,
+            },
+          ],
+        },
+      ],
+      indicator_effect: {
+        total_return: -0.3,
+        max_drawdown: -0.15,
+        yearly_volatility: -0.06,
+        yearly_turnover: 0.3,
+        total_cost: 16.5,
+      },
+      series: PORTFOLIO_SERIES,
+    },
+    limits: ['Today’s stock list is used for the whole period.'],
     ...overrides,
   };
 }

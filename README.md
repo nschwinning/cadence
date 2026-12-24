@@ -25,7 +25,8 @@ rebalance**.
   breakdowns, per-portfolio AI (LLM) cost, and daily P&L reports via Pushover.
   Each AI run is recorded for per-run performance attribution.
 - **Backtests** (QA only, off by default) — run bot presets over past prices on 5-minute,
-  hourly and daily bars and compare them with buy-and-hold. See *Backtests* below.
+  hourly and daily bars and compare them with buy-and-hold, or test the monthly portfolio rules.
+  See *Backtests* below.
 
 ## Tech stack
 
@@ -95,9 +96,10 @@ outside the repository:
 
 ## Backtests
 
-With `BACKTESTS_ENABLED=true` the sidebar shows "Backtests". A run takes presets, bar sizes, stocks
-and a period, and simulates every combination with the live bots' rules. It places no orders.
-While the switch is off, the menu entry is hidden and `/api/v1/backtests` answers 404.
+With `BACKTESTS_ENABLED=true` the sidebar shows "Backtests". A bot backtest takes presets, bar sizes,
+stocks and a period, and simulates every combination with the live bots' rules. A portfolio backtest
+(below) tests one fixed rule system. Neither places orders. While the switch is off, the menu entry
+is hidden and `/api/v1/backtests` answers 404.
 
 - **Prices** come from Alpaca (split-adjusted, IEX or SIP) with the user's own API keys. They are
   stored in the database, so later runs download only missing days.
@@ -117,6 +119,63 @@ While the switch is off, the menu entry is hidden and `/api/v1/backtests` answer
 | `results.csv` | all figures, one row per combination and period |
 | `trades.csv` | every simulated trade |
 | `daily_values.csv` | value per trading day of each combination and both buy-and-hold comparisons |
+| `data_coverage.csv` | the price bars found per stock |
+
+### Portfolio backtests
+
+A portfolio backtest answers one question: would portfolios that follow technical indicators instead
+of an AI have done well enough to offer them? It uses daily prices of all stocks that are eligible
+today, at least 30. Decisions are made after the last close of each month, and orders fill at the
+next open. The rules live in `backend/src/cadence/portfolio_rules/rules.py`:
+
+1. **Rank** the stocks by their return from 252 to 21 trading days ago. The portfolio aims for 10% of
+   the ranked stocks, at least 5.
+2. **Sell** a held stock that fails the long-term trend check (close above the 200-day average,
+   50-day average above the 200-day average, 200-day average not lower than 20 trading days ago) or
+   whose rank is worse than twice the number of positions.
+3. **Keep** the best-ranked of the other held stocks, up to the number of positions.
+4. **Buy** for the free places, in ranking order and within the same rank limit, stocks that pass the
+   trend check and the confirmation: MACD histogram above 0, RSI above 50, and a higher close than
+   120 trading days ago.
+5. **Weight** every position equally. Places that no stock qualifies for stay in cash.
+
+Cash reserve (`REBALANCE_CASH_BUFFER_PCT`), drift band and minimum trade are those of the live
+portfolios. There is no take-profit, stop-loss or drawdown stop.
+
+Each run simulates four fixed variants: *main* (the rules above), *broader* (20% of the ranked
+stocks), *shorter look-back* (return from 126 trading days ago) and *without indicators* (only the
+ranking decides). They are compared with equal weights of all stocks and with SPY. Main and equal
+weights are also simulated at 10 bps slippage.
+
+The result shows six **decision checks**. The rules should
+
+1. return more than equal weights over the whole period,
+2. return more than equal weights in both halves of the period,
+3. return more than SPY over the whole period,
+4. have a largest drawdown at most 10 percentage points deeper than that of equal weights,
+5. return more than equal weights when both pay 10 bps slippage,
+6. return more than equal weights in the broader and in the shorter look-back variant too.
+
+Only a run with the default settings counts for the decision about live portfolios. The effect of the
+indicators (main minus without indicators) is shown for information and is not a check.
+
+- **Period:** at least 12 months, ending before today. SIP prices allow a start from 2017-02-01, IEX
+  prices from 2021-08-02, because the ranking needs a year of earlier prices.
+- **Capital:** at least 5,000 USD.
+- **Limits of the results:** today's stock list is used for the whole period, which favours stocks
+  that did well and flatters the ranking in particular. Dividends are missing and cash earns no
+  interest. The period can reject the rules, but it cannot prove them.
+
+The report ZIP of a portfolio run contains:
+
+| File | Content |
+|---|---|
+| `report.md` | checks, effect of the indicators, figures, limits and a description of the files |
+| `settings.json` | every setting of the run, including the rules' parameters |
+| `figures.csv` | all figures, one row per variant and comparison |
+| `daily_values.csv` | value of each variant and comparison at each close |
+| `rankings.csv` | every stock on every decision day, with its checks and the decision |
+| `orders.csv` | every simulated order; without a price it was skipped |
 | `data_coverage.csv` | the price bars found per stock |
 
 ## Environment variables

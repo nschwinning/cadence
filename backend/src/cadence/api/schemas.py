@@ -15,11 +15,16 @@ from cadence.backtests.constants import (
     DEFAULT_INITIAL_CAPITAL,
     DEFAULT_SLIPPAGE_BPS,
     DEFAULT_TEST_SHARE,
+    PORTFOLIO_DEFAULT_FEED,
     BacktestBarSize,
+    BacktestKind,
     BacktestSegment,
     BacktestStatus,
+    PortfolioSeries,
 )
 from cadence.backtests.documents import BacktestSettings, Coverage
+from cadence.backtests.portfolio_documents import PortfolioFigures, PortfolioSettings
+from cadence.backtests.portfolio_figures import Measure
 from cadence.config import settings
 from cadence.dashboard.constants import DashboardRange
 from cadence.paper_trading.constants import (
@@ -2709,8 +2714,36 @@ class BacktestCreateRequest(BaseModel):
     feed: MarketDataFeed = MarketDataFeed.IEX
 
 
+class PortfolioBacktestCreateRequest(BaseModel):
+    """A portfolio backtest. The service checks period, capital and stocks (422)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: ``null`` = the earliest start the feed allows.
+    start: date | None = None
+    #: ``null`` = the last completed trading day.
+    end: date | None = None
+    initial_capital: float = Field(default=DEFAULT_INITIAL_CAPITAL, gt=0, le=1_000_000_000)
+    fee_bps: float = Field(default=DEFAULT_FEE_BPS, ge=0, le=1_000)
+    slippage_bps: float = Field(default=DEFAULT_SLIPPAGE_BPS, ge=0, le=1_000)
+    feed: MarketDataFeed = PORTFOLIO_DEFAULT_FEED
+
+
+class PortfolioBacktestOptionsRead(BaseModel):
+    """Defaults and limits for the start form of a portfolio backtest."""
+
+    #: The first allowed start and the default one, by price feed.
+    earliest_starts: dict[MarketDataFeed, date]
+    end: date
+    initial_capital: float
+    min_initial_capital: float
+    fee_bps: float
+    slippage_bps: float
+    feed: MarketDataFeed
+
+
 class BacktestOptionsRead(BaseModel):
-    """Defaults and limits for the start form."""
+    """Defaults and limits for the start forms."""
 
     start: date
     end: date
@@ -2723,6 +2756,7 @@ class BacktestOptionsRead(BaseModel):
     max_bar_evaluations: int
     #: Regular-hours bars per stock and trading day, by bar size.
     bars_per_day: dict[BacktestBarSize, int]
+    portfolio: PortfolioBacktestOptionsRead
 
 
 class BacktestFiguresRead(BaseModel):
@@ -2758,8 +2792,8 @@ class BacktestCombinationRead(BaseModel):
     test_excess: float | None
 
 
-class BacktestRunSummaryRead(BaseModel):
-    """A run in the list, with its best combination of the selection period."""
+class BacktestRunBaseRead(BaseModel):
+    """What the runs of both kinds share."""
 
     id: uuid.UUID
     owner_user_id: uuid.UUID
@@ -2774,16 +2808,32 @@ class BacktestRunSummaryRead(BaseModel):
     finished_at: datetime | None
     start: date
     end: date
-    bar_sizes: list[BacktestBarSize]
     stock_count: int
+
+
+class BacktestRunSummaryRead(BacktestRunBaseRead):
+    """A bot run in the list, with its best combination of the selection period."""
+
+    kind: Literal[BacktestKind.BOTS] = BacktestKind.BOTS
+    bar_sizes: list[BacktestBarSize]
     preset_names: list[str]
     best: BacktestCombinationRead | None
 
 
-class BacktestListResponse(BaseModel):
-    """Runs (newest first) plus the total."""
+class PortfolioBacktestSummaryRead(BacktestRunBaseRead):
+    """A portfolio run in the list."""
 
-    items: list[BacktestRunSummaryRead]
+    kind: Literal[BacktestKind.PORTFOLIO] = BacktestKind.PORTFOLIO
+
+
+class BacktestListResponse(BaseModel):
+    """Runs of both kinds (newest first) plus the total."""
+
+    items: list[
+        Annotated[
+            BacktestRunSummaryRead | PortfolioBacktestSummaryRead, Field(discriminator="kind")
+        ]
+    ]
     total: int
 
 
@@ -2822,6 +2872,66 @@ class BacktestRunRead(BacktestRunSummaryRead):
     comparisons: list[BacktestComparisonRead]
     #: Best selection return first; combinations without a result last.
     combinations: list[BacktestCombinationRead]
+    limits: list[str]
+
+
+class PortfolioSeriesRead(BaseModel):
+    """One simulated variant or comparison with its value at each close."""
+
+    series: PortfolioSeries
+    figures: PortfolioFigures
+    daily_values: list[tuple[date, float]]
+
+
+class ComparedFiguresRead(BaseModel):
+    """The two figures a decision check compares."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    measure: Measure
+    series: PortfolioSeries
+    value: float
+    reference_series: PortfolioSeries
+    reference_value: float
+
+
+class DecisionCheckRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    number: int
+    description: str
+    passed: bool
+    comparisons: list[ComparedFiguresRead]
+
+
+class IndicatorEffectRead(BaseModel):
+    """The main variant's figures minus those of the variant without indicators."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    total_return: float
+    max_drawdown: float
+    yearly_volatility: float
+    yearly_turnover: float
+    total_cost: float
+
+
+class PortfolioBacktestResultRead(BaseModel):
+    """What a succeeded portfolio run found."""
+
+    checks: list[DecisionCheckRead]
+    indicator_effect: IndicatorEffectRead
+    #: The four variants (main first), the comparisons, then the two with higher costs.
+    series: list[PortfolioSeriesRead]
+
+
+class PortfolioBacktestRunRead(PortfolioBacktestSummaryRead):
+    """One portfolio run with its settings, bar coverage and result."""
+
+    settings: PortfolioSettings
+    coverage: list[Coverage]
+    #: ``null`` unless the run has succeeded.
+    result: PortfolioBacktestResultRead | None
     limits: list[str]
 
 

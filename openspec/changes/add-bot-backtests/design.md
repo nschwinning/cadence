@@ -13,8 +13,17 @@
   year of 5-minute bars takes about 42 minutes, of which `trend_confirmation_cadence` alone takes
   27. Most presets take seconds. The figures cover the signal calculation only.
 - One stock-year of 5-minute bars is at most about 19,700 regular-hours bars.
-- Alpaca documents history since 2016 and 200 historical calls per minute on the free plan. How far
-  back the IEX 5-minute bars really go has not been verified.
+- Alpaca documents history since 2016 and 200 historical calls per minute on the free plan. Checked in
+  QA on 2026-12-23 for AAPL, JNJ, BRK.B and SPY (`backend/scripts/check_price_history.py`):
+
+  | Feed | 5-minute and hourly bars | Daily bars |
+  |---|---|---|
+  | IEX | from 2020-07-27 | from 2020-07-27, SPY from 2018-11-01 |
+  | SIP | from the first days of 2016 | from 2016-01-04 |
+
+  The response has `bars` (a list per symbol) and `next_page_token`; each bar has `t` (UTC start),
+  `o`, `h`, `l`, `c`, `v`, `n` and `vw`. Bars outside regular hours are included. The rate-limit
+  header confirms 200 calls per minute.
 
 ## Goals / Non-Goals
 
@@ -154,8 +163,8 @@ for one year of 5-minute bars. It is a setting, to be adjusted after measuring o
 
 ## Risks / Trade-offs
 
-- **IEX 5-minute history may be shorter than assumed** → checked first, in QA (task 1.1). If it is
-  too short, the run reports the real start; SIP history is the alternative.
+- **IEX history starts on 2020-07-27** (task 1.1) → enough for the default period, which stays the last
+  full year. A run that starts earlier reports each stock's real start; SIP covers the years from 2016.
 - **IEX bars come from a small share of trades**, so opens, highs and lows can differ from the real
   market → SIP is selectable to cross-check a promising result.
 - **Survivorship bias**: only today's stocks are tested → stated with every result; the equal-weight
@@ -180,5 +189,4 @@ for one year of 5-minute bars. It is a setting, to be adjusted after measuring o
 
 ## Open Questions
 
-- How far back do the IEX 5-minute bars go? Task 1.1 answers it; only the default period depends on
-  it.
+None.
