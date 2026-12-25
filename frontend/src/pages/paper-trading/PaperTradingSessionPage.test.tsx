@@ -151,10 +151,11 @@ const KPIS_NO_RISK_DATA: PaperTradingSessionKpis = {
 function installGet(
   eventStatus: () => AIEventStatus,
   kpis: PaperTradingSessionKpis = KPIS,
+  shown: PaperTradingSession = session,
 ) {
   mockedGet.mockImplementation((url: string) => {
     if (url.endsWith('/paper-trading/sessions')) {
-      return Promise.resolve({ data: { items: [session], total: 1 } });
+      return Promise.resolve({ data: { items: [shown], total: 1 } });
     }
     if (url.endsWith('/kpis')) {
       return Promise.resolve({ data: kpis });
@@ -240,6 +241,54 @@ describe('PaperTradingSessionPage', () => {
       screen.getByRole('heading', { name: 'Closed positions' }),
     ).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Runs' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['technical_rules', 'Rules with indicators'],
+    ['ranking_rules', 'Rules without indicators'],
+  ])('names the rule version of a %s session and hides the AI parts', async (key, label) => {
+    installGet(() => 'running', KPIS, {
+      ...session,
+      strategy_key: key,
+      model: null,
+      asset_types: 'stocks',
+      rebalance_cadence: 'monthly',
+    });
+
+    renderPage(<PaperTradingSessionPage />);
+
+    expect(await screen.findByText(label)).toBeInTheDocument();
+    expect(await screen.findByText('$102,500.00')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Events' })).toBeInTheDocument();
+    for (const aiPart of [
+      'Prompt version',
+      'Risk guardrails',
+      'Learning feedback',
+      'Company fundamentals',
+      'Price ML',
+      'News sentiment',
+      'Watchlist assets',
+      'Technical indicators',
+      'AI cost',
+      'AI events',
+    ]) {
+      expect(screen.queryByText(aiPart)).not.toBeInTheDocument();
+    }
+    expect(screen.queryByLabelText(/model/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Rebalance now' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Close portfolio' })).toBeInTheDocument();
+  });
+
+  it('keeps the AI settings of an AI-managed session', async () => {
+    installGet(() => 'running', KPIS, { ...session, strategy_key: 'ai_buy_hold' });
+
+    renderPage(<PaperTradingSessionPage />);
+
+    expect(await screen.findByText('AI-managed')).toBeInTheDocument();
+    expect(await screen.findByText('AI cost')).toBeInTheDocument();
+    expect(screen.getByText('Prompt version')).toBeInTheDocument();
+    expect(screen.getByText('Technical indicators')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'AI events' })).toBeInTheDocument();
   });
 
   it("shows the portfolio's own orders panel", async () => {
@@ -591,6 +640,53 @@ describe('PaperTradingSessionPage', () => {
     expect(screen.getByText('Target allocations')).toBeInTheDocument();
     expect(screen.getByText('60.0%')).toBeInTheDocument();
     expect(screen.getByText('40.0%')).toBeInTheDocument();
+  });
+
+  it('shows the finished event, the new holdings and the new orders once a rebalance ends', async () => {
+    let status: AIEventStatus = 'running';
+    installGet(() => status);
+    const byUrl = mockedGet.getMockImplementation();
+    mockedGet.mockImplementation((url: string) => {
+      const hasEnded = status === 'succeeded';
+      if (url.endsWith('/sessions/s1/events')) {
+        return Promise.resolve({ data: { items: [makeEvent(status)], total: 1 } });
+      }
+      if (url.endsWith('/portfolios/p1')) {
+        const portfolio: Portfolio = {
+          id: 'p1',
+          name: 'Aggressive Jolly Wozniak',
+          description: null,
+          stocks: hasEnded ? ['NVDA'] : [],
+          max_allocation_pct: 0.25,
+          source: 'ai_generated',
+          risk_profile: 'balanced',
+          source_run_id: null,
+          created_at: '2026-09-10T00:00:00Z',
+          archived_at: null,
+        };
+        return Promise.resolve({ data: portfolio });
+      }
+      return byUrl?.(url) ?? Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+    mockedPost.mockResolvedValue({
+      data: { event_id: 'evt-1', status: 'queued', started: true },
+    });
+    const countOrderRequests = (): number =>
+      mockedGet.mock.calls.filter(([url]) => url.endsWith('/sessions/s1/orders')).length;
+    const user = userEvent.setup();
+    const { queryClient } = renderPage(<PaperTradingSessionPage />);
+    await user.click(await screen.findByRole('button', { name: 'Rebalance now' }));
+    await screen.findByText(/Rebalance in progress/i);
+    expect(await screen.findByRole('row', { name: /^rebalance running/i })).toBeInTheDocument();
+    expect(await screen.findByText('No holdings.')).toBeInTheDocument();
+    const orderRequestsBeforeEnd = countOrderRequests();
+
+    status = 'succeeded';
+    await queryClient.refetchQueries({ queryKey: aiPortfolioKeys.buildStatus('evt-1') });
+
+    expect(await screen.findByRole('link', { name: 'NVDA' })).toBeInTheDocument();
+    expect(await screen.findByRole('row', { name: /^rebalance succeeded/i })).toBeInTheDocument();
+    expect(countOrderRequests()).toBeGreaterThan(orderRequestsBeforeEnd);
   });
 
   it('shows the frozen rebalance-prompt version', async () => {

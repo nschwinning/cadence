@@ -27,7 +27,7 @@ from sqlalchemy import String, cast, func, select
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from cadence.ai_portfolio import service as ai_portfolio_service
-from cadence.ai_portfolio.constants import EventStatus, EventType
+from cadence.ai_portfolio.constants import RULE_VARIANTS, EventStatus, EventType
 from cadence.ai_portfolio.models import AIPortfolioEvent
 from cadence.assets import service as assets_service
 from cadence.assets.category import AssetCategory
@@ -310,9 +310,10 @@ class SessionPerformance:
     a contribution-aware buy-and-hold of ``contributions`` in the session's own
     benchmark (``None`` when unpriceable), which the client aggregates into the live
     excess-return tile. ``kind`` discriminates an AI-driven paper-trading session
-    (``'ai'``, the default), a manually created strategy bot (``'bot'``) and a bot
-    orchestrator covering its own bots (``'orchestrator'``), so the combined overview
-    can union the row sources while the client badges/routes them.
+    (``'ai'``, the default), one managed by technical rules (``'rules'``), a manually
+    created strategy bot (``'bot'``) and a bot orchestrator covering its own bots
+    (``'orchestrator'``), so the combined overview can union the row sources while the
+    client badges/routes them.
     """
 
     id: uuid.UUID
@@ -326,7 +327,7 @@ class SessionPerformance:
     points: list[SessionValuePoint]
     contributions: list[SessionContribution]
     benchmark_value: float | None
-    kind: Literal["ai", "bot", "orchestrator"] = "ai"
+    kind: Literal["ai", "rules", "bot", "orchestrator"] = "ai"
 
 
 @dataclass(frozen=True)
@@ -346,7 +347,8 @@ class FailingSession:
 
     id: uuid.UUID
     display_name: str
-    model: str
+    #: Empty for a rules-based portfolio, which uses no AI.
+    model: str | None
     model_retired: bool
     error: str | None
     failed_at: datetime
@@ -695,6 +697,7 @@ def _session_performance(
         points=points,
         contributions=contributions,
         benchmark_value=benchmark_value,
+        kind="rules" if session_row.strategy_key in RULE_VARIANTS else "ai",
     )
 
 
@@ -773,7 +776,7 @@ def _automation_summary(
                 model=row.model,
             )
             for row in active_sessions
-            if is_retired_model(row.model)
+            if row.model is not None and is_retired_model(row.model)
         ]
         + _retired_model_orchestrators(session, owner_ids),
         recommender_model_retired=(
@@ -1042,9 +1045,16 @@ def get_dashboard_ai_costs(
     ``0.0``. Succeeds on an empty system, returning an empty list and a ``None``
     total.
     """
-    active_sessions = paper_trading_service.list_sessions(
-        session, status=SessionStatus.ACTIVE, limit=_OVERVIEW_SESSION_LIMIT, owner_ids=owner_ids
-    )
+    active_sessions = [
+        row
+        for row in paper_trading_service.list_sessions(
+            session,
+            status=SessionStatus.ACTIVE,
+            limit=_OVERVIEW_SESSION_LIMIT,
+            owner_ids=owner_ids,
+        )
+        if row.strategy_key not in RULE_VARIANTS
+    ]
     session_ids = [str(row.id) for row in active_sessions]
     cost_map = session_ai_costs_usd(session_ids)
 

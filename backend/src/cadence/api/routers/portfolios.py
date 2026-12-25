@@ -9,13 +9,25 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from cadence.accounts.service import CurrentAccount, OwnerFilter
+from cadence.ai_portfolio.constants import RULE_STRATEGY_KEYS
+from cadence.ai_portfolio.errors import AIPortfolioValidationError
+from cadence.ai_portfolio.params import AIBuildParams
+from cadence.api.keys import KeyResolverDep
 from cadence.api.ownership import ActPortfolio, ReadPortfolio
+from cadence.api.routers.ai_portfolio import Agent, JobRunner, Provider
 from cadence.api.schemas import (
+    AIPortfolioBuildResponse,
     PortfolioCreate,
     PortfolioListResponse,
     PortfolioRead,
+    RulesPortfolioBuildRequest,
 )
+from cadence.assets.category import AssetScope
+from cadence.config import settings
+from cadence.credentials.constants import Provider as KeyProvider
 from cadence.database import get_db
+from cadence.environment import rules_portfolios_offered
+from cadence.paper_trading.constants import RebalanceCadence
 from cadence.portfolios import service
 from cadence.portfolios.errors import (
     PortfolioNotArchivableError,
@@ -50,6 +62,62 @@ def create_portfolio(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
         ) from exc
     return PortfolioRead.model_validate(portfolio)
+
+
+def _require_rules_offered() -> None:
+    if not rules_portfolios_offered():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not Found")
+
+
+@router.post(
+    "/rules",
+    response_model=AIPortfolioBuildResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(_require_rules_offered)],
+)
+def build_rules_portfolio(
+    payload: RulesPortfolioBuildRequest,
+    db: DbSession,
+    agent: Agent,
+    resolver: KeyResolverDep,
+    provider: Provider,
+    job_runner: JobRunner,
+    account: CurrentAccount,
+) -> AIPortfolioBuildResponse:
+    """Queue the build of a rules-based portfolio (404 while this deployment offers none).
+
+    Needs Alpaca keys only. The first purchases follow at the next scheduled rebalance.
+    """
+    params = AIBuildParams(
+        strategy_key=RULE_STRATEGY_KEYS[payload.rule_version],
+        allocated_capital=payload.allocated_capital,
+        risk_profile=None,
+        asset_types=AssetScope.STOCKS.value,
+        benchmark=(
+            settings.DEFAULT_BENCHMARK if payload.benchmark is None else payload.benchmark.value
+        ),
+        model=None,
+        stop_loss_enabled=payload.stop_loss_enabled,
+        stop_loss_pct=payload.stop_loss_pct,
+        churn_control_enabled=payload.churn_control_enabled,
+        churn_min_trade_usd=payload.churn_min_trade_usd,
+        churn_drift_band_pct=payload.churn_drift_band_pct,
+        churn_min_holding_days=payload.churn_min_holding_days,
+        rebalance_cadence=RebalanceCadence.MONTHLY.value,
+        savings_plan=None if payload.savings_plan is None else payload.savings_plan.to_terms(),
+    )
+    keys = resolver.keys(account.user_id)
+    keys.require(KeyProvider.ALPACA)
+    broker = resolver.broker(account.user_id)
+    try:
+        event = job_runner.start_build(
+            db, params, agent, broker, provider, owner_user_id=account.user_id, keys=keys
+        )
+    except AIPortfolioValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    return AIPortfolioBuildResponse(event_id=event.id, status=event.status)
 
 
 @router.get("", response_model=PortfolioListResponse)

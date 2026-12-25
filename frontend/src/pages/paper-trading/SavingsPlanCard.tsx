@@ -14,14 +14,12 @@ import {
   planToDraft,
   type SavingsPlanDraft,
 } from '../../lib/savingsPlan';
+import { isManaged } from '../../lib/portfolioManager';
 import type {
   PaperTradingSession,
   SavingsPlan,
   SavingsPlanPaymentOutcome,
 } from '../../types/api';
-
-/** Strategy key of AI-managed sessions; only they can have a savings plan. */
-const AI_STRATEGY_KEY = 'ai_buy_hold';
 
 const OUTCOME_LABELS: Record<SavingsPlanPaymentOutcome, string> = {
   booked: 'Booked',
@@ -264,7 +262,7 @@ export function SavingsPlanCard({
 }) {
   const create = useCreateSavingsPlan(session.id);
   const [settingUp, setSettingUp] = useState(false);
-  if (session.strategy_key !== AI_STRATEGY_KEY) return null;
+  if (!isManaged(session.strategy_key)) return null;
 
   const closed = session.status === 'stopped' || session.archived_at != null;
   const canEdit = canAct && !closed;

@@ -25,3 +25,7 @@ class SessionNotEligibleError(AIPortfolioError):
 
 class RebalancePromptNotFoundError(AIPortfolioError):
     """No rebalance prompt version exists in the database to run against."""
+
+
+class RulesPricesError(AIPortfolioError):
+    """The portfolio rules cannot decide, because prices are missing."""

@@ -14,6 +14,9 @@ rebalance**.
   trades on Alpaca with a daily rebalance (plus a weekend crypto-only rebalance).
   A build creates an empty shell; the opening allocation runs as the session's
   first rebalance, so every rebalance enhancement applies to it too.
+- **Rules-based portfolios** (experiment; QA only, off by default) — paper portfolios that fixed
+  technical rules manage instead of an AI, with or without indicators. See *Rules-based portfolios*
+  below.
 - **Per-session configuration** — AI model (from a fixed catalog, for comparing
   models), technical indicators, company fundamentals, the price-ML signal, news
   sentiment, stop-loss, risk guardrails, and learning feedback are frozen at build
@@ -93,6 +96,38 @@ outside the repository:
 ```sh
 ./scripts/analyse-dump.py cadence-qa-2026-12-22.dump --out /tmp/qa-report.md
 ```
+
+## Rules-based portfolios
+
+With `RULES_PORTFOLIOS_ENABLED=true`, "New portfolio" asks who manages the portfolio. The choice is
+made once and cannot be changed later:
+
+| Kind | Who decides | When it trades | Needs |
+|---|---|---|---|
+| AI (preselected) | an AI model | on the chosen rebalance cadence | AI and Alpaca keys |
+| Rules with indicators | ranking, trend check and confirmation | once a month | Alpaca keys |
+| Rules without indicators | ranking only | once a month | Alpaca keys |
+
+The rules are the ones described under *Portfolio backtests* below: *with indicators* is the main
+variant, *without indicators* the variant of that name.
+
+- **Timing:** a new portfolio starts in cash and buys at the next scheduled rebalance (09:35 ET on
+  trading days). After that it trades at the first rebalance of each calendar month. "Rebalance now"
+  works at any time while the market is open.
+- **Prices:** split-adjusted SIP closes from Alpaca up to the trading day before. If they cannot be
+  loaded, or fewer than 80% of the eligible stocks can be ranked, the run fails without any order and
+  the portfolio stays due.
+- **Same as for AI portfolios:** churn control, stop-loss, savings plan, benchmark, capital increase,
+  snapshots and closing. The stop-loss was not part of the backtest.
+- **Not available:** crypto, AI signals, risk guardrails, and changing the model or the asset scope.
+  The capital must be at least 5,000 USD.
+- **Run page:** each rebalance shows the full ranking, the indicator values and the reason for every
+  purchase, sale and kept stock.
+- **Switch:** building needs the switch and is never offered with live money. Existing rules-based
+  portfolios stay managed after it is turned off.
+
+This is an experiment. The rules passed 4 of the 6 checks of their backtest in QA, and their lead
+over the market could be chance.
 
 ## Backtests
 
@@ -193,6 +228,7 @@ Configured via the root `.env` (see `.env.example`):
   route agent calls through a LiteLLM proxy; empty disables and calls go direct),
   `LITELLM_DATABASE_URL` (optional — the LiteLLM spend-log database that powers
   the dashboard's per-portfolio AI cost; empty hides the cost figures)
+- Rules-based portfolios: `RULES_PORTFOLIOS_ENABLED` (default `false`; never offered with live money)
 - Backtests: `BACKTESTS_ENABLED` (default `false`), `BACKTEST_MAX_BAR_EVALUATIONS` (default
   60000000; presets × stocks × bars)
 - Daily rebalance trigger: `REBALANCE_CRON_TOKEN` (plus `CRON_TZ` /

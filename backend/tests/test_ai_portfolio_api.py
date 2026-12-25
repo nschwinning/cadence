@@ -952,6 +952,7 @@ def test_list_runs_and_detail(client: TestClient, db_session: Session) -> None:
     assert detail_body["closed_positions"] == []
     # The run detail surfaces the prompt version frozen on its session.
     assert detail_body["rebalance_prompt_version"] == 1
+    assert detail_body["rules_based"] is False
 
     # Filtering by rebalance now yields exactly the opening-allocation run.
     rebalances = client.get(

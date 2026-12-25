@@ -24,7 +24,7 @@ from cadence.ai_portfolio._helpers import (
     _elapsed_ms,
     _order_action,
 )
-from cadence.ai_portfolio.constants import AI_STRATEGY_KEY
+from cadence.ai_portfolio.constants import MANAGED_STRATEGY_KEYS
 from cadence.ai_portfolio.executor import AIPortfolioExecutor, booking_quantity
 from cadence.ai_portfolio.notifications import _notify_safely, _stop_loss_message
 from cadence.assets import service as assets_service
@@ -103,7 +103,7 @@ def scan_stop_losses(
     targets = [
         s
         for s in sessions
-        if s.strategy_key == AI_STRATEGY_KEY
+        if s.strategy_key in MANAGED_STRATEGY_KEYS
         and s.stop_loss_enabled
         and s.stop_loss_pct
     ]

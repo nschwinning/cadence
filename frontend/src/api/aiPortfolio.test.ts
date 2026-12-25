@@ -8,12 +8,15 @@ import {
   aiPortfolioKeys,
   closeSession,
   isTerminalEventStatus,
+  useBuildRulesPortfolio,
   useBuildStatus,
   useCloseSession,
   useRebalanceSession,
 } from './aiPortfolio';
 import { paperTradingKeys } from './paperTrading';
 import { dashboardKeys } from './dashboard';
+import { orderKeys } from './orders';
+import { portfolioKeys } from './portfolios';
 import type { AIEventStatus, AIPortfolioEvent } from '../types/api';
 
 // Mock the shared axios client rather than the network.
@@ -92,6 +95,28 @@ describe('isTerminalEventStatus', () => {
     expect(isTerminalEventStatus('skipped')).toBe(true);
     expect(isTerminalEventStatus('queued')).toBe(false);
     expect(isTerminalEventStatus('running')).toBe(false);
+  });
+});
+
+describe('useBuildRulesPortfolio', () => {
+  it('sends the chosen rules and returns the queued build', async () => {
+    mockedPost.mockResolvedValue({ data: { event_id: 'evt-9', status: 'queued' } });
+    const { result } = renderHook(() => useBuildRulesPortfolio(), {
+      wrapper: wrapper(new QueryClient()),
+    });
+    const request = {
+      rule_version: 'without_indicators',
+      allocated_capital: 10000,
+      benchmark: 'SP500',
+      stop_loss_enabled: false,
+      stop_loss_pct: null,
+      churn_control_enabled: false,
+    } as const;
+
+    result.current.mutate(request);
+
+    await waitFor(() => expect(result.current.data?.event_id).toBe('evt-9'));
+    expect(mockedPost).toHaveBeenCalledWith('/api/v1/portfolios/rules', request);
   });
 });
 
@@ -204,6 +229,8 @@ describe('session mutations refresh every dependent view', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: aiPortfolioKeys.all });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: paperTradingKeys.all });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: dashboardKeys.all });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: portfolioKeys.all });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: orderKeys.all });
   });
 });
 

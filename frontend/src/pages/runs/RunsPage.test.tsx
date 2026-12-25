@@ -73,14 +73,14 @@ describe('RunsPage', () => {
 
     renderPage(<RunsPage />);
 
-    expect(await screen.findByText(/No AI runs yet/)).toBeInTheDocument();
+    expect(await screen.findByText(/No runs yet/)).toBeInTheDocument();
   });
 
   it('passes the event_type filter when a type is selected', async () => {
     mockedGet.mockResolvedValue({ data: { items: [], total: 0 } });
 
     renderPage(<RunsPage />);
-    await screen.findByText(/No AI runs yet/);
+    await screen.findByText(/No runs yet/);
 
     await userEvent.click(screen.getByRole('button', { name: 'Builds' }));
 

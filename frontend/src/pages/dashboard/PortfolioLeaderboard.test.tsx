@@ -38,6 +38,18 @@ describe('PortfolioLeaderboard', () => {
     );
   });
 
+  it('badges AI and rules-based portfolios differently', () => {
+    renderWithRouter(
+      <PortfolioLeaderboard
+        sessions={[high, makeSession({ id: 'rules', label: 'Momentum', kind: 'rules' })]}
+        range="1M"
+      />,
+    );
+    const rowOf = (name: string) => screen.getByRole('link', { name }).closest('tr, li');
+    expect(rowOf('Leader')).toHaveTextContent('AI');
+    expect(rowOf('Momentum')).toHaveTextContent('Rules');
+  });
+
   it('drops a deselected portfolio (fewer rows)', () => {
     const { rerender } = renderWithRouter(
       <PortfolioLeaderboard sessions={[low, high]} range="1M" />,

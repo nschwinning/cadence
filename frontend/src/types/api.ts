@@ -320,7 +320,8 @@ export type PortfolioSource =
   | 'manual'
   | 'legacy_backtest'
   | 'legacy_cycle'
-  | 'ai_managed';
+  | 'ai_managed'
+  | 'rules_based';
 
 /** Coarse risk appetite. Mirrors the backend `RiskProfile` enum. */
 export type RiskProfile = 'conservative' | 'balanced' | 'aggressive';
@@ -402,8 +403,11 @@ export interface PaperTradingSession {
   rebalance_prompt_version: number;
   /** The benchmark id this session is compared against (a catalog id, e.g. `SP500`). */
   benchmark: string;
-  /** The AI model this session's runs execute on (a model-catalog id, frozen at build time). */
-  model: string;
+  /**
+   * The AI model this session's runs execute on (a model-catalog id, frozen at build time);
+   * `null` for a rules-based portfolio.
+   */
+  model: string | null;
   /**
    * The session's current asset scope (mutable). Legacy sessions without a stored
    * scope read as `'both'`. Narrowing this liquidates now-out-of-scope holdings.
@@ -890,6 +894,24 @@ export interface AIPortfolioBuildRequest {
   savings_plan?: SavingsPlanInput;
 }
 
+/** Which rules manage a rules-based portfolio; chosen at creation and fixed afterwards. */
+export type RuleVersion = 'with_indicators' | 'without_indicators';
+
+/** Request body for `POST /api/v1/portfolios/rules`. */
+export interface RulesPortfolioBuildRequest {
+  readonly rule_version: RuleVersion;
+  readonly allocated_capital: number;
+  readonly benchmark: string;
+  readonly stop_loss_enabled: boolean;
+  /** Fraction (0.15 = 15%); `null` while the stop-loss is off. */
+  readonly stop_loss_pct: number | null;
+  readonly churn_control_enabled: boolean;
+  readonly churn_min_trade_usd?: number;
+  readonly churn_drift_band_pct?: number;
+  readonly churn_min_holding_days?: number;
+  readonly savings_plan?: SavingsPlanInput;
+}
+
 export type SavingsPlanFrequency = 'weekly' | 'monthly';
 
 /** A savings plan's terms; exactly one day field matches the frequency. */
@@ -1115,6 +1137,8 @@ export interface AIPortfolioRunDetail {
   closed_positions: ClosedPosition[];
   /** The rebalance-prompt version frozen on the run's session, or null if it has none. */
   rebalance_prompt_version: number | null;
+  /** Whether fixed rules instead of AI manage the portfolio of this run. */
+  rules_based: boolean;
 }
 
 // --------------------------------------------------------------------------- //
@@ -1191,11 +1215,11 @@ export interface DashboardSessionPerformance {
   id: string;
   label: string;
   /**
-   * Which engine runs this session: an AI-managed portfolio (`ai`) or a
-   * deterministic strategy bot (`bot`). Drives the leaderboard/legend badge and
+   * What runs this session: AI (`ai`), technical rules (`rules`), a deterministic
+   * strategy bot (`bot`) or a bot orchestrator. Drives the leaderboard/legend badge and
    * where a row's link points (`/portfolios/:id` vs `/bots/:id`).
    */
-  kind: 'ai' | 'bot' | 'orchestrator';
+  kind: 'ai' | 'rules' | 'bot' | 'orchestrator';
   allocated_capital: number;
   current_value: number;
   pnl: number;
@@ -1238,11 +1262,12 @@ export interface DashboardAutomationSummary {
   recommender_model_retired?: { model: string } | null;
 }
 
-/** An active AI session whose most recent rebalance run failed. */
+/** An active session whose most recent rebalance run failed. */
 export interface DashboardFailingSession {
   id: string;
   display_name: string;
-  model: string;
+  /** `null` for a rules-based portfolio. */
+  model: string | null;
   model_retired: boolean;
   error: string | null;
   failed_at: string; // ISO datetime
@@ -1378,7 +1403,7 @@ export interface DashboardAiCosts {
   total_ai_cost_usd: number | null;
 }
 
-/** Weight overlap between two AI portfolios' current holdings. `overlap` is a 0–1 fraction. */
+/** Weight overlap between two portfolios' current holdings. `overlap` is a 0–1 fraction. */
 export interface DashboardOverlapPair {
   a_id: string;
   a_label: string;
@@ -1389,14 +1414,14 @@ export interface DashboardOverlapPair {
   shared_tickers: string[];
 }
 
-/** A ticker held by at least two AI portfolios. */
+/** A ticker held by at least two portfolios. */
 export interface DashboardCommonHolding {
   ticker: string;
   holder_count: number;
   combined_market_value: number;
 }
 
-/** Holdings overlap across the active AI portfolios (current holdings, range-independent). */
+/** Holdings overlap across the active portfolios (current holdings, range-independent). */
 export interface DashboardHoldingsOverlap {
   portfolio_count: number;
   invested_portfolio_count: number;
@@ -1544,6 +1569,8 @@ export interface EnvironmentStatus {
   reason: string | null;
   /** Whether this deployment offers backtests (`BACKTESTS_ENABLED`). */
   backtests_enabled: boolean;
+  /** Whether rules-based portfolios can be created here (`RULES_PORTFOLIOS_ENABLED`, never live). */
+  rules_portfolios_offered: boolean;
 }
 
 // --- Strategy bots ----------------------------------------------------------

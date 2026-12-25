@@ -13,7 +13,8 @@ class PortfolioSource(StrEnum):
     """How a portfolio came to exist.
 
     ``LEGACY_*`` sources predate the current flows and are excluded from the
-    default listing; ``AI_MANAGED`` portfolios are driven by the AI rebalancer.
+    default listing; ``AI_MANAGED`` portfolios are driven by the AI rebalancer,
+    ``RULES_BASED`` ones by the fixed portfolio rules.
     """
 
     RECOMMENDED = "recommended"
@@ -21,6 +22,7 @@ class PortfolioSource(StrEnum):
     LEGACY_BACKTEST = "legacy_backtest"
     LEGACY_CYCLE = "legacy_cycle"
     AI_MANAGED = "ai_managed"
+    RULES_BASED = "rules_based"
 
 
 class RiskProfile(StrEnum):

@@ -372,6 +372,7 @@ def test_alpaca_change_blocked_by_open_positions_and_orchestrators(db_session: S
         strategy_key="ai_buy_hold",
         rebalance_prompt_version=1,
         crypto_rebalance_prompt_version=1,
+        model="gpt-5-mini",
         status="stopped",
     )
     db_session.add(session)

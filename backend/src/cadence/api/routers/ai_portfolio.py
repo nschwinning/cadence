@@ -24,7 +24,8 @@ from cadence.ai_portfolio.background import (
     default_job_runner,
 )
 from cadence.ai_portfolio.constants import (
-    AI_STRATEGY_KEY,
+    MANAGED_STRATEGY_KEYS,
+    RULE_VARIANTS,
     EventStatus,
     EventType,
 )
@@ -33,6 +34,7 @@ from cadence.ai_portfolio.errors import (
     EventNotFoundError,
     SessionNotEligibleError,
 )
+from cadence.ai_portfolio.models import AIPortfolioEvent
 from cadence.ai_portfolio.service import AIBuildParams
 from cadence.api.cron_auth import require_valid_cron_token
 from cadence.api.keys import (
@@ -156,7 +158,7 @@ def build_ai_portfolio_endpoint(
     )
     # Refuse before anything is written when the caller lacks the keys the build needs.
     keys = resolver.keys(account.user_id)
-    keys.require(KeyProvider.ALPACA, provider_for_model(params.model))
+    keys.require(KeyProvider.ALPACA, *_ai_providers(params.model))
     broker = resolver.broker(account.user_id)
     try:
         event = job_runner.start_build(
@@ -216,7 +218,7 @@ def rebalance_session(
     owner = session_owner_id(db, session_id)
     keys = resolver.keys(owner)
     model = paper_service.get_session(db, session_id).model
-    keys.require(KeyProvider.ALPACA, provider_for_model(model))
+    keys.require(KeyProvider.ALPACA, *_ai_providers(model))
     event, started = job_runner.start_rebalance(
         db, session_id, agent, resolver.broker(owner), provider, keys=keys
     )
@@ -251,14 +253,7 @@ def close_session_endpoint(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
 
-    trades = paper_service.get_trades_by_event(db, event.id)
-    closed = paper_service.get_closed_positions_by_event(db, event.id)
-    return AIPortfolioRunDetail(
-        event=AIPortfolioEventRead.model_validate(event),
-        trades=[PaperTradeRead.model_validate(t) for t in trades],
-        closed_positions=[ClosedPositionRead.model_validate(c) for c in closed],
-        rebalance_prompt_version=_resolve_prompt_version(db, event.session_id),
-    )
+    return _run_detail(db, event)
 
 
 @router.get(
@@ -283,6 +278,11 @@ def close_readiness_endpoint(
     return CloseReadinessRead.model_validate(readiness)
 
 
+def _ai_providers(model: str | None) -> list[KeyProvider]:
+    """The AI provider whose key ``model`` needs; none for a rules-based portfolio."""
+    return [] if model is None else [provider_for_model(model)]
+
+
 def _session_clients(
     db: Session, jobs: OwnerJobs, session_row: PaperTradingSession
 ) -> OwnerClients | None:
@@ -291,9 +291,9 @@ def _session_clients(
     clients = jobs.clients(owner)
     if clients is None:
         return None
-    needed = provider_for_model(session_row.model)
-    if not clients.keys.has(needed):
-        jobs.skip(owner, str(MissingKeysError([needed])))
+    missing = [p for p in _ai_providers(session_row.model) if not clients.keys.has(p)]
+    if missing:
+        jobs.skip(owner, str(MissingKeysError(missing)))
         return None
     return clients
 
@@ -347,7 +347,7 @@ def rebalance_daily(
         s
         for s in sessions
         if s.schedule_mode in REBALANCING_SCHEDULE_MODES
-        and s.strategy_key == AI_STRATEGY_KEY
+        and s.strategy_key in MANAGED_STRATEGY_KEYS
     ]
 
     triggered: list[uuid.UUID] = []
@@ -438,7 +438,7 @@ def rebalance_crypto_daily(
         s
         for s in sessions
         if s.schedule_mode == ScheduleMode.DAILY_REBALANCING.value
-        and s.strategy_key == AI_STRATEGY_KEY
+        and s.strategy_key in MANAGED_STRATEGY_KEYS
     ]
 
     triggered: list[uuid.UUID] = []
@@ -738,33 +738,37 @@ def get_ai_run_detail(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
         ) from exc
 
-    trades = paper_service.get_trades_by_event(db, event_id)
-    closed = paper_service.get_closed_positions_by_event(db, event_id)
+    return _run_detail(db, event)
+
+
+def _run_detail(db: Session, event: AIPortfolioEvent) -> AIPortfolioRunDetail:
+    """The event with its trades and closed positions, and who decided them."""
+    session_row = (
+        None if event.session_id is None else db.get(PaperTradingSession, event.session_id)
+    )
+    rules_based = (
+        AIBuildParams.from_payload(event.request_payload or {}).strategy_key
+        if session_row is None
+        else session_row.strategy_key
+    ) in RULE_VARIANTS
+    trades = paper_service.get_trades_by_event(db, event.id)
+    closed = paper_service.get_closed_positions_by_event(db, event.id)
     return AIPortfolioRunDetail(
         event=AIPortfolioEventRead.model_validate(event),
         trades=[PaperTradeRead.model_validate(t) for t in trades],
         closed_positions=[ClosedPositionRead.model_validate(c) for c in closed],
-        rebalance_prompt_version=_resolve_prompt_version(db, event.session_id),
+        rebalance_prompt_version=(
+            None if session_row is None or rules_based else session_row.rebalance_prompt_version
+        ),
+        rules_based=rules_based,
     )
 
 
-def _resolve_prompt_version(
-    db: Session, session_id: uuid.UUID | None
-) -> int | None:
-    """The rebalance-prompt version frozen on the run's session, or None if it has none."""
-    if session_id is None:
-        return None
-    try:
-        return paper_service.get_session(db, session_id).rebalance_prompt_version
-    except SessionNotFoundError:
-        return None
-
-
 def _require_eligible_session(db: Session, session_id: uuid.UUID) -> None:
-    """Raise if the session is missing or not an active AI-managed session."""
+    """Raise if the session is missing or not an active managed session."""
     session_row: PaperTradingSession = paper_service.get_session(db, session_id)
-    if session_row.strategy_key != AI_STRATEGY_KEY:
-        raise SessionNotEligibleError("only AI-managed sessions can be rebalanced")
+    if session_row.strategy_key not in MANAGED_STRATEGY_KEYS:
+        raise SessionNotEligibleError("only AI-managed and rules-based portfolios can be rebalanced")
     if session_row.status != SessionStatus.ACTIVE.value:
         raise SessionNotEligibleError(
             f"session is {session_row.status}, not active"

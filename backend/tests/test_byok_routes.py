@@ -207,6 +207,7 @@ def bob_data(
         strategy_key="ai_buy_hold",
         rebalance_prompt_version=1,
         crypto_rebalance_prompt_version=1,
+        model="gpt-5-mini",
         status="active",
         schedule_mode="DAILY_REBALANCING",
     )

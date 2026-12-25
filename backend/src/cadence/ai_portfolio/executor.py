@@ -625,6 +625,7 @@ class AIPortfolioExecutor:
         cash_fraction: float = 0.0,
         churn: ChurnControl | None = None,
         opened_at: dict[str, datetime] | None = None,
+        redeploy_unfilled: bool = True,
     ) -> list[TradeResult]:
         """Trade toward the AI's target weights, delta by delta.
 
@@ -686,6 +687,9 @@ class AIPortfolioExecutor:
         after sizing — see :meth:`_apply_churn_control`; held orders are recorded on
         :attr:`churn_holds`, not returned as results. ``opened_at`` maps a held
         ticker to when its position was opened, for the minimum holding period.
+
+        With ``redeploy_unfilled=False`` the weight of a target that cannot be priced
+        or is too small to trade stays cash instead of going to the other targets.
         """
         self.skipped_noop = False
         self.churn_holds = []
@@ -845,9 +849,17 @@ class AIPortfolioExecutor:
             )
             for t in priced
         }
-        final_weight, too_small = self._redeploy_target_weights(
-            priced_target_weights, min_notionals, net_base, deployable_ceiling
-        )
+        if redeploy_unfilled:
+            final_weight, too_small = self._redeploy_target_weights(
+                priced_target_weights, min_notionals, net_base, deployable_ceiling
+            )
+        else:
+            final_weight = priced_target_weights
+            too_small = {
+                t
+                for t, weight in final_weight.items()
+                if net_base * weight < min_notionals[t]
+            }
 
         # Guardrails clamp the *redeployed* vector so redeployment never breaches a
         # cap; weight that cannot be placed without breaching one stays cash.

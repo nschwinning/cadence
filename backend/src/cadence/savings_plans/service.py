@@ -11,7 +11,7 @@ from sqlalchemy import ColumnElement, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from cadence.ai_portfolio.constants import AI_STRATEGY_KEY
+from cadence.ai_portfolio.constants import MANAGED_STRATEGY_KEYS
 from cadence.broker.base import Broker
 from cadence.broker_account.service import free_capital
 from cadence.notify.base import Notifier
@@ -49,8 +49,8 @@ class BookingResult:
 
 
 def _ensure_plannable(row: PaperTradingSession) -> None:
-    if row.strategy_key != AI_STRATEGY_KEY:
-        raise SavingsPlanNotAllowedError("savings plans are only available for AI portfolios")
+    if row.strategy_key not in MANAGED_STRATEGY_KEYS:
+        raise SavingsPlanNotAllowedError("savings plans are only available for AI-managed and rules-based portfolios")
     if row.status == SessionStatus.STOPPED.value:
         raise SavingsPlanNotAllowedError("the portfolio is stopped")
     if row.archived_at is not None:

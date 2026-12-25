@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from cadence.ai_portfolio.constants import AI_STRATEGY_KEY
+from cadence.ai_portfolio.constants import MANAGED_STRATEGY_KEYS
 from cadence.ai_portfolio.events import session_holds_crypto
 from cadence.ai_portfolio.models import AIPortfolioEvent
 from cadence.ai_portfolio.notifications import (
@@ -100,7 +100,7 @@ def snapshot_all_sessions(
     """Record an end-of-day value snapshot for every active AI session and report.
 
     Fans out over active sessions, keeps only AI-managed ones
-    (``strategy_key == AI_STRATEGY_KEY``), and upserts one snapshot per session for
+    (``strategy_key in MANAGED_STRATEGY_KEYS``), and upserts one snapshot per session for
     ``as_of`` (today in the market-close timezone when omitted). Sends **one push
     per session** (titled by its portfolio name) carrying that session's value and
     day P&L, headline KPIs (total return, realized/unrealized P&L, fees, Sharpe),
@@ -127,7 +127,7 @@ def snapshot_all_sessions(
     sessions = paper_service.list_sessions(
         session, status=SessionStatus.ACTIVE, limit=500, owner_ids=owner_ids
     )
-    targets = [s for s in sessions if s.strategy_key == AI_STRATEGY_KEY]
+    targets = [s for s in sessions if s.strategy_key in MANAGED_STRATEGY_KEYS]
 
     snapshotted: list[uuid.UUID] = []
     for session_row in targets:
@@ -335,7 +335,7 @@ def assemble_daily_run_snapshots(
     sessions = paper_service.list_sessions(
         session, status=SessionStatus.ACTIVE, limit=500
     )
-    targets = [s for s in sessions if s.strategy_key == AI_STRATEGY_KEY]
+    targets = [s for s in sessions if s.strategy_key in MANAGED_STRATEGY_KEYS]
 
     recorded: list[uuid.UUID] = []
     for session_row in targets:

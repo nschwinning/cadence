@@ -8,7 +8,10 @@ session as AI-managed so the rebalance flows can find and validate it.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from enum import StrEnum
+
+from cadence.portfolio_rules.rules import RuleVariant
 
 
 class EventType(StrEnum):
@@ -60,6 +63,29 @@ TERMINAL_STATUSES = frozenset(
 
 #: Strategy key identifying an AI-managed buy-and-hold paper-trading session.
 AI_STRATEGY_KEY = "ai_buy_hold"
+
+
+class RuleVersion(StrEnum):
+    """Which fixed rules a user chooses for a rules-based portfolio."""
+
+    WITH_INDICATORS = "with_indicators"
+    WITHOUT_INDICATORS = "without_indicators"
+
+
+#: Strategy key a rules-based session gets for each rule version.
+RULE_STRATEGY_KEYS: Mapping[RuleVersion, str] = {
+    RuleVersion.WITH_INDICATORS: "technical_rules",
+    RuleVersion.WITHOUT_INDICATORS: "ranking_rules",
+}
+
+#: Strategy keys of portfolios managed by the fixed rules, with their rule variant.
+RULE_VARIANTS: Mapping[str, RuleVariant] = {
+    RULE_STRATEGY_KEYS[RuleVersion.WITH_INDICATORS]: RuleVariant.MAIN,
+    RULE_STRATEGY_KEYS[RuleVersion.WITHOUT_INDICATORS]: RuleVariant.WITHOUT_INDICATORS,
+}
+
+#: Portfolios that Cadence values, protects, rebalances and closes, whoever decides.
+MANAGED_STRATEGY_KEYS = frozenset({AI_STRATEGY_KEY, *RULE_VARIANTS})
 
 #: First rebalance-prompt version that drives the technical-indicator trend
 #: strategy (seeded by the v3 migration). A session whose frozen prompt version is

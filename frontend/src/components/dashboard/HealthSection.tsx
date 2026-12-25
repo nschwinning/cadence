@@ -243,8 +243,8 @@ export function HealthSection({
                 <li key={s.id}>
                   <Link to={`/paper-trading/${s.id}`} className="font-medium underline">
                     {s.display_name}
-                  </Link>{' '}
-                  — {s.model}
+                  </Link>
+                  {s.model !== null && ` — ${s.model}`}
                   {s.model_retired ? ' (retired)' : ''}
                   {s.error && <span className="block text-xs">{s.error}</span>}
                 </li>

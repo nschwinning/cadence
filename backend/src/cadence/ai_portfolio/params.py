@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from cadence.ai_portfolio.constants import AI_STRATEGY_KEY
 from cadence.assets.category import AssetScope
 from cadence.config import settings
 from cadence.paper_trading.constants import RebalanceCadence
@@ -22,13 +23,16 @@ class AIBuildParams:
 
     The build allocates over the entire current asset universe (with bounded
     discovery), so no ticker list or per-asset/position caps are accepted.
+    ``strategy_key`` says who manages the portfolio; a rules-based one has no model
+    and no risk profile.
     """
 
+    strategy_key: str = AI_STRATEGY_KEY
     allocated_capital: float = 10000.0
-    risk_profile: str = "balanced"
+    risk_profile: str | None = "balanced"
     asset_types: str = AssetScope.BOTH.value
     benchmark: str = settings.DEFAULT_BENCHMARK
-    model: str = settings.AI_PORTFOLIO_MODEL
+    model: str | None = settings.AI_PORTFOLIO_MODEL
     use_technical_indicators: bool = False
     stop_loss_enabled: bool = False
     stop_loss_pct: float | None = None
@@ -52,6 +56,7 @@ class AIBuildParams:
 
     def to_payload(self) -> dict[str, Any]:
         return {
+            "strategy_key": self.strategy_key,
             "allocated_capital": self.allocated_capital,
             "risk_profile": self.risk_profile,
             "asset_types": self.asset_types,
@@ -90,12 +95,16 @@ class AIBuildParams:
         max_inv = payload.get("max_invested_pct")
         learn_window = payload.get("learning_feedback_window")
         plan = payload.get("savings_plan")
+        risk_profile = payload.get("risk_profile", "balanced")
+        model = payload.get("model", settings.AI_PORTFOLIO_MODEL)
         return cls(
+            # Requests stored before rules-based portfolios existed name no key.
+            strategy_key=str(payload.get("strategy_key", AI_STRATEGY_KEY)),
             allocated_capital=float(payload.get("allocated_capital", 10000.0)),
-            risk_profile=str(payload.get("risk_profile", "balanced")),
+            risk_profile=None if risk_profile is None else str(risk_profile),
             asset_types=str(payload.get("asset_types", AssetScope.BOTH.value)),
             benchmark=str(payload.get("benchmark", settings.DEFAULT_BENCHMARK)),
-            model=str(payload.get("model", settings.AI_PORTFOLIO_MODEL)),
+            model=None if model is None else str(model),
             use_technical_indicators=bool(
                 payload.get("use_technical_indicators", False)
             ),

@@ -28,7 +28,7 @@ import { DiscrepancyDetails } from './DiscrepancyDetails';
 import { OrdersLogCard } from './OrdersLogCard';
 
 const KIND_LABELS: Record<AccountCashContributorKind, string> = {
-  portfolio: 'AI portfolio',
+  portfolio: 'Portfolio',
   bot: 'Bot',
   orchestrator: 'Orchestrator (free capital)',
   returning_bot: 'Stopped bot (cash returning)',
@@ -496,7 +496,7 @@ const CONFIRM_COPY: Record<
   writeoff: {
     title: 'Write off crypto fee differences?',
     intro: 'This lowers Cadence’s recorded quantities to what the account holds for:',
-    note: 'No order is sent. The difference is the fee the broker took in the coin; it is removed from the AI portfolios holding it, in proportion to their share.',
+    note: 'No order is sent. The difference is the fee the broker took in the coin; it is removed from the portfolios holding it, in proportion to their share.',
     button: 'Write off',
   },
 };

@@ -4,23 +4,32 @@
 
 ### Requirement: Choosing who manages a new portfolio
 
-The "New portfolio" control on the Portfolios page SHALL open a dialog that first asks whether
-technical rules or AI manage the portfolio, with technical rules preselected. It SHALL explain both in
-one or two sentences and SHALL state that the choice cannot be changed later.
+While the deployment offers rules-based portfolios, the "New portfolio" control on the Portfolios page
+SHALL open a dialog that first asks whether AI or technical rules manage the portfolio, with AI
+preselected. It SHALL explain both in one or two sentences, SHALL mark technical rules as an
+experiment that did not pass all checks of its backtest, and SHALL state that the choice cannot be
+changed later. Otherwise the dialog SHALL show the AI build form without a choice.
 
 #### Scenario: Default choice
 
 - **WHEN** a user opens the dialog
-- **THEN** technical rules SHALL be selected and the form for a rules-based portfolio SHALL be shown
+- **THEN** AI SHALL be selected and the existing AI build form SHALL be shown
 
-#### Scenario: Choosing AI
+#### Scenario: Choosing technical rules
 
-- **WHEN** a user chooses AI
-- **THEN** the existing AI build form SHALL be shown
+- **WHEN** a user chooses technical rules
+- **THEN** the note about the experiment and the form for a rules-based portfolio SHALL be shown
+
+#### Scenario: Not offered
+
+- **WHEN** the deployment does not offer rules-based portfolios and a user opens the dialog
+- **THEN** the AI build form SHALL be shown and technical rules SHALL NOT be mentioned
 
 ### Requirement: Rules-based portfolio form
 
-The form for a rules-based portfolio SHALL offer only the capital, the benchmark, the stop-loss,
+The form for a rules-based portfolio SHALL let the user choose between the rules with indicators
+(preselected) and without, and SHALL explain the difference and state that it cannot be changed later.
+Besides this it SHALL offer only the capital, the benchmark, the stop-loss,
 churn control and the savings plan, with the same defaults as the AI build form. It SHALL state that
 the portfolio holds stocks only and trades monthly. It SHALL say that the stop-loss was not part of
 the backtest.
@@ -28,12 +37,17 @@ the backtest.
 #### Scenario: Reading the rules
 
 - **WHEN** a user opens the form
-- **THEN** it SHALL state in plain words when the rules buy, keep and sell a stock and when money stays in cash
+- **THEN** it SHALL state in plain words when the chosen rule version buys, keeps and sells a stock and when money stays in cash
+
+#### Scenario: Choosing the rules without indicators
+
+- **WHEN** a user chooses the rules without indicators and submits the form
+- **THEN** the UI SHALL request a portfolio with that rule version
 
 #### Scenario: Build with defaults
 
 - **WHEN** a user submits the form without changes
-- **THEN** the UI SHALL request a rules-based portfolio with 10,000 USD, the S&P 500 benchmark, no stop-loss and churn control on
+- **THEN** the UI SHALL request a rules-based portfolio with indicators, 10,000 USD, the S&P 500 benchmark, no stop-loss and churn control on
 
 #### Scenario: Capital below the minimum
 
@@ -42,14 +56,15 @@ the backtest.
 
 ### Requirement: Rules-based portfolios in lists and details
 
-Portfolio lists and the detail view SHALL state whether technical rules or AI manage a portfolio. For
+Portfolio lists and the detail view SHALL state whether AI, rules with indicators or rules without
+indicators manage a portfolio. For
 a rules-based portfolio the detail view SHALL hide everything that only concerns AI: signals, risk
 profile, learning feedback and prompt version. Its run page SHALL show the ranking and the reason for each
 decision in place of the AI's reasoning.
 
 #### Scenario: Telling portfolios apart
 
-- **WHEN** a user has one rules-based and one AI portfolio and opens the list
+- **WHEN** a user has one portfolio of each rule version and one AI portfolio and opens the list
 - **THEN** each SHALL be labelled with what manages it
 
 #### Scenario: Reading a run
@@ -61,11 +76,11 @@ decision in place of the AI's reasoning.
 
 ### Requirement: AI build form asset scope and default capital
 
-The AI portfolio build form SHALL be opened by choosing AI in the portfolio creation dialog of the Portfolios page (see "Choosing who manages a new portfolio") and presented in that modal dialog rather than rendered inline on the page, so the page is not cluttered by the form when the user is not building a portfolio; the modal SHALL be dismissible via an explicit close control, a click on the backdrop, and the Escape key. The build form SHALL NOT offer a choice to disable rebalancing entirely — every AI portfolio is enrolled in rebalancing automatically — but SHALL present the **rebalance cadence** as a radio group of exactly three options — daily, weekly, and monthly — from which the user MUST select exactly one before the form can be submitted; the form SHALL NOT pre-select a cadence on the user's behalf, and SHALL prevent submission until a cadence is chosen, then SHALL send the chosen cadence with the build request so the resulting session is rebalanced at that cadence. The AI portfolio build form SHALL let the user choose the portfolio's asset scope — stocks only, crypto only, or both — defaulting to both, and SHALL let the user choose the session's benchmark from the fixed benchmark catalog, defaulting to S&P 500. The form SHALL also let the user choose the session's **AI model** from the fixed model catalog, defaulting to the configured default model. The form SHALL also let the user opt the portfolio into the **technical-indicator trend strategy** via a toggle that defaults to **off**. The form SHALL also let the user opt the portfolio into **company fundamentals** via a toggle that defaults to **off**, which when enabled supplies the session's rebalance agent with per-ticker company financials. The form SHALL also let the user opt the portfolio into the **price-ML signal** via a toggle that defaults to **off**, which when enabled supplies the session's rebalance agent with a per-ticker learned price-direction estimate. The form SHALL also let the user opt the portfolio into **news sentiment** via a toggle that defaults to **off**, which when enabled supplies the session's rebalance agent with per-ticker recent-news tone. The form SHALL also let the user opt the portfolio into **including watchlist assets** via a toggle that defaults to **off**, which when enabled adds the user's watchlist-membership assets to the candidate universe the session's AI picks from. The form SHALL also let the user opt the portfolio into an **automatic hard stop-loss** via a toggle that defaults to **off**, and SHALL let the user set the **stop-loss threshold percentage** (defaulting to the configured default) that applies when the stop-loss is enabled; the threshold control MAY be hidden or disabled while the stop-loss toggle is off. The form SHALL also let the user opt the portfolio into **portfolio risk guardrails** via a toggle that defaults to **off**, and SHALL let the user set the guardrail parameters that apply when the guardrails are enabled — the **maximum percentage per asset**, the **maximum percentage per asset class**, the **minimum number of positions**, and the **maximum invested percentage** (cash buffer) — each defaulting to its configured default; the guardrail parameter controls MAY be hidden or disabled while the guardrail toggle is off. The form SHALL also let the user opt the portfolio into **learning feedback** via a toggle that defaults to **off**, which when enabled informs the session's rebalance agent of its own recent prior-run outcomes, and SHALL let the user set the **learning window** (number of recent days, defaulting to the configured default) that applies when learning feedback is enabled; the window control MAY be hidden or disabled while the learning-feedback toggle is off. The form's allocated-capital input SHALL default to the configured default amount (10,000). The chosen asset scope SHALL be sent with the build request so the resulting portfolio is restricted to the selected asset types, the chosen benchmark SHALL be sent with the build request so the session is compared against it, the chosen model SHALL be sent with the build request so the session's AI runs execute on it, the technical-indicator opt-in SHALL be sent with the build request so the resulting session applies (or omits) the trend strategy accordingly, the company-fundamentals opt-in SHALL be sent with the build request so the resulting session enables (or omits) the fundamentals block accordingly, the price-ML opt-in SHALL be sent with the build request so the resulting session enables (or omits) the price-ML block accordingly, the news-sentiment opt-in SHALL be sent with the build request so the resulting session enables (or omits) the sentiment block accordingly, the watchlist-inclusion opt-in SHALL be sent with the build request so the resulting session includes (or omits) watchlist assets in its candidate universe accordingly, the stop-loss opt-in and (when enabled) threshold SHALL be sent with the build request so the resulting session applies (or omits) the automatic stop-loss accordingly, and the risk-guardrail opt-in and (when enabled) its parameters SHALL be sent with the build request so the resulting session applies (or omits) the guardrails accordingly, and the learning-feedback opt-in and (when enabled) its window SHALL be sent with the build request so the resulting session enables (or omits) learning feedback accordingly.
+The AI portfolio build form SHALL be shown in the portfolio creation dialog of the Portfolios page while AI is selected or no choice is offered (see "Choosing who manages a new portfolio") and presented in that modal dialog rather than rendered inline on the page, so the page is not cluttered by the form when the user is not building a portfolio; the modal SHALL be dismissible via an explicit close control, a click on the backdrop, and the Escape key. The build form SHALL NOT offer a choice to disable rebalancing entirely — every AI portfolio is enrolled in rebalancing automatically — but SHALL present the **rebalance cadence** as a radio group of exactly three options — daily, weekly, and monthly — from which the user MUST select exactly one before the form can be submitted; the form SHALL NOT pre-select a cadence on the user's behalf, and SHALL prevent submission until a cadence is chosen, then SHALL send the chosen cadence with the build request so the resulting session is rebalanced at that cadence. The AI portfolio build form SHALL let the user choose the portfolio's asset scope — stocks only, crypto only, or both — defaulting to both, and SHALL let the user choose the session's benchmark from the fixed benchmark catalog, defaulting to S&P 500. The form SHALL also let the user choose the session's **AI model** from the fixed model catalog, defaulting to the configured default model. The form SHALL also let the user opt the portfolio into the **technical-indicator trend strategy** via a toggle that defaults to **off**. The form SHALL also let the user opt the portfolio into **company fundamentals** via a toggle that defaults to **off**, which when enabled supplies the session's rebalance agent with per-ticker company financials. The form SHALL also let the user opt the portfolio into the **price-ML signal** via a toggle that defaults to **off**, which when enabled supplies the session's rebalance agent with a per-ticker learned price-direction estimate. The form SHALL also let the user opt the portfolio into **news sentiment** via a toggle that defaults to **off**, which when enabled supplies the session's rebalance agent with per-ticker recent-news tone. The form SHALL also let the user opt the portfolio into **including watchlist assets** via a toggle that defaults to **off**, which when enabled adds the user's watchlist-membership assets to the candidate universe the session's AI picks from. The form SHALL also let the user opt the portfolio into an **automatic hard stop-loss** via a toggle that defaults to **off**, and SHALL let the user set the **stop-loss threshold percentage** (defaulting to the configured default) that applies when the stop-loss is enabled; the threshold control MAY be hidden or disabled while the stop-loss toggle is off. The form SHALL also let the user opt the portfolio into **portfolio risk guardrails** via a toggle that defaults to **off**, and SHALL let the user set the guardrail parameters that apply when the guardrails are enabled — the **maximum percentage per asset**, the **maximum percentage per asset class**, the **minimum number of positions**, and the **maximum invested percentage** (cash buffer) — each defaulting to its configured default; the guardrail parameter controls MAY be hidden or disabled while the guardrail toggle is off. The form SHALL also let the user opt the portfolio into **learning feedback** via a toggle that defaults to **off**, which when enabled informs the session's rebalance agent of its own recent prior-run outcomes, and SHALL let the user set the **learning window** (number of recent days, defaulting to the configured default) that applies when learning feedback is enabled; the window control MAY be hidden or disabled while the learning-feedback toggle is off. The form's allocated-capital input SHALL default to the configured default amount (10,000). The chosen asset scope SHALL be sent with the build request so the resulting portfolio is restricted to the selected asset types, the chosen benchmark SHALL be sent with the build request so the session is compared against it, the chosen model SHALL be sent with the build request so the session's AI runs execute on it, the technical-indicator opt-in SHALL be sent with the build request so the resulting session applies (or omits) the trend strategy accordingly, the company-fundamentals opt-in SHALL be sent with the build request so the resulting session enables (or omits) the fundamentals block accordingly, the price-ML opt-in SHALL be sent with the build request so the resulting session enables (or omits) the price-ML block accordingly, the news-sentiment opt-in SHALL be sent with the build request so the resulting session enables (or omits) the sentiment block accordingly, the watchlist-inclusion opt-in SHALL be sent with the build request so the resulting session includes (or omits) watchlist assets in its candidate universe accordingly, the stop-loss opt-in and (when enabled) threshold SHALL be sent with the build request so the resulting session applies (or omits) the automatic stop-loss accordingly, and the risk-guardrail opt-in and (when enabled) its parameters SHALL be sent with the build request so the resulting session applies (or omits) the guardrails accordingly, and the learning-feedback opt-in and (when enabled) its window SHALL be sent with the build request so the resulting session enables (or omits) learning feedback accordingly.
 
 #### Scenario: Opening the build form opens a modal
 
-- **WHEN** a user activates the "New portfolio" control on the Portfolios page and chooses AI
+- **WHEN** a user activates the "New portfolio" control on the Portfolios page
 - **THEN** the build form SHALL be presented in a modal dialog overlaying the page rather than inline
 
 #### Scenario: Dismissing the build modal

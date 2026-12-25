@@ -7,8 +7,9 @@ import {
 import { DEFAULT_PORTFOLIOS_PARAMS, usePortfolios } from '../../api/portfolios';
 import type { PaperTradingSession, Portfolio } from '../../types/api';
 import { formatAge, formatCurrency } from '../../lib/format';
+import { managerLabel } from '../../lib/portfolioManager';
 import { SessionComparisonChart } from './SessionComparisonChart';
-import { BuildAIPortfolioCard } from '../portfolios/BuildAIPortfolioCard';
+import { NewPortfolioForm } from '../portfolios/NewPortfolioForm';
 import { Modal } from '../../components/Modal';
 import { RequireRole } from '../../auth/RequireRole';
 import { AllUsersToggle, ownerLabel } from '../../components/AllUsersToggle';
@@ -85,7 +86,7 @@ function SessionRow({
           to={`/portfolios/${session.id}`}
           className="text-emerald-700 hover:text-emerald-800 hover:underline focus:outline-none focus:ring-1 focus:ring-emerald-500"
         >
-          {session.portfolio_name || session.strategy_key}
+          {session.portfolio_name || managerLabel(session.strategy_key)}
         </Link>
         {isArchived && (
           <span className="ml-2 inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500">
@@ -93,7 +94,7 @@ function SessionRow({
           </span>
         )}
         <span className="mt-0.5 block text-xs font-normal text-slate-500">
-          {session.strategy_key}
+          {managerLabel(session.strategy_key)}
         </span>
       </td>
       <td className="px-4 py-3">
@@ -182,7 +183,7 @@ export function PaperTradingPage() {
             onClick={() => setBuildOpen(true)}
             className="rounded bg-emerald-500 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-1"
           >
-            Build an AI portfolio
+            New portfolio
           </button>
         </RequireRole>
       </div>
@@ -190,9 +191,9 @@ export function PaperTradingPage() {
       <Modal
         open={buildOpen}
         onClose={() => setBuildOpen(false)}
-        title="Build an AI portfolio"
+        title="New portfolio"
       >
-        <BuildAIPortfolioCard />
+        <NewPortfolioForm />
       </Modal>
 
       <SessionComparisonChart />
@@ -235,7 +236,7 @@ export function PaperTradingPage() {
 
         {!isPending && !isError && sessions.length === 0 && (
           <p className="p-6 text-slate-500">
-            No portfolios yet. Use “Build an AI portfolio” to get started.
+            No portfolios yet. Use “New portfolio” to get started.
           </p>
         )}
 

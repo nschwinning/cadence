@@ -57,7 +57,7 @@
 - [x] 6.2 In a local stack with stub data, start, follow, cancel, open and download a portfolio run in
   the browser and open an existing bot run. Verify: all steps work; the containers started for this
   are removed.
-- [ ] 6.3 In QA (by the user), run one portfolio backtest with default settings. Verify: the six checks,
+- [x] 6.3 In QA (by the user), run one portfolio backtest with default settings. Verify: the six checks,
   the main figures, the effect of the indicators and the run time are recorded in `design.md` of `add-rules-based-portfolios`.
 
 ## Workflow follow-up

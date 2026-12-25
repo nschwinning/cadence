@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { UseMutationResult } from '@tanstack/react-query';
 import { apiClient } from './client';
 import { invalidateSessionDependents } from './paperTrading';
 import type {
@@ -12,6 +13,7 @@ import type {
   AIPortfolioRunListResponse,
   AIRebalanceResponse,
   CloseReadiness,
+  RulesPortfolioBuildRequest,
 } from '../types/api';
 
 /** Optional filters for the AI runs history list. */
@@ -77,6 +79,17 @@ export async function buildAIPortfolio(
 ): Promise<AIPortfolioBuildResponse> {
   const { data } = await apiClient.post<AIPortfolioBuildResponse>(
     '/api/v1/ai-portfolio/build',
+    body,
+  );
+  return data;
+}
+
+/** Queue the build of a rules-based portfolio; its progress is read like that of an AI build. */
+export async function buildRulesPortfolio(
+  body: RulesPortfolioBuildRequest,
+): Promise<AIPortfolioBuildResponse> {
+  const { data } = await apiClient.post<AIPortfolioBuildResponse>(
+    '/api/v1/portfolios/rules',
     body,
   );
   return data;
@@ -192,6 +205,15 @@ export function useBuildAIPortfolio() {
   });
 }
 
+/** Mutation queuing the build of a rules-based portfolio. */
+export function useBuildRulesPortfolio(): UseMutationResult<
+  AIPortfolioBuildResponse,
+  unknown,
+  RulesPortfolioBuildRequest
+> {
+  return useMutation({ mutationFn: buildRulesPortfolio });
+}
+
 /** Mutation triggering a per-session AI rebalance; invalidates the events list. */
 export function useRebalanceSession(sessionId: string) {
   const queryClient = useQueryClient();
@@ -201,8 +223,7 @@ export function useRebalanceSession(sessionId: string) {
       queryClient.invalidateQueries({
         queryKey: aiPortfolioKeys.sessionEventsPrefix(sessionId),
       });
-      // A rebalance changes positions, valuation, KPIs and the dashboard views,
-      // so refresh every session-dependent query, not just the sessions list.
+      // Only queued so far; `useRebalanceAction` refreshes again once the run ends.
       invalidateSessionDependents(queryClient);
     },
   });

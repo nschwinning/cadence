@@ -230,6 +230,7 @@ def test_environment_endpoint(client: TestClient, monkeypatch: pytest.MonkeyPatc
         "trading_enabled": True,
         "reason": None,
         "backtests_enabled": False,
+        "rules_portfolios_offered": False,
     }
 
 
@@ -250,6 +251,31 @@ def test_backtests_setting_defaults_to_off(monkeypatch: pytest.MonkeyPatch) -> N
 
     monkeypatch.setenv("BACKTESTS_ENABLED", "true")
     assert Settings(_env_file=None).BACKTESTS_ENABLED is True
+
+
+@pytest.mark.parametrize(
+    ("enabled", "live_money", "offered"),
+    [(False, False, False), (True, False, True), (True, True, False)],
+)
+def test_rules_portfolios_are_offered_only_with_paper_money(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    enabled: bool,
+    live_money: bool,
+    offered: bool,
+) -> None:
+    monkeypatch.setattr(settings, "RULES_PORTFOLIOS_ENABLED", enabled)
+    monkeypatch.setattr(settings, "ALPACA_PAPER", not live_money)
+    monkeypatch.setattr(settings, "ALPACA_STUB", not live_money)
+
+    body = client.get("/api/v1/system/environment").json()
+
+    assert body["rules_portfolios_offered"] is offered
+
+
+def test_rules_portfolios_setting_defaults_to_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("RULES_PORTFOLIOS_ENABLED", raising=False)
+    assert Settings(_env_file=None).RULES_PORTFOLIOS_ENABLED is False
 
 
 def test_environment_endpoint_without_credentials(

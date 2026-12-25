@@ -48,6 +48,8 @@ class EnvironmentStatus:
     reason: str | None
     #: Whether this deployment offers backtests (``BACKTESTS_ENABLED``).
     backtests_enabled: bool = False
+    #: Whether this deployment offers building rules-based portfolios.
+    rules_portfolios_offered: bool = False
 
 
 def configured_mode() -> AccountMode:
@@ -55,6 +57,11 @@ def configured_mode() -> AccountMode:
     if settings.ALPACA_STUB:
         return "mock"
     return "paper" if settings.ALPACA_PAPER else "live"
+
+
+def rules_portfolios_offered() -> bool:
+    """Whether rules-based portfolios may be built here: switched on and never with live money."""
+    return settings.RULES_PORTFOLIOS_ENABLED and configured_mode() != "live"
 
 
 def account_mode(broker: Broker | None) -> AccountMode:
@@ -120,6 +127,7 @@ def resolve_environment(
         trading_enabled=reason is None,
         reason=reason,
         backtests_enabled=settings.BACKTESTS_ENABLED,
+        rules_portfolios_offered=rules_portfolios_offered(),
     )
 
 

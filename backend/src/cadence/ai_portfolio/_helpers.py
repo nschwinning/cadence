@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from cadence.ai_portfolio.agent import AITargetAllocation, GuardrailInstruction
 from cadence.ai_portfolio.constants import EventStatus
 from cadence.ai_portfolio.executor import (
+    ChurnControl,
     ChurnHold,
     GuardrailCaps,
     TradeResult,
@@ -38,7 +39,7 @@ from cadence.broker.base import Broker
 from cadence.broker.models import AssetClass, OrderSide, Position
 from cadence.config import settings
 from cadence.paper_trading import service as paper_service
-from cadence.paper_trading.models import SessionPosition
+from cadence.paper_trading.models import PaperTradingSession, SessionPosition
 from cadence.portfolios.constants import RiskProfile
 from cadence.technical_indicators import service as ti_service
 from cadence.technical_indicators.models import TechnicalIndicator
@@ -146,6 +147,18 @@ def _guardrail_caps(
         max_per_asset=max_asset_pct if max_asset_pct is not None else 1.0,
         max_per_class=class_cap if class_cap is not None else 1.0,
         max_invested=max_invested_pct if max_invested_pct is not None else 1.0,
+    )
+
+
+def _churn_control(session_row: PaperTradingSession) -> ChurnControl | None:
+    """The session's churn control for a run starting now, or ``None`` when it is off."""
+    if not session_row.churn_control_enabled:
+        return None
+    return ChurnControl(
+        min_trade_usd=session_row.churn_min_trade_usd,
+        drift_band=session_row.churn_drift_band_pct,
+        min_holding_days=session_row.churn_min_holding_days,
+        now=datetime.now(tz=UTC),
     )
 
 

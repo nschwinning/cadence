@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import type { ReactNode } from 'react';
@@ -109,6 +109,7 @@ const detail: AIPortfolioRunDetail = {
     },
   ],
   rebalance_prompt_version: 3,
+  rules_based: false,
 };
 
 function renderPage(ui: ReactNode, path = '/runs/evt-1') {
@@ -228,11 +229,247 @@ describe('RunDetailPage', () => {
     expect(screen.queryByText('Held by churn control')).not.toBeInTheDocument();
   });
 
+  it('shows no rules decision for an AI run', async () => {
+    mockedGet.mockResolvedValue({ data: detail });
+
+    renderPage(<RunDetailPage />);
+
+    expect(await screen.findByText('Reasoning')).toBeInTheDocument();
+    expect(screen.queryByText('Decision by the rules')).not.toBeInTheDocument();
+  });
+
   it('surfaces an error when the run cannot be loaded', async () => {
     mockedGet.mockRejectedValue(new Error('not found'));
 
     renderPage(<RunDetailPage />);
 
     expect(await screen.findByText('Could not load run')).toBeInTheDocument();
+  });
+});
+
+const PASSED_CONDITIONS = [
+  { key: 'close_above_sma200', passed: true, value: 120.5, reference: 100.25 },
+  { key: 'sma50_above_sma200', passed: true, value: 110, reference: 100.25 },
+  { key: 'sma200_not_falling', passed: true, value: 0.012, reference: 0 },
+  { key: 'macd_histogram_positive', passed: true, value: 0.42, reference: 0 },
+  { key: 'rsi_above_50', passed: true, value: 61.3, reference: 50 },
+  { key: 'above_close_120_days_ago', passed: true, value: 0.18, reference: 0 },
+];
+
+const RULES_PAYLOAD = {
+  rule_version: 'with_indicators',
+  decision_day: '2026-02-27',
+  positions: 5,
+  rank_limit: 10,
+  eligible_stocks: 13,
+  ranked_stocks: 12,
+  stocks: [
+    {
+      ticker: 'NVDA',
+      rank: 1,
+      score: 0.523,
+      weight: 0.2,
+      trend_passed: true,
+      confirmation_passed: true,
+      conditions: PASSED_CONDITIONS,
+      action: 'bought',
+      reason: 'both checks passed; rank 1',
+    },
+    {
+      ticker: 'MSFT',
+      rank: 2,
+      score: 0.31,
+      weight: 0.2,
+      trend_passed: true,
+      confirmation_passed: false,
+      conditions: PASSED_CONDITIONS,
+      action: 'kept',
+      reason: 'still qualifies; rank 2, limit 10',
+    },
+    {
+      ticker: 'XOM',
+      rank: 3,
+      score: 0.25,
+      weight: 0,
+      trend_passed: false,
+      confirmation_passed: false,
+      conditions: [{ key: 'close_above_sma200', passed: false, value: 50, reference: 90.1 }],
+      action: 'sold',
+      reason: 'close 50.00 is not above SMA200 90.10; rank 3, limit 10',
+    },
+    {
+      ticker: 'KO',
+      rank: 4,
+      score: 0.1,
+      weight: 0,
+      trend_passed: false,
+      confirmation_passed: true,
+      conditions: PASSED_CONDITIONS,
+      action: null,
+      reason: null,
+    },
+  ],
+};
+
+const rulesDetail: AIPortfolioRunDetail = {
+  ...detail,
+  event: {
+    ...detail.event,
+    result_payload: RULES_PAYLOAD,
+    actions_taken: [],
+    research: null,
+    trend_context: null,
+    model: null,
+  },
+  trades: [],
+  closed_positions: [],
+  rebalance_prompt_version: null,
+  rules_based: true,
+};
+
+/** The row of a stock in the table of decisions. */
+async function decisionRow(ticker: string): Promise<HTMLElement> {
+  const [decisions] = await screen.findAllByRole('table');
+  return within(decisions).getByRole('row', { name: new RegExp(`^${ticker} `) });
+}
+
+describe('RunDetailPage for a rules-based rebalance', () => {
+  it('shows a bought stock with rank, weight, indicator values and reason', async () => {
+    mockedGet.mockResolvedValue({ data: rulesDetail });
+
+    renderPage(<RunDetailPage />);
+
+    const row = await decisionRow('NVDA');
+    expect(within(row).getByText('Bought')).toBeInTheDocument();
+    expect(within(row).getByRole('cell', { name: '1' })).toBeInTheDocument();
+    expect(within(row).getByText('20.0%')).toBeInTheDocument();
+    expect(within(row).getByText('Close 120.50, SMA200 100.25')).toBeInTheDocument();
+    expect(within(row).getByText('RSI 61.30')).toBeInTheDocument();
+    expect(within(row).getByText('Close over 120 days: 18.00%')).toBeInTheDocument();
+    expect(within(row).getAllByRole('img', { name: 'Passed' })).toHaveLength(6);
+    expect(within(row).getByText('both checks passed; rank 1')).toBeInTheDocument();
+  });
+
+  it('shows a kept stock with its reason', async () => {
+    mockedGet.mockResolvedValue({ data: rulesDetail });
+
+    renderPage(<RunDetailPage />);
+
+    const row = await decisionRow('MSFT');
+    expect(within(row).getByText('Kept')).toBeInTheDocument();
+    expect(within(row).getByText('still qualifies; rank 2, limit 10')).toBeInTheDocument();
+  });
+
+  it('shows a sold stock with the failed indicator', async () => {
+    mockedGet.mockResolvedValue({ data: rulesDetail });
+
+    renderPage(<RunDetailPage />);
+
+    const row = await decisionRow('XOM');
+    expect(within(row).getByText('Sold')).toBeInTheDocument();
+    expect(within(row).getByRole('img', { name: 'Not passed' })).toBeInTheDocument();
+    expect(within(row).getByText('Close 50.00, SMA200 90.10')).toBeInTheDocument();
+  });
+
+  it('lists stocks that were not chosen in the ranking only', async () => {
+    mockedGet.mockResolvedValue({ data: rulesDetail });
+
+    renderPage(<RunDetailPage />);
+
+    const ranking = await screen.findByRole('table', { name: 'Ranking', hidden: true });
+    expect(within(ranking).getByText('KO')).toBeInTheDocument();
+    expect(within(ranking).getByText('52.3%')).toBeInTheDocument();
+    expect(screen.getAllByText('KO')).toHaveLength(1);
+  });
+
+  it('marks a sale that churn control held back', async () => {
+    mockedGet.mockResolvedValue({
+      data: {
+        ...rulesDetail,
+        event: {
+          ...rulesDetail.event,
+          churn_holds: [
+            { ticker: 'XOM', side: 'sell', rule: 'min_holding_period', notional: 900 },
+          ],
+        },
+      },
+    });
+
+    renderPage(<RunDetailPage />);
+
+    expect(within(await decisionRow('XOM')).getByText('Sale held back')).toBeInTheDocument();
+  });
+
+  it('marks a purchase that was not executed', async () => {
+    mockedGet.mockResolvedValue({
+      data: {
+        ...rulesDetail,
+        event: {
+          ...rulesDetail.event,
+          actions_taken: [
+            { ticker: 'NVDA', side: 'long', shares: 0, price: 950, executed: false, reason: 'x' },
+          ],
+        },
+      },
+    });
+
+    renderPage(<RunDetailPage />);
+
+    const row = await decisionRow('NVDA');
+    expect(within(row).getByText('Purchase not executed')).toBeInTheDocument();
+  });
+
+  it('says that the version without indicators does not use them', async () => {
+    mockedGet.mockResolvedValue({
+      data: {
+        ...rulesDetail,
+        event: {
+          ...rulesDetail.event,
+          result_payload: { ...RULES_PAYLOAD, rule_version: 'without_indicators' },
+        },
+      },
+    });
+
+    renderPage(<RunDetailPage />);
+
+    expect(await screen.findByText('Without indicators')).toBeInTheDocument();
+    expect(screen.getByText(/shown for information only/)).toBeInTheDocument();
+  });
+
+  it('shows a failed run without any AI parts', async () => {
+    mockedGet.mockResolvedValue({
+      data: {
+        ...rulesDetail,
+        event: {
+          ...rulesDetail.event,
+          status: 'failed',
+          result_payload: null,
+          error: 'Only 9 of 12 eligible stocks have enough prices up to 2026-02-27',
+        },
+      },
+    });
+
+    renderPage(<RunDetailPage />);
+
+    expect(await screen.findByText('No decision recorded for this run.')).toBeInTheDocument();
+    expect(screen.getByText(/Only 9 of 12 eligible stocks/)).toBeInTheDocument();
+    for (const aiPart of ['Reasoning', 'Research', 'Prompt version', 'Model']) {
+      expect(screen.queryByText(aiPart)).not.toBeInTheDocument();
+    }
+  });
+
+  it('says so when the recorded decision cannot be read', async () => {
+    mockedGet.mockResolvedValue({
+      data: {
+        ...rulesDetail,
+        event: { ...rulesDetail.event, result_payload: { rule_version: 'other' } },
+      },
+    });
+
+    renderPage(<RunDetailPage />);
+
+    expect(
+      await screen.findByText('The recorded decision could not be read.'),
+    ).toBeInTheDocument();
   });
 });

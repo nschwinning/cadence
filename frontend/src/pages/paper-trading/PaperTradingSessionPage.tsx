@@ -53,6 +53,7 @@ import {
   churnRuleLines,
   type ChurnDraft,
 } from '../../lib/churnControl';
+import { isRulesBased, managerLabel } from '../../lib/portfolioManager';
 import type {
   AIPortfolioEvent,
   ClosedPosition,
@@ -586,7 +587,7 @@ function PositionsPanel({ sessionId }: { sessionId: string }) {
   );
 }
 
-function EventsPanel({ sessionId }: { sessionId: string }) {
+function EventsPanel({ sessionId, isRules }: { sessionId: string; isRules: boolean }) {
   const [page, setPage] = useState(0);
   const { data, isPending, isError, error, refetch } = useSessionEvents(sessionId, {
     limit: EVENTS_PAGE_SIZE,
@@ -596,14 +597,14 @@ function EventsPanel({ sessionId }: { sessionId: string }) {
   const total = data?.total ?? 0;
   return (
     <Panel
-      title="AI events"
+      title={isRules ? 'Events' : 'AI events'}
       count={total}
       isPending={isPending}
       isError={isError}
       error={error}
       onRetry={() => void refetch()}
       isEmpty={total === 0}
-      emptyText="No AI events yet."
+      emptyText={isRules ? 'No events yet.' : 'No AI events yet.'}
       footer={
         <Pagination
           page={page}
@@ -701,15 +702,16 @@ function SessionHeader({
       </header>
     );
   }
+  const isRules = isRulesBased(session.strategy_key);
   return (
     <header className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-              {session.portfolio_name || session.strategy_key}
+              {session.portfolio_name || managerLabel(session.strategy_key)}
             </h1>
-            <p className="text-sm text-slate-500">{session.strategy_key}</p>
+            <p className="text-sm text-slate-500">{managerLabel(session.strategy_key)}</p>
           </div>
           <StatusBadge status={session.status} />
           {session.archived_at != null && (
@@ -749,14 +751,16 @@ function SessionHeader({
           </dt>
           <dd className="text-sm text-slate-900">{ts(session.last_run_at)}</dd>
         </div>
-        <div>
-          <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Prompt version
-          </dt>
-          <dd className="text-sm text-slate-900">
-            v{session.rebalance_prompt_version}
-          </dd>
-        </div>
+        {!isRules && (
+          <div>
+            <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Prompt version
+            </dt>
+            <dd className="text-sm text-slate-900">
+              v{session.rebalance_prompt_version}
+            </dd>
+          </div>
+        )}
         <div>
           <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
             Stop-loss
@@ -767,94 +771,102 @@ function SessionHeader({
               : 'Off'}
           </dd>
         </div>
-        <div>
-          <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Risk guardrails
-          </dt>
-          <dd className="text-sm text-slate-900">
-            {session.risk_guardrails_enabled ? (
-              <ul className="space-y-0.5">
-                <li>Max/asset: {pct(session.max_allocation_pct)}</li>
-                <li>
-                  Max/class:{' '}
-                  {classCapLabel(session.asset_types, session.max_asset_class_pct)}
-                </li>
-                <li>
-                  Min positions:{' '}
-                  {session.min_positions == null ? '—' : session.min_positions}
-                </li>
-                <li>Max invested: {pct(session.max_invested_pct)}</li>
-              </ul>
-            ) : (
-              'Off'
-            )}
-          </dd>
-        </div>
+        {!isRules && (
+          <div>
+            <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Risk guardrails
+            </dt>
+            <dd className="text-sm text-slate-900">
+              {session.risk_guardrails_enabled ? (
+                <ul className="space-y-0.5">
+                  <li>Max/asset: {pct(session.max_allocation_pct)}</li>
+                  <li>
+                    Max/class:{' '}
+                    {classCapLabel(session.asset_types, session.max_asset_class_pct)}
+                  </li>
+                  <li>
+                    Min positions:{' '}
+                    {session.min_positions == null ? '—' : session.min_positions}
+                  </li>
+                  <li>Max invested: {pct(session.max_invested_pct)}</li>
+                </ul>
+              ) : (
+                'Off'
+              )}
+            </dd>
+          </div>
+        )}
         <div>
           <ChurnControlSetting session={session} canAct={canAct} />
         </div>
-        <div>
-          <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Learning feedback
-          </dt>
-          <dd className="text-sm text-slate-900">
-            {session.learning_feedback_enabled
-              ? `On · ${
-                  session.learning_feedback_window == null
-                    ? '—'
-                    : `${session.learning_feedback_window}-day window`
-                }`
-              : 'Off'}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Company fundamentals
-          </dt>
-          <dd className="text-sm text-slate-900">
-            {session.use_fundamentals ? 'On' : 'Off'}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Price ML
-          </dt>
-          <dd className="text-sm text-slate-900">
-            {session.use_price_ml ? 'On' : 'Off'}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            News sentiment
-          </dt>
-          <dd className="text-sm text-slate-900">
-            {session.use_news_sentiment ? 'On' : 'Off'}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Watchlist assets
-          </dt>
-          <dd className="text-sm text-slate-900">
-            {session.include_watchlist ? 'On' : 'Off'}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Technical indicators
-          </dt>
-          <dd className="text-sm text-slate-900">
-            {session.use_technical_indicators ? 'On' : 'Off'}
-          </dd>
-        </div>
-        <div>
-          <ModelSwitcher
-            sessionId={sessionId}
-            current={session.model}
-            catalog={modelCatalog}
-            canAct={canAct && !session.archived_at}
-          />
-        </div>
+        {!isRules && (
+          <>
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Learning feedback
+              </dt>
+              <dd className="text-sm text-slate-900">
+                {session.learning_feedback_enabled
+                  ? `On · ${
+                      session.learning_feedback_window == null
+                        ? '—'
+                        : `${session.learning_feedback_window}-day window`
+                    }`
+                  : 'Off'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Company fundamentals
+              </dt>
+              <dd className="text-sm text-slate-900">
+                {session.use_fundamentals ? 'On' : 'Off'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Price ML
+              </dt>
+              <dd className="text-sm text-slate-900">
+                {session.use_price_ml ? 'On' : 'Off'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                News sentiment
+              </dt>
+              <dd className="text-sm text-slate-900">
+                {session.use_news_sentiment ? 'On' : 'Off'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Watchlist assets
+              </dt>
+              <dd className="text-sm text-slate-900">
+                {session.include_watchlist ? 'On' : 'Off'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Technical indicators
+              </dt>
+              <dd className="text-sm text-slate-900">
+                {session.use_technical_indicators ? 'On' : 'Off'}
+              </dd>
+            </div>
+          </>
+        )}
+        {!isRules && session.model !== null && (
+          <div>
+            <ModelSwitcher
+              sessionId={sessionId}
+              current={session.model}
+              catalog={modelCatalog}
+              canAct={canAct && !session.archived_at}
+            />
+          </div>
+        )}
         <div>
           <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
             Scope
@@ -870,9 +882,11 @@ function SessionHeader({
             canAct={canAct}
           />
         </div>
-        <div>
-          <ScopeSwitcher sessionId={sessionId} current={session.asset_types} canAct={canAct} />
-        </div>
+        {!isRules && (
+          <div>
+            <ScopeSwitcher sessionId={sessionId} current={session.asset_types} canAct={canAct} />
+          </div>
+        )}
         <div>
           <CapitalIncreaser sessionId={sessionId} canAct={canAct} />
         </div>
@@ -911,7 +925,7 @@ function KpiTile(props: Omit<ComponentProps<typeof StatTile>, 'size'>) {
   return <StatTile size="compact" {...props} />;
 }
 
-function KpiRow({ sessionId }: { sessionId: string }) {
+function KpiRow({ sessionId, isRules }: { sessionId: string; isRules: boolean }) {
   const { data, isPending, isError } = useSessionKpis(sessionId);
   const { data: benchmarks } = useBenchmarks();
 
@@ -1043,15 +1057,17 @@ function KpiRow({ sessionId }: { sessionId: string }) {
             hint={`${benchmarkName}, buy & hold`}
           />
           <KpiTile label="Excess return" value={excessReturn} hint={excessHint} />
-          <KpiTile
-            label="AI cost"
-            value={aiCost}
-            hint={
-              data.ai_cost_usd === null
-                ? 'Cost tracking unavailable'
-                : 'Cumulative LLM cost this session'
-            }
-          />
+          {!isRules && (
+            <KpiTile
+              label="AI cost"
+              value={aiCost}
+              hint={
+                data.ai_cost_usd === null
+                  ? 'Cost tracking unavailable'
+                  : 'Cumulative LLM cost this session'
+              }
+            />
+          )}
         </div>
       </section>
 
@@ -1605,10 +1621,12 @@ function PortfolioDefinition({ portfolioId }: { portfolioId: string | undefined 
         </h2>
         <dl className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <PortfolioFact label="Source" value={humanizeSlug(portfolio.source)} />
-          <PortfolioFact
-            label="Risk profile"
-            value={humanizeSlug(portfolio.risk_profile)}
-          />
+          {portfolio.source !== 'rules_based' && (
+            <PortfolioFact
+              label="Risk profile"
+              value={humanizeSlug(portfolio.risk_profile)}
+            />
+          )}
           <PortfolioFact
             label="Max allocation"
             value={`${(portfolio.max_allocation_pct * 100).toFixed(0)}%`}
@@ -1657,6 +1675,7 @@ export function PaperTradingSessionPage() {
     includeArchived: true,
   });
   const session = sessionsData?.items.find((s) => s.id === id);
+  const isRules = session !== undefined && isRulesBased(session.strategy_key);
   // Reconcile broker order statuses on mount and poll until all fills settle;
   // the hook invalidates the trades/positions/chart queries as statuses change.
   useSessionOrderSync(id);
@@ -1668,11 +1687,11 @@ export function PaperTradingSessionPage() {
       <BackLink />
       <SessionHeader session={session} sessionId={id} />
       {session && <SavingsPlanCard session={session} canAct={canTrade && isOwn} />}
-      <KpiRow sessionId={id} />
+      <KpiRow sessionId={id} isRules={isRules} />
       <SessionValueChart sessionId={id} />
       <SessionSectorPerformanceCard sessionId={id} />
       <PortfolioDefinition portfolioId={session?.portfolio_id} />
-      <EventsPanel sessionId={id} />
+      <EventsPanel sessionId={id} isRules={isRules} />
       <TradesPanel sessionId={id} />
       <OrdersPanel owner="ai_session" ownerId={id} />
       <PositionsPanel sessionId={id} />

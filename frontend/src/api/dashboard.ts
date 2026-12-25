@@ -84,7 +84,7 @@ export function useDashboardAiCosts() {
   });
 }
 
-/** Fetch how much the active AI portfolios overlap in their current holdings. */
+/** Fetch how much the active portfolios overlap in their current holdings. */
 export async function getDashboardHoldingsOverlap(): Promise<DashboardHoldingsOverlap> {
   const { data } = await apiClient.get<DashboardHoldingsOverlap>(
     '/api/v1/dashboard/holdings-overlap',

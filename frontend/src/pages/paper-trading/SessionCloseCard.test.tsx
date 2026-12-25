@@ -72,6 +72,7 @@ const RUN_DETAIL: AIPortfolioRunDetail = {
   trades: [],
   closed_positions: [closedPosition('AAPL', 250), closedPosition('MSFT', -50)],
   rebalance_prompt_version: 1,
+  rules_based: false,
 };
 
 function renderCard(ui: ReactNode) {

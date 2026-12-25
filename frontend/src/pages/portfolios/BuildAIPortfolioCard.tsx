@@ -1,32 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import {
-  isTerminalEventStatus,
-  useBuildAIPortfolio,
-  useBuildStatus,
-} from '../../api/aiPortfolio';
-import { portfolioKeys } from '../../api/portfolios';
+import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
+import { useBuildAIPortfolio } from '../../api/aiPortfolio';
 import { useUsableModels } from '../../api/credentials';
-import { invalidateSessionDependents, useBenchmarks } from '../../api/paperTrading';
-import type { AIEventStatus } from '../../types/api';
-import { SavingsPlanFields } from '../../components/SavingsPlanFields';
+import { BuildOutcome } from './BuildOutcome';
 import {
-  EMPTY_SAVINGS_PLAN_DRAFT,
-  draftToInput,
-  type SavingsPlanDraft,
-} from '../../lib/savingsPlan';
-import {
-  DEFAULT_CHURN_DRAFT,
-  MAX_CHURN_DRIFT_BAND_POINTS,
-  MAX_CHURN_MIN_HOLDING_DAYS,
-  MAX_CHURN_MIN_TRADE_USD,
-  churnDraftErrors,
-  churnDraftToValues,
-  type ChurnDraft,
-} from '../../lib/churnControl';
-
-/** Default benchmark id preselected in the build form (S&P 500). */
-const DEFAULT_BENCHMARK = 'SP500';
+  BenchmarkSelect,
+  CONTROL_CARD_CLASS,
+  ChurnControlCard,
+  NumberField,
+  SELECT_CLASS,
+  SavingsPlanControlCard,
+  StopLossCard,
+  useSharedBuildSettings,
+} from './buildFormControls';
 
 /** Default AI model id preselected in the build form (the configured default). */
 const DEFAULT_MODEL = 'gpt-6-luna';
@@ -55,144 +41,12 @@ const REBALANCE_CADENCES = [
 
 type RebalanceCadence = (typeof REBALANCE_CADENCES)[number]['value'];
 
-/** Shared classes for the plain `<select>` controls in the basics column. */
-const SELECT_CLASS =
-  'mt-1 w-full rounded border border-slate-300 px-3 py-1.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500';
-
-/** Shared classes for a single advanced / risk-control card. */
-const CONTROL_CARD_CLASS =
-  'flex flex-col gap-1 rounded-lg border border-slate-200 p-3';
-
-/** Presentation per terminal event status. */
-const TERMINAL_META: Record<
-  Exclude<AIEventStatus, 'queued' | 'running'>,
-  { label: string; className: string }
-> = {
-  succeeded: {
-    label: 'Build succeeded',
-    className: 'border-emerald-200 bg-emerald-50 text-emerald-800',
-  },
-  partial: {
-    label: 'Build partially succeeded',
-    className: 'border-amber-200 bg-amber-50 text-amber-800',
-  },
-  skipped: {
-    label: 'Build skipped (market closed)',
-    className: 'border-slate-200 bg-slate-50 text-slate-700',
-  },
-  failed: {
-    label: 'Build failed',
-    className: 'border-red-300 bg-red-50 text-red-800',
-  },
-};
-
-/** Human-readable labels for the in-flight event status badge. */
-const STATUS_LABELS: Record<string, string> = {
-  queued: 'Queued',
-  running: 'Running',
-  succeeded: 'Succeeded',
-  partial: 'Partial',
-  skipped: 'Skipped',
-  failed: 'Failed',
-};
-
-function humanizeStatus(status: string): string {
-  return STATUS_LABELS[status] ?? status;
-}
-
-/**
- * A labelled number input with an inline unit adornment ($ prefix or % suffix)
- * and a hint line that doubles as its inline validation message (red when the
- * field is invalid). The unit stays in the visible label too so it is part of
- * the accessible name.
- */
-function NumberField({
-  id,
-  label,
-  unit,
-  unitSide = 'suffix',
-  value,
-  onChange,
-  min,
-  max,
-  step,
-  hint,
-  invalid = false,
+export function BuildAIPortfolioCard({
+  managerChoice,
 }: {
-  id: string;
-  label: string;
-  unit?: string;
-  unitSide?: 'prefix' | 'suffix';
-  value: string;
-  onChange: (value: string) => void;
-  min?: number;
-  max?: number;
-  step?: number;
-  hint?: string;
-  invalid?: boolean;
-}) {
-  const hintId = hint ? `${id}-hint` : undefined;
-  const borderClass = invalid
-    ? 'border-red-400 focus:border-red-500 focus:ring-red-500'
-    : 'border-slate-300 focus:border-emerald-500 focus:ring-emerald-500';
-  const padClass =
-    unit === undefined
-      ? 'px-3'
-      : unitSide === 'prefix'
-        ? 'pl-7 pr-3'
-        : 'pl-3 pr-8';
-  return (
-    <div>
-      <label
-        htmlFor={id}
-        className="block text-sm font-medium text-slate-700"
-      >
-        {label}
-      </label>
-      <div className="relative mt-1">
-        {unit !== undefined && unitSide === 'prefix' && (
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-sm text-slate-400"
-          >
-            {unit}
-          </span>
-        )}
-        <input
-          id={id}
-          type="number"
-          min={min}
-          max={max}
-          step={step}
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          aria-invalid={invalid || undefined}
-          aria-describedby={hintId}
-          className={`w-full rounded border py-1.5 text-sm text-slate-900 focus:outline-none focus:ring-1 ${padClass} ${borderClass}`}
-        />
-        {unit !== undefined && unitSide === 'suffix' && (
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-3 text-sm text-slate-400"
-          >
-            {unit}
-          </span>
-        )}
-      </div>
-      {hint && (
-        <p
-          id={hintId}
-          className={`mt-1 text-xs ${invalid ? 'text-red-700' : 'text-slate-500'}`}
-        >
-          {hint}
-        </p>
-      )}
-    </div>
-  );
-}
-
-export function BuildAIPortfolioCard() {
-  const queryClient = useQueryClient();
+  /** The choice between AI and rules, shown until the build has started. */
+  managerChoice?: ReactNode;
+} = {}) {
   const build = useBuildAIPortfolio();
 
   const [capital, setCapital] = useState('10000');
@@ -215,10 +69,7 @@ export function BuildAIPortfolioCard() {
   ].filter(Boolean).length;
   const showManySignalsHint = enabledSignalCount >= MANY_SIGNALS_THRESHOLD;
   const [includeWatchlist, setIncludeWatchlist] = useState(false);
-  const [churnEnabled, setChurnEnabled] = useState(true);
-  const [churnDraft, setChurnDraft] = useState<ChurnDraft>(DEFAULT_CHURN_DRAFT);
-  const [stopLossEnabled, setStopLossEnabled] = useState(false);
-  const [stopLossPct, setStopLossPct] = useState('15');
+  const shared = useSharedBuildSettings();
   const [guardrailsEnabled, setGuardrailsEnabled] = useState(false);
   const [maxAssetPct, setMaxAssetPct] = useState('25');
   const [maxAssetClassPct, setMaxAssetClassPct] = useState('60');
@@ -226,16 +77,9 @@ export function BuildAIPortfolioCard() {
   const [maxInvestedPct, setMaxInvestedPct] = useState('95');
   const [learningFeedbackEnabled, setLearningFeedbackEnabled] = useState(false);
   const [learningWindow, setLearningWindow] = useState('5');
-  const [savingsPlanEnabled, setSavingsPlanEnabled] = useState(false);
-  const [savingsPlanDraft, setSavingsPlanDraft] = useState<SavingsPlanDraft>(
-    EMPTY_SAVINGS_PLAN_DRAFT,
-  );
-  const [benchmark, setBenchmark] = useState<string>(DEFAULT_BENCHMARK);
   const [model, setModel] = useState<string>(DEFAULT_MODEL);
   const [eventId, setEventId] = useState<string | null>(null);
 
-  const { data: benchmarks } = useBenchmarks();
-  const benchmarkCatalog = Array.isArray(benchmarks) ? benchmarks : null;
   // Only models whose provider the user has a key for.
   const modelCatalog = useUsableModels();
   useEffect(() => {
@@ -245,23 +89,8 @@ export function BuildAIPortfolioCard() {
     }
   }, [modelCatalog, model]);
 
-  const statusQuery = useBuildStatus(eventId);
-  const event = statusQuery.data;
-  const status = event?.status;
-  const terminal = status ? isTerminalEventStatus(status) : false;
-
   const capitalValue = Number.parseFloat(capital);
   const capitalValid = Number.isFinite(capitalValue) && capitalValue >= 1000;
-
-  // The threshold is entered as a percentage (e.g. 15 → 0.15). When the
-  // stop-loss is enabled it must be a fraction strictly between 0 and 1.
-  const stopLossPctValue = Number.parseFloat(stopLossPct);
-  const stopLossFraction = stopLossPctValue / 100;
-  const stopLossValid =
-    !stopLossEnabled ||
-    (Number.isFinite(stopLossPctValue) &&
-      stopLossFraction > 0 &&
-      stopLossFraction < 1);
 
   // Guardrail parameters are entered as percentages (max per asset / class /
   // invested) plus an integer minimum position count. When enabled each
@@ -292,26 +121,16 @@ export function BuildAIPortfolioCard() {
   // Enrollment cadence must be explicitly chosen (no default) before building.
   const cadenceValid = cadence !== '';
 
-  const savingsPlanInput = savingsPlanEnabled ? draftToInput(savingsPlanDraft) : null;
-  const savingsPlanValid = !savingsPlanEnabled || savingsPlanInput !== null;
-
-  const churnValues = churnEnabled ? churnDraftToValues(churnDraft) : null;
-  const churnValid = !churnEnabled || churnValues !== null;
-  const churnErrors = churnDraftErrors(churnDraft);
-
   const canSubmit =
     capitalValid &&
     cadenceValid &&
-    stopLossValid &&
     guardrailsValid &&
     learningWindowValid &&
-    savingsPlanValid &&
-    churnValid;
+    shared.isValid;
 
   // Per-field invalid flags drive the inline red hints (only surfaced once the
   // relevant toggle is on so untouched, hidden fields never look erroneous).
   const capitalInvalid = !capitalValid;
-  const stopLossInvalid = stopLossEnabled && !stopLossValid;
   const maxAssetInvalid = guardrailsEnabled && !fractionInRange(maxAssetFraction);
   const maxAssetClassInvalid =
     guardrailsEnabled &&
@@ -321,18 +140,6 @@ export function BuildAIPortfolioCard() {
     guardrailsEnabled && !fractionInRange(maxInvestedFraction);
   const minPositionsInvalid = guardrailsEnabled && !minPositionsValid;
   const learningWindowInvalid = learningFeedbackEnabled && !learningWindowValid;
-
-  // Refresh portfolios + sessions once the build reaches a terminal state.
-  const settledEventId = useRef<string | null>(null);
-  useEffect(() => {
-    if (eventId !== null && terminal && settledEventId.current !== eventId) {
-      settledEventId.current = eventId;
-      queryClient.invalidateQueries({ queryKey: portfolioKeys.all });
-      // A new session shows up in the sessions list, the runs history and the
-      // dashboard tiles/leaderboard — refresh every session-dependent view.
-      invalidateSessionDependents(queryClient);
-    }
-  }, [eventId, terminal, queryClient]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -344,23 +151,13 @@ export function BuildAIPortfolioCard() {
         asset_types: assetTypes,
         // `cadenceValid` is part of `canSubmit`, so `cadence` is a concrete value here.
         rebalance_cadence: cadence as RebalanceCadence,
-        benchmark,
         model,
         use_technical_indicators: useTechnicalIndicators,
         use_fundamentals: useFundamentals,
         use_price_ml: usePriceMl,
         use_news_sentiment: useNewsSentiment,
         include_watchlist: includeWatchlist,
-        churn_control_enabled: churnEnabled,
-        ...(churnValues
-          ? {
-              churn_min_trade_usd: churnValues.min_trade_usd,
-              churn_drift_band_pct: churnValues.drift_band_pct,
-              churn_min_holding_days: churnValues.min_holding_days,
-            }
-          : {}),
-        stop_loss_enabled: stopLossEnabled,
-        stop_loss_pct: stopLossEnabled ? stopLossFraction : null,
+        ...shared.request,
         risk_guardrails_enabled: guardrailsEnabled,
         max_allocation_pct: guardrailsEnabled ? maxAssetFraction : null,
         max_asset_class_pct:
@@ -371,7 +168,6 @@ export function BuildAIPortfolioCard() {
         learning_feedback_window: learningFeedbackEnabled
           ? learningWindowValue
           : null,
-        ...(savingsPlanInput ? { savings_plan: savingsPlanInput } : {}),
       },
       { onSuccess: (res) => setEventId(res.event_id) },
     );
@@ -382,10 +178,9 @@ export function BuildAIPortfolioCard() {
     build.reset();
   };
 
-  const running = eventId !== null && !terminal;
-
   return (
     <div className="flex flex-col rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+      {eventId === null && managerChoice}
       <h2 className="text-base font-semibold text-slate-900">
         Build an AI portfolio
       </h2>
@@ -466,28 +261,11 @@ export function BuildAIPortfolioCard() {
                     ))}
                   </select>
                 </div>
-                <div>
-                  <label
-                    htmlFor="ai-benchmark"
-                    className="block text-sm font-medium text-slate-700"
-                  >
-                    Benchmark
-                  </label>
-                  <select
-                    id="ai-benchmark"
-                    value={benchmark}
-                    onChange={(e) => setBenchmark(e.target.value)}
-                    className={SELECT_CLASS}
-                  >
-                    {(benchmarkCatalog ?? [{ id: DEFAULT_BENCHMARK, name: 'S&P 500' }]).map(
-                      (b) => (
-                        <option key={b.id} value={b.id}>
-                          {b.name}
-                        </option>
-                      ),
-                    )}
-                  </select>
-                </div>
+                <BenchmarkSelect
+                  idPrefix="ai"
+                  value={shared.benchmark}
+                  onChange={shared.setBenchmark}
+                />
                 <div>
                   <label
                     htmlFor="ai-model"
@@ -681,109 +459,9 @@ export function BuildAIPortfolioCard() {
                   </p>
                 </div>
 
-                {/* Churn control: hold back small, recent or within-band orders. */}
-                <div className={CONTROL_CARD_CLASS}>
-                  <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
-                    <input
-                      type="checkbox"
-                      checked={churnEnabled}
-                      onChange={(e) => setChurnEnabled(e.target.checked)}
-                      aria-expanded={churnEnabled}
-                      aria-controls="ai-churn-panel"
-                      className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                    />
-                    Reduce churn
-                  </label>
-                  <p className="text-xs text-slate-500">
-                    Rebalances skip orders that are too small, that only nudge a
-                    position already close to its target, or that sell a position
-                    bought only days ago. Set a rule to 0 to turn it off. You can
-                    change this later on the portfolio page.
-                  </p>
-                  {churnEnabled && (
-                    <div
-                      id="ai-churn-panel"
-                      className="mt-1 border-l-2 border-slate-100 pl-3"
-                    >
-                      <div className="grid grid-cols-1 gap-3">
-                        <NumberField
-                          id="ai-churn-min-trade"
-                          label="Minimum trade ($)"
-                          unit="$"
-                          unitSide="prefix"
-                          min={0}
-                          max={MAX_CHURN_MIN_TRADE_USD}
-                          step={1}
-                          value={churnDraft.minTradeUsd}
-                          onChange={(v) => setChurnDraft({ ...churnDraft, minTradeUsd: v })}
-                          hint="Orders below this amount are skipped; full exits always go through."
-                          invalid={churnErrors.minTradeUsd}
-                        />
-                        <NumberField
-                          id="ai-churn-drift-band"
-                          label="Drift band (points)"
-                          min={0}
-                          max={MAX_CHURN_DRIFT_BAND_POINTS}
-                          step={0.5}
-                          value={churnDraft.driftBandPoints}
-                          onChange={(v) => setChurnDraft({ ...churnDraft, driftBandPoints: v })}
-                          hint="A holding within this many percentage points of its target is left alone (0–50)."
-                          invalid={churnErrors.driftBandPoints}
-                        />
-                        <NumberField
-                          id="ai-churn-min-holding"
-                          label="Minimum holding period (days)"
-                          min={0}
-                          max={MAX_CHURN_MIN_HOLDING_DAYS}
-                          step={1}
-                          value={churnDraft.minHoldingDays}
-                          onChange={(v) => setChurnDraft({ ...churnDraft, minHoldingDays: v })}
-                          hint="Positions are not sold within this many days of opening (whole days, 0–365)."
-                          invalid={churnErrors.minHoldingDays}
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
+                <ChurnControlCard idPrefix="ai" churn={shared.churn} />
 
-                {/* Hard stop-loss. */}
-                <div className={CONTROL_CARD_CLASS}>
-                  <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
-                    <input
-                      type="checkbox"
-                      checked={stopLossEnabled}
-                      onChange={(e) => setStopLossEnabled(e.target.checked)}
-                      aria-expanded={stopLossEnabled}
-                      aria-controls="ai-stop-loss-panel"
-                      className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                    />
-                    Enable hard stop-loss
-                  </label>
-                  <p className="text-xs text-slate-500">
-                    When enabled, each open position is sold in whole once its
-                    market price falls to or below its average cost minus this
-                    percentage.
-                  </p>
-                  {stopLossEnabled && (
-                    <div
-                      id="ai-stop-loss-panel"
-                      className="mt-1 border-l-2 border-slate-100 pl-3"
-                    >
-                      <NumberField
-                        id="ai-stop-loss-pct"
-                        label="Stop-loss threshold (%)"
-                        unit="%"
-                        min={1}
-                        max={99}
-                        step={1}
-                        value={stopLossPct}
-                        onChange={setStopLossPct}
-                        hint="Between 1% and 99% below average cost."
-                        invalid={stopLossInvalid}
-                      />
-                    </div>
-                  )}
-                </div>
+                <StopLossCard idPrefix="ai" stopLoss={shared.stopLoss} />
 
                 {/* Learning feedback (prior-run outcomes into the rebalance prompt). */}
                 <div className={CONTROL_CARD_CLASS}>
@@ -904,38 +582,7 @@ export function BuildAIPortfolioCard() {
                   )}
                 </div>
 
-                {/* Recurring contribution (savings plan). */}
-                <div className={CONTROL_CARD_CLASS}>
-                  <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
-                    <input
-                      type="checkbox"
-                      checked={savingsPlanEnabled}
-                      onChange={(e) => setSavingsPlanEnabled(e.target.checked)}
-                      aria-expanded={savingsPlanEnabled}
-                      aria-controls="ai-savings-plan-panel"
-                      className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                    />
-                    Add a savings plan
-                  </label>
-                  <p className="text-xs text-slate-500">
-                    Adds a fixed amount weekly or monthly. Each payment is added as
-                    cash and invested at the portfolio&apos;s next scheduled
-                    rebalance. A payment is skipped when your account lacks free
-                    capital.
-                  </p>
-                  {savingsPlanEnabled && (
-                    <div
-                      id="ai-savings-plan-panel"
-                      className="mt-1 border-l-2 border-slate-100 pl-3"
-                    >
-                      <SavingsPlanFields
-                        idPrefix="ai-savings-plan"
-                        value={savingsPlanDraft}
-                        onChange={setSavingsPlanDraft}
-                      />
-                    </div>
-                  )}
-                </div>
+                <SavingsPlanControlCard idPrefix="ai" savingsPlan={shared.savingsPlan} />
               </div>
             </fieldset>
           </div>
@@ -967,68 +614,7 @@ export function BuildAIPortfolioCard() {
         </form>
       )}
 
-      {/* ------------------------------------------------------------ RUNNING */}
-      {running && (
-        <div
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-          className="mt-4 flex flex-col gap-3"
-        >
-          <span className="flex items-center gap-2 text-sm font-medium text-slate-600">
-            <span
-              aria-hidden="true"
-              className="h-3.5 w-3.5 rounded-full border-2 border-slate-300 border-t-emerald-500 motion-safe:animate-spin"
-            />
-            Building portfolio…
-          </span>
-          <span className="inline-flex w-fit items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
-            Status: {humanizeStatus(status ?? 'queued')}
-          </span>
-          <p className="text-xs text-slate-500">
-            Creating your portfolio and enrolling it in automatic rebalancing.
-            This updates automatically.
-          </p>
-        </div>
-      )}
-
-      {/* ----------------------------------------------------------- TERMINAL */}
-      {eventId !== null && terminal && event && status && status !== 'queued' && status !== 'running' && (
-        <div className="mt-4 flex flex-col gap-4">
-          <div
-            role="alert"
-            className={`rounded border px-3 py-2 text-sm ${TERMINAL_META[status].className}`}
-          >
-            <p className="font-semibold">{TERMINAL_META[status].label}</p>
-            {event.error && (
-              <p className="mt-1 whitespace-pre-wrap break-words">
-                {event.error}
-              </p>
-            )}
-            {/*
-              A build places no opening trades — it creates the portfolio and
-              enrolls it, then its first daily rebalance produces the opening
-              allocation. So we set that expectation rather than implying any
-              trades happened (no "N orders placed" summary).
-            */}
-            {status === 'succeeded' && (
-              <p className="mt-1">
-                Your portfolio is enrolled in automatic rebalancing and starts
-                empty (holding cash). It will be allocated on its next rebalance.
-              </p>
-            )}
-          </div>
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={reset}
-              className="rounded border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-1"
-            >
-              Build another
-            </button>
-          </div>
-        </div>
-      )}
+      {eventId !== null && <BuildOutcome eventId={eventId} onReset={reset} />}
     </div>
   );
 }

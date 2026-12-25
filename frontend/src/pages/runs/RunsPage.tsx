@@ -93,7 +93,7 @@ export function RunsPage() {
   return (
     <section className="flex flex-col gap-6">
       <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-        AI Runs
+        Runs
       </h1>
 
       <div className="rounded-lg border border-slate-200 bg-white shadow-sm">
@@ -142,7 +142,7 @@ export function RunsPage() {
 
         {!isPending && !isError && runs.length === 0 && (
           <p className="p-6 text-slate-500">
-            No AI runs yet. Build or rebalance an AI portfolio to record one.
+            No runs yet. Build or rebalance a portfolio to record one.
           </p>
         )}
 

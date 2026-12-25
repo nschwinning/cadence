@@ -20,6 +20,7 @@ function env(overrides: Partial<EnvironmentStatus> = {}): EnvironmentStatus {
     trading_enabled: true,
     reason: null,
     backtests_enabled: false,
+    rules_portfolios_offered: false,
     ...overrides,
   };
 }

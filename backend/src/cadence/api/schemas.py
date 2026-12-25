@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from cadence.ai_portfolio.constants import RuleVersion
 from cadence.assets.category import AssetMembership, AssetScope
 from cadence.backtests.constants import (
     DEFAULT_FEE_BPS,
@@ -16,6 +17,7 @@ from cadence.backtests.constants import (
     DEFAULT_SLIPPAGE_BPS,
     DEFAULT_TEST_SHARE,
     PORTFOLIO_DEFAULT_FEED,
+    PORTFOLIO_MIN_CAPITAL,
     BacktestBarSize,
     BacktestKind,
     BacktestSegment,
@@ -468,8 +470,9 @@ class PaperTradingSessionRead(BaseModel):
     crypto_rebalance_prompt_version: int
     # The benchmark index this session is compared against (a catalog id).
     benchmark: str
-    # The AI model this session's runs execute on (a model-catalog id).
-    model: str
+    # The AI model this session's runs execute on (a model-catalog id); null for a
+    # rules-based portfolio, which uses no AI.
+    model: str | None
     # Which asset categories this session may hold: 'stocks', 'crypto', or 'both'.
     # Lives in ``session_metadata["asset_types"]`` (not an ORM column), so it is
     # populated by ``_populate_asset_types`` below; legacy sessions default to 'both'.
@@ -1332,6 +1335,56 @@ class AIPortfolioBuildRequest(BaseModel):
         return self
 
 
+class RulesPortfolioBuildRequest(BaseModel):
+    """Request body for building a portfolio managed by the fixed rules instead of AI.
+
+    It holds stocks only and is rebalanced monthly, so neither can be chosen. AI options
+    are unknown fields here and are rejected (422).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    rule_version: RuleVersion = Field(
+        default=RuleVersion.WITH_INDICATORS,
+        description="'with_indicators' (default) buys and keeps ranked stocks only while "
+        "their technical indicators allow it; 'without_indicators' uses the ranking alone. "
+        "Fixed after the build.",
+    )
+    allocated_capital: float = Field(
+        default=DEFAULT_INITIAL_CAPITAL,
+        ge=PORTFOLIO_MIN_CAPITAL,
+        description=f"Capital in USD, at least {PORTFOLIO_MIN_CAPITAL:,.0f}.",
+    )
+    benchmark: Benchmark | None = Field(
+        default=None, description="Defaults to the configured default benchmark (S&P 500)."
+    )
+    stop_loss_enabled: bool = Field(
+        default=False, description="Not part of the backtested rules, therefore off by default."
+    )
+    stop_loss_pct: float | None = Field(
+        default=None,
+        gt=0,
+        lt=1,
+        description="Defaults to the configured threshold while the stop-loss is on; "
+        "ignored while it is off.",
+    )
+    churn_control_enabled: bool = Field(
+        default=True, description="The backtested rules skip small trades, therefore on by default."
+    )
+    churn_min_trade_usd: ChurnMinTradeUsd = 100.0
+    churn_drift_band_pct: ChurnDriftBand = 0.02
+    churn_min_holding_days: ChurnMinHoldingDays = 5
+    savings_plan: SavingsPlanInput | None = None
+
+    @model_validator(mode="after")
+    def _default_stop_loss_pct(self) -> RulesPortfolioBuildRequest:
+        if not self.stop_loss_enabled:
+            self.stop_loss_pct = None
+        elif self.stop_loss_pct is None:
+            self.stop_loss_pct = settings.STOP_LOSS_DEFAULT_PCT
+        return self
+
+
 class AIPortfolioBuildResponse(BaseModel):
     """Accepted response for a queued build."""
 
@@ -1446,6 +1499,8 @@ class AIPortfolioRunDetail(BaseModel):
     # The rebalance-prompt version frozen onto the run's session, when it has one.
     # Null for an event with no session (e.g. a build that failed before creating it).
     rebalance_prompt_version: int | None = None
+    # Whether fixed rules instead of AI manage the portfolio of this run.
+    rules_based: bool = False
 
 
 # --------------------------------------------------------------------------- #
@@ -1565,9 +1620,9 @@ class DashboardSessionPerformance(BaseModel):
     contributions: list[DashboardSessionContribution]
     benchmark_value: float | None = None
     # Which subsystem produced this row: an AI-driven paper-trading session
-    # (``'ai'``, the default for legacy rows) or a deterministic strategy bot
-    # (``'bot'``). The client badges and routes the row by this discriminator.
-    kind: Literal["ai", "bot", "orchestrator"] = "ai"
+    # (``'ai'``, the default for legacy rows), a rules-based portfolio (``'rules'``)
+    # or a deterministic strategy bot (``'bot'``). The client badges and routes the row by this discriminator.
+    kind: Literal["ai", "rules", "bot", "orchestrator"] = "ai"
 
 
 class DashboardAutomationRun(BaseModel):
@@ -1589,7 +1644,8 @@ class DashboardFailingSession(BaseModel):
 
     id: uuid.UUID
     display_name: str
-    model: str
+    #: Null for a rules-based portfolio, which uses no AI.
+    model: str | None
     model_retired: bool
     error: str | None = None
     failed_at: datetime
@@ -1877,6 +1933,8 @@ class EnvironmentRead(BaseModel):
     reason: str | None
     #: Whether this deployment offers backtests.
     backtests_enabled: bool
+    #: Whether this deployment offers building rules-based portfolios.
+    rules_portfolios_offered: bool
 
 
 class SystemStatusRead(BaseModel):

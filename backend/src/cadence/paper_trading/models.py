@@ -177,15 +177,10 @@ class PaperTradingSession(Base):
     )
     # The AI model this session's runs execute on. Stores a
     # ``cadence.paper_trading.constants.AIModel`` id (a fixed-catalog member),
-    # chosen at build time (from the chosen/default id) and frozen for the
-    # session's lifetime, so every run for this session executes on the same
-    # model. Non-nullable: set on every build and backfilled to ``gpt-5-mini``
-    # (the model pre-existing sessions actually ran on) by the migration.
-    model: Mapped[str] = mapped_column(
-        _enum_column(AIModel),
-        nullable=False,
-        server_default=AIModel.GPT_5_MINI.value,
-    )
+    # chosen at build time (from the chosen/default id), so every run for this
+    # session executes on the same model. Empty for rules-based sessions, which run
+    # without AI; there is no server default because it would fill in a model for them.
+    model: Mapped[str | None] = mapped_column(_enum_column(AIModel), nullable=True)
     # Whether this session opts into the technical-indicator trend strategy, chosen
     # at build time and frozen for the session's lifetime (like the rebalance-prompt
     # version). When true, both build and rebalance apply the deterministic trend

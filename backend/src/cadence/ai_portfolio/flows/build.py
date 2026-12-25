@@ -1,7 +1,7 @@
 """Build flow: drive a queued build event to a terminal status.
 
 A build no longer allocates capital, and it no longer triggers any rebalance. It
-creates the AI-managed portfolio and the paper-trading session *shell* (freezing
+creates the managed portfolio (AI-managed or rules-based) and the paper-trading session *shell* (freezing
 every opt-in, the frozen prompt versions, the benchmark, and the session metadata),
 places no orders, and finishes. The newly built session starts **empty** — it holds
 100% cash equal to its allocated capital — and is enrolled in daily rebalancing. Its
@@ -30,7 +30,7 @@ from cadence.ai_portfolio._helpers import (
 )
 from cadence.ai_portfolio.agent import AIPortfolioAgent
 from cadence.ai_portfolio.constants import (
-    AI_STRATEGY_KEY,
+    RULE_VARIANTS,
     EventStatus,
     PromptKind,
 )
@@ -79,6 +79,7 @@ def run_build_event(
 
     try:
         params = AIBuildParams.from_payload(event.request_payload or {})
+        rules_based = params.strategy_key in RULE_VARIANTS
         # Freeze the currently active rebalance-prompt versions onto the session so
         # every rebalance for it (including the opening one) uses these versions,
         # regardless of later prompt edits.
@@ -109,8 +110,12 @@ def run_build_event(
             session,
             name=portfolio_name,
             stocks=[],
-            source=PortfolioSource.AI_MANAGED,
-            risk_profile=_risk_profile(params.risk_profile),
+            source=(
+                PortfolioSource.RULES_BASED if rules_based else PortfolioSource.AI_MANAGED
+            ),
+            risk_profile=(
+                None if params.risk_profile is None else _risk_profile(params.risk_profile)
+            ),
             max_allocation_pct=per_asset_cap,
             source_run_id=str(event.id),
             allow_empty=True,
@@ -126,7 +131,7 @@ def run_build_event(
         session_row = paper_service.create_session(
             session,
             portfolio_id=portfolio.id,
-            strategy_key=AI_STRATEGY_KEY,
+            strategy_key=params.strategy_key,
             rebalance_prompt_version=active_prompt.version,
             crypto_rebalance_prompt_version=active_crypto_prompt.version,
             allocated_capital=params.allocated_capital,
@@ -162,7 +167,7 @@ def run_build_event(
             churn_min_holding_days=params.churn_min_holding_days,
         )
         session_row.session_metadata = {
-            "session_type": "ai_managed",
+            "session_type": "rules_based" if rules_based else "ai_managed",
             "risk_profile": params.risk_profile,
             "asset_types": params.asset_types,
             "build_event_id": str(event.id),
@@ -191,7 +196,7 @@ def run_build_event(
             duration_ms=_elapsed_ms(t0),
         )
         logger.info(
-            "AI portfolio build %s created empty enrolled session %s; "
+            "Portfolio build %s created empty enrolled session %s; "
             "opening allocation deferred to first scheduled rebalance",
             event.id,
             session_row.id,

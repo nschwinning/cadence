@@ -26,7 +26,7 @@ from cadence.ai_portfolio._helpers import (
     _fail_event,
     _finish_event,
 )
-from cadence.ai_portfolio.constants import AI_STRATEGY_KEY, EventStatus
+from cadence.ai_portfolio.constants import MANAGED_STRATEGY_KEYS, EventStatus
 from cadence.ai_portfolio.errors import SessionNotEligibleError
 from cadence.ai_portfolio.events import (
     create_close_event,
@@ -132,8 +132,8 @@ def close_session(
     """
     t0 = time.monotonic()
     session_row = paper_service.get_session(session, session_id)
-    if session_row.strategy_key != AI_STRATEGY_KEY:
-        raise SessionNotEligibleError("only AI-managed sessions can be closed")
+    if session_row.strategy_key not in MANAGED_STRATEGY_KEYS:
+        raise SessionNotEligibleError("only AI-managed and rules-based portfolios can be closed")
     if session_row.status != SessionStatus.ACTIVE.value:
         raise SessionNotEligibleError(f"session is {session_row.status}, not active")
     if get_inflight_rebalance_event(session, session_id) is not None:

@@ -2,6 +2,8 @@ import { Link, useParams } from 'react-router-dom';
 import { useAIRunDetail } from '../../api/aiPortfolio';
 import { formatCurrency, formatQuantity } from '../../lib/format';
 import { CHURN_RULE_LABELS } from '../../lib/churnControl';
+import { RulesDecisionCard } from './RulesDecisionCard';
+import { RunCard } from './RunCard';
 import type {
   AIPortfolioEvent,
   AIResearchEntry,
@@ -51,29 +53,6 @@ function BackLink() {
     >
       <span aria-hidden="true">←</span> Back to runs
     </Link>
-  );
-}
-
-/** A titled card wrapper matching the panels used elsewhere. */
-function Card({
-  title,
-  count,
-  children,
-}: {
-  title: string;
-  count?: number;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="rounded-lg border border-slate-200 bg-white shadow-sm">
-      <div className="flex items-baseline gap-3 border-b border-slate-200 p-4">
-        <h2 className="text-lg font-semibold text-slate-900">{title}</h2>
-        {typeof count === 'number' && count > 0 && (
-          <span className="text-sm text-slate-500">{count} total</span>
-        )}
-      </div>
-      {children}
-    </div>
   );
 }
 
@@ -178,11 +157,11 @@ function Reasoning({ event }: { event: AIPortfolioEvent }) {
   const payload = event.result_payload;
   if (!payload) {
     return (
-      <Card title="Reasoning">
+      <RunCard title="Reasoning">
         <p className="p-6 text-slate-500">
           No reasoning recorded for this run.
         </p>
-      </Card>
+      </RunCard>
     );
   }
 
@@ -198,7 +177,7 @@ function Reasoning({ event }: { event: AIPortfolioEvent }) {
   const recognized = summary || secondary || name || picks.length > 0;
 
   return (
-    <Card title="Reasoning">
+    <RunCard title="Reasoning">
       <div className="flex flex-col gap-4 p-4">
         {name && (
           <div>
@@ -242,7 +221,7 @@ function Reasoning({ event }: { event: AIPortfolioEvent }) {
           </pre>
         )}
       </div>
-    </Card>
+    </RunCard>
   );
 }
 
@@ -282,7 +261,7 @@ function TrendDecisionCard({ context }: { context: AITrendContext }) {
   const candidates = context.candidates ?? [];
   const holdings = context.holdings ?? [];
   return (
-    <Card title="Trend decision">
+    <RunCard title="Trend decision">
       <div className="flex flex-col gap-4 p-4">
         <div>
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
@@ -434,14 +413,14 @@ function TrendDecisionCard({ context }: { context: AITrendContext }) {
           )}
         </div>
       </div>
-    </Card>
+    </RunCard>
   );
 }
 
 function ResearchCard({ research }: { research: AIResearchEntry[] | null }) {
   const entries = research ?? [];
   return (
-    <Card title="Research" count={entries.length}>
+    <RunCard title="Research" count={entries.length}>
       {entries.length === 0 ? (
         <p className="p-6 text-slate-500">No web searches recorded.</p>
       ) : (
@@ -468,7 +447,7 @@ function ResearchCard({ research }: { research: AIResearchEntry[] | null }) {
           ))}
         </ul>
       )}
-    </Card>
+    </RunCard>
   );
 }
 
@@ -505,7 +484,7 @@ function readSkipped(actions: Record<string, unknown>[] | null): SkippedAction[]
 
 function SkippedTradesCard({ skipped }: { skipped: SkippedAction[] }) {
   return (
-    <Card title="Skipped / not executed" count={skipped.length}>
+    <RunCard title="Skipped / not executed" count={skipped.length}>
       {skipped.length === 0 ? (
         <p className="p-6 text-slate-500">
           Every planned order executed for this run.
@@ -548,14 +527,14 @@ function SkippedTradesCard({ skipped }: { skipped: SkippedAction[] }) {
           </table>
         </div>
       )}
-    </Card>
+    </RunCard>
   );
 }
 
 /** Orders churn control held back on purpose; not failures, so kept apart from skips. */
 function ChurnHoldsCard({ holds }: { holds: ChurnHold[] }) {
   return (
-    <Card title="Held by churn control" count={holds.length}>
+    <RunCard title="Held by churn control" count={holds.length}>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[640px] border-collapse text-sm">
           <thead>
@@ -592,13 +571,13 @@ function ChurnHoldsCard({ holds }: { holds: ChurnHold[] }) {
           </tbody>
         </table>
       </div>
-    </Card>
+    </RunCard>
   );
 }
 
 function TradesCard({ trades }: { trades: PaperTrade[] }) {
   return (
-    <Card title="Opening trades" count={trades.length}>
+    <RunCard title="Opening trades" count={trades.length}>
       {trades.length === 0 ? (
         <p className="p-6 text-slate-500">This run opened no trades.</p>
       ) : (
@@ -651,13 +630,13 @@ function TradesCard({ trades }: { trades: PaperTrade[] }) {
           </table>
         </div>
       )}
-    </Card>
+    </RunCard>
   );
 }
 
 function ClosedPositionsCard({ positions }: { positions: ClosedPosition[] }) {
   return (
-    <Card title="Closed positions" count={positions.length}>
+    <RunCard title="Closed positions" count={positions.length}>
       {positions.length === 0 ? (
         <p className="p-6 text-slate-500">This run closed no positions.</p>
       ) : (
@@ -714,16 +693,18 @@ function ClosedPositionsCard({ positions }: { positions: ClosedPosition[] }) {
           </table>
         </div>
       )}
-    </Card>
+    </RunCard>
   );
 }
 
 function RunHeader({
   event,
   promptVersion,
+  isRules,
 }: {
   event: AIPortfolioEvent;
   promptVersion: number | null;
+  isRules: boolean;
 }) {
   return (
     <header className="flex flex-col gap-3">
@@ -765,20 +746,24 @@ function RunHeader({
             )}
           </dd>
         </div>
-        <div>
-          <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Prompt version
-          </dt>
-          <dd className="text-sm text-slate-900">
-            {promptVersion === null ? '—' : `v${promptVersion}`}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Model
-          </dt>
-          <dd className="text-sm text-slate-900">{event.model ?? '—'}</dd>
-        </div>
+        {!isRules && (
+          <>
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Prompt version
+              </dt>
+              <dd className="text-sm text-slate-900">
+                {promptVersion === null ? '—' : `v${promptVersion}`}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Model
+              </dt>
+              <dd className="text-sm text-slate-900">{event.model ?? '—'}</dd>
+            </div>
+          </>
+        )}
         <div>
           <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
             Error
@@ -827,12 +812,19 @@ export function RunDetailPage() {
           <RunHeader
             event={data.event}
             promptVersion={data.rebalance_prompt_version}
+            isRules={data.rules_based}
           />
-          <Reasoning event={data.event} />
-          {data.event.trend_context && (
-            <TrendDecisionCard context={data.event.trend_context} />
+          {data.rules_based ? (
+            data.event.event_type === 'rebalance' && <RulesDecisionCard event={data.event} />
+          ) : (
+            <>
+              <Reasoning event={data.event} />
+              {data.event.trend_context && (
+                <TrendDecisionCard context={data.event.trend_context} />
+              )}
+              <ResearchCard research={data.event.research} />
+            </>
           )}
-          <ResearchCard research={data.event.research} />
           <TradesCard trades={data.trades} />
           <SkippedTradesCard skipped={readSkipped(data.event.actions_taken)} />
           {data.event.churn_holds?.length ? (

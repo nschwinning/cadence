@@ -15,6 +15,7 @@ environment: a new name means a new, empty database volume.
 | AI keys | separate low-budget key | normal key | separate key with its own budget |
 | Daily AI jobs | parked (manual runs only) | on | on |
 | Backtests (`BACKTESTS_ENABLED`) | off; on only to try the feature with made-up prices | on | off |
+| Rules-based portfolios (`RULES_PORTFOLIOS_ENABLED`) | off; on only to try the feature with made-up prices | on | off |
 | Version | `main` | head of the latest `release/2026.N` or fix branch `release/2026.N.P` | a tag `v2026.N.P` |
 | Host | the Pi, next to QA; stop it when idle | the Pi | own host preferred; never next to a running DEV |
 | Data | disposable | kept | kept and backed up |
@@ -187,6 +188,11 @@ A **portfolio backtest** shares that queue and priority. It loads daily bars onl
 2017-02-01. Only a run with these defaults counts for the decision about live rules portfolios; its
 rules, six checks and report files are described in the README under *Portfolio backtests*.
 
+**Rules-based portfolios** are an experiment for paper money: set `RULES_PORTFOLIOS_ENABLED=true` in
+QA's `.env` and recreate the backend. Turning it off again only hides the choice in "New portfolio";
+existing rules-based portfolios keep trading until they are closed. The README describes them under
+*Rules-based portfolios*.
+
 ## Logs
 
 **Settings** (in `.env`, read by the backend at start):
@@ -272,7 +278,8 @@ then `docker compose up -d --build --wait` as usual (the deploy script needs no 
 ## PRD (not set up yet)
 
 Same as QA in `~/apps/cadence-prd`, checking out a tag (`git checkout v2026.N.P`) with
-`ALPACA_PAPER=false`, the live keys and `ALPACA_ALLOW_LIVE=true`. Leave `BACKTESTS_ENABLED` at `false`.
+`ALPACA_PAPER=false`, the live keys and `ALPACA_ALLOW_LIVE=true`. Leave `BACKTESTS_ENABLED` and
+`RULES_PORTFOLIOS_ENABLED` at `false`; rules-based portfolios are never offered with live money anyway.
 
 ### Production-readiness checklist
 

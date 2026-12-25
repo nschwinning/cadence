@@ -111,6 +111,18 @@ describe('PaperTradingPage', () => {
     expect(screen.getByText('12')).toBeInTheDocument();
   });
 
+  it.each([
+    ['ai_buy_hold', 'AI-managed'],
+    ['technical_rules', 'Rules with indicators'],
+    ['ranking_rules', 'Rules without indicators'],
+  ])('says what manages a %s portfolio', async (key, label) => {
+    mockedGet.mockImplementation(routeGet([{ ...session, strategy_key: key }]));
+
+    renderWithClient(<PaperTradingPage />);
+
+    expect(await screen.findByText(label)).toBeInTheDocument();
+  });
+
   it('folds the holdings count into the row', async () => {
     mockedGet.mockImplementation(routeGet([session]));
 
@@ -186,7 +198,7 @@ describe('PaperTradingPage', () => {
     ).not.toBeInTheDocument();
 
     await user.click(
-      screen.getByRole('button', { name: 'Build an AI portfolio' }),
+      screen.getByRole('button', { name: 'New portfolio' }),
     );
 
     const dialog = await screen.findByRole('dialog');

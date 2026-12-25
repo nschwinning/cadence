@@ -7,6 +7,8 @@ import {
 } from '@tanstack/react-query';
 import { apiClient } from './client';
 import { dashboardKeys } from './dashboard';
+import { orderKeys } from './orders';
+import { portfolioKeys } from './portfolios';
 import type {
   BenchmarkCatalogEntry,
   ClosedPositionListResponse,
@@ -83,15 +85,17 @@ export const paperTradingKeys = {
  * Invalidate every cache surface a session-level change can affect: the
  * paper-trading queries (session lists, KPIs, value history, comparison, sector
  * performance), the dashboard aggregates (hero tiles, leaderboard, combined
- * equity curve, overview, universe metrics), and the AI runs history + run
- * detail. A build/rebalance/close/capital/scope/benchmark/archive change touches
- * all three surfaces, so they must refresh together — otherwise the dashboard
- * and runs views stay stale until a page reload. The AI-runs prefix is written
+ * equity curve, overview, universe metrics), the portfolio's holdings, its
+ * orders, and the AI runs history + run detail. A build/rebalance/close/capital/
+ * scope/benchmark/archive change touches these surfaces, so they must refresh
+ * together — otherwise some views stay stale until a page reload. The AI-runs prefix is written
  * as a literal to avoid a circular import with `aiPortfolio.ts`.
  */
 export function invalidateSessionDependents(queryClient: QueryClient): void {
   queryClient.invalidateQueries({ queryKey: paperTradingKeys.all });
   queryClient.invalidateQueries({ queryKey: dashboardKeys.all });
+  queryClient.invalidateQueries({ queryKey: portfolioKeys.all });
+  queryClient.invalidateQueries({ queryKey: orderKeys.all });
   queryClient.invalidateQueries({ queryKey: ['ai-portfolio', 'runs'] });
 }
 

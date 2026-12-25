@@ -12,6 +12,7 @@ const OWNER_PATHS: Record<OrderOwner, string> = {
 };
 
 export const orderKeys = {
+  all: ['orders'] as const,
   owner: (owner: OrderOwner, ownerId: string, offset: number) =>
     ['orders', owner, ownerId, offset] as const,
 };

@@ -1,10 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import {
+  aiPortfolioKeys,
   isTerminalEventStatus,
   useBuildStatus,
   useRebalanceSession,
 } from '../../api/aiPortfolio';
+import { invalidateSessionDependents } from '../../api/paperTrading';
 import type {
   AIEventStatus,
   AIRebalanceResultPayload,
@@ -123,6 +126,7 @@ function RebalanceResult({
  * {@link RebalanceFeedback} so both read the same live status.
  */
 export function useRebalanceAction(sessionId: string) {
+  const queryClient = useQueryClient();
   const rebalance = useRebalanceSession(sessionId);
   const [eventId, setEventId] = useState<string | null>(null);
 
@@ -132,6 +136,15 @@ export function useRebalanceAction(sessionId: string) {
   const terminal = status ? isTerminalEventStatus(status) : false;
   const running = eventId !== null && !terminal;
   const busy = rebalance.isPending || running;
+
+  // Trades, holdings and values only change while the run executes, so refresh when it ends.
+  useEffect(() => {
+    if (!terminal) return;
+    void queryClient.invalidateQueries({
+      queryKey: aiPortfolioKeys.sessionEventsPrefix(sessionId),
+    });
+    invalidateSessionDependents(queryClient);
+  }, [terminal, eventId, sessionId, queryClient]);
 
   const handleRebalance = () => {
     rebalance.mutate(undefined, {

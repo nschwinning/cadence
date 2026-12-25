@@ -58,7 +58,7 @@ describe('HoldingsOverlapSection', () => {
       }),
     );
     expect(screen.getByTestId('holdings-overlap-empty')).toHaveTextContent(
-      'Overlap needs at least two AI portfolios with positions.',
+      'Overlap needs at least two portfolios with positions.',
     );
     expect(screen.queryByTestId('overlap-pair')).not.toBeInTheDocument();
   });

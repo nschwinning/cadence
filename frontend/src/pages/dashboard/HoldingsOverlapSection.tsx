@@ -15,7 +15,7 @@ function PortfolioLink({ id, label }: { id: string; label: string }) {
 }
 
 /**
- * Current-holdings overlap between the active AI portfolios: a ranked pair list
+ * Current-holdings overlap between the active portfolios: a ranked pair list
  * (server order, most similar first) and the names held by at least two of them.
  */
 export function HoldingsOverlapSection({ data }: { data: DashboardHoldingsOverlap }) {
@@ -23,7 +23,7 @@ export function HoldingsOverlapSection({ data }: { data: DashboardHoldingsOverla
     return (
       <div className={CARD_CLASS}>
         <p className="p-6 text-slate-500" data-testid="holdings-overlap-empty">
-          Overlap needs at least two AI portfolios with positions.
+          Overlap needs at least two portfolios with positions.
         </p>
       </div>
     );

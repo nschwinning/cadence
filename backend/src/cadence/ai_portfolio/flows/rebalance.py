@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import time
 import uuid
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -28,6 +28,7 @@ from cadence.ai_portfolio._helpers import (
     _build_holdings,
     _build_run_stats,
     _candidates_from_universe,
+    _churn_control,
     _elapsed_ms,
     _exclude_unexecutable_candidates,
     _fail_event,
@@ -49,12 +50,14 @@ from cadence.ai_portfolio.constants import (
     FUNDAMENTALS_PROMPT_VERSION,
     NEWS_SENTIMENT_PROMPT_VERSION,
     PRICE_ML_PROMPT_VERSION,
+    RULE_VARIANTS,
     TREND_PROMPT_VERSION,
     EventStatus,
     PromptKind,
 )
 from cadence.ai_portfolio.events import get_event
-from cadence.ai_portfolio.executor import AIPortfolioExecutor, ChurnControl
+from cadence.ai_portfolio.executor import AIPortfolioExecutor
+from cadence.ai_portfolio.flows.rules_rebalance import RULES_RUN_TRIGGER, run_rules_rebalance
 from cadence.ai_portfolio.notifications import (
     _notify_rebalance_skipped,
     _notify_safely,
@@ -223,7 +226,15 @@ def run_rebalance_event(
         # crypto-involved so the weekend run can open its crypto sleeve from cash.
         # Established sessions are unaffected (they hold positions or carry picks);
         # the "no free cash to buy crypto" guard below still skips a cashless shell.
-        if crypto_only and not any_crypto and not full_ledger and not portfolio.stocks:
+        # Rules-based sessions hold stocks only, so their empty shell stays skipped.
+        rules_based = session_row.strategy_key in RULE_VARIANTS
+        if (
+            crypto_only
+            and not rules_based
+            and not any_crypto
+            and not full_ledger
+            and not portfolio.stocks
+        ):
             any_crypto = True
 
         # Value the session once (marked to market) and reason off its OWN free
@@ -288,7 +299,7 @@ def run_rebalance_event(
                 orders_skipped=0,
                 details=[{"skipped": True, "reason": skip_reason}],
                 status=RunStatus.SUCCESS,
-                run_trigger="ai_rebalance",
+                run_trigger=RULES_RUN_TRIGGER if rules_based else "ai_rebalance",
                 duration_ms=_elapsed_ms(t0),
                 ai_portfolio_event_id=event.id,
             )
@@ -310,6 +321,23 @@ def run_rebalance_event(
             )
             _notify_rebalance_skipped(
                 notifier, portfolio.name, notify_reason, crypto_only=crypto_only
+            )
+            return
+
+        if rules_based:
+            run_rules_rebalance(
+                session,
+                event,
+                session_row,
+                broker,
+                notifier,
+                universe=universe,
+                ledger=ledger,
+                valuation=valuation,
+                blocked=blocked,
+                market_open=market_open,
+                run_date=_run_date(),
+                started=t0,
             )
             return
 
@@ -675,16 +703,6 @@ def run_rebalance_event(
             account_user_id=session_owner_id(session, session_row.id),
             purpose="ai_rebalance",
         )
-        churn = (
-            ChurnControl(
-                min_trade_usd=session_row.churn_min_trade_usd,
-                drift_band=session_row.churn_drift_band_pct,
-                min_holding_days=session_row.churn_min_holding_days,
-                now=datetime.now(tz=UTC),
-            )
-            if session_row.churn_control_enabled
-            else None
-        )
         trade_results = executor.execute_rebalance(
             targets=targets,
             current_positions=positions,
@@ -697,7 +715,7 @@ def run_rebalance_event(
             fractionable=fractionable,
             blocked=blocked,
             cash_fraction=cash_fraction,
-            churn=churn,
+            churn=_churn_control(session_row),
             opened_at={entry.ticker: entry.opened_at for entry in ledger},
         )
 

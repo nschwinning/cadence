@@ -235,7 +235,15 @@ describe('SavingsPlanCard', () => {
     expect(screen.queryByRole('button', { name: 'Set up savings plan' })).not.toBeInTheDocument();
   });
 
-  it('renders nothing for a non-AI session', () => {
+  it.each(['technical_rules', 'ranking_rules'])(
+    'offers a savings plan on a rules-based portfolio (%s)',
+    (strategyKey) => {
+      renderCard(<SavingsPlanCard session={makeSession({ strategy_key: strategyKey })} canAct />);
+      expect(screen.getByRole('button', { name: 'Set up savings plan' })).toBeInTheDocument();
+    },
+  );
+
+  it('renders nothing for a session no one manages', () => {
     const { container } = renderCard(
       <SavingsPlanCard session={makeSession({ strategy_key: 'equal_weight' })} canAct />,
     );

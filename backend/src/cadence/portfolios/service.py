@@ -213,15 +213,18 @@ def update_portfolio_stocks(
     session: Session,
     portfolio_id: uuid.UUID,
     stocks: list[str],
+    *,
+    allow_empty: bool = False,
 ) -> Portfolio:
     """Replace a portfolio's ticker list (used during rebalance).
 
     Raises:
         PortfolioNotFoundError: if no portfolio has ``portfolio_id``.
-        PortfolioValidationError: if the normalized ticker list is empty.
+        PortfolioValidationError: if the normalized ticker list is empty, unless
+            ``allow_empty`` is set.
     """
     portfolio = get_portfolio(session, portfolio_id)
-    portfolio.stocks = normalize_tickers(stocks)
+    portfolio.stocks = [] if allow_empty and not stocks else normalize_tickers(stocks)
     session.commit()
     session.refresh(portfolio)
     return portfolio

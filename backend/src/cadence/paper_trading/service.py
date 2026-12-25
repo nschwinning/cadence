@@ -21,6 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from cadence.accounts.lookups import session_owner_id
+from cadence.ai_portfolio.constants import RULE_VARIANTS
 from cadence.assets.category import AssetCategory, AssetScope, scope_categories
 from cadence.assets.models import Asset
 from cadence.assets.service import normalize_ticker
@@ -97,7 +98,7 @@ def create_session(
     rebalance_prompt_version: int,
     crypto_rebalance_prompt_version: int,
     benchmark: Benchmark,
-    model: str = settings.AI_PORTFOLIO_MODEL,
+    model: str | None = settings.AI_PORTFOLIO_MODEL,
     allocated_capital: float = DEFAULT_ALLOCATED_CAPITAL,
     max_allocation_pct: float = 1.0,
     schedule_mode: ScheduleMode = ScheduleMode.SCHEDULED,
@@ -393,11 +394,13 @@ def change_session_model(
     Raises:
         SessionNotFoundError: if no session has ``session_id``.
         SessionArchivedError: if the session is archived (it never runs again).
-        InvalidModelError: if ``model`` is outside the catalog or retired (the
-            session's model is left unchanged).
+        InvalidModelError: if ``model`` is outside the catalog or retired, or the
+            portfolio is rules-based (the session's model is left unchanged).
     """
     resolved = validated_target_model(model)
     row = get_session(session, session_id)
+    if row.strategy_key in RULE_VARIANTS:
+        raise InvalidModelError("rules-based portfolios use no AI model")
     if row.archived_at is not None:
         raise SessionArchivedError(f"Session {session_id} is archived")
     row.model = resolved.value
@@ -467,8 +470,8 @@ def change_session_scope(
     successful no-op.
 
     Raises:
-        InvalidAssetScopeError: if ``scope`` is not a supported scope (the session
-            is left unchanged).
+        InvalidAssetScopeError: if ``scope`` is not a supported scope, or the portfolio
+            is rules-based (the session is left unchanged).
         SessionNotFoundError: if no session has ``session_id``.
         cadence.broker.ConnectionError: if a required liquidation cannot reach the
             broker (the scope is left unchanged); mapped to 503 by the app handler.
@@ -482,6 +485,8 @@ def change_session_scope(
         ) from exc
 
     row = get_session(session, session_id)
+    if row.strategy_key in RULE_VARIANTS:
+        raise InvalidAssetScopeError("rules-based portfolios hold stocks only")
     current = (row.session_metadata or {}).get("asset_types", AssetScope.BOTH.value)
     if current == resolved.value:
         return row  # no-op: unchanged scope never liquidates or mutates the session
