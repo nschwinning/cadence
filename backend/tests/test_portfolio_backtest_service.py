@@ -64,13 +64,13 @@ def test_the_default_end_skips_closed_days() -> None:
     assert portfolio_service.default_request(date(2026, 1, 20)).end == date(2026, 1, 16)
 
 
-def test_a_run_is_queued_with_its_eight_simulations(db_session: Session) -> None:
+def test_a_run_is_queued_with_its_simulations(db_session: Session) -> None:
     run = create_portfolio_run(db_session)
     assert (run.kind, run.status, run.combinations_done, run.combinations_total) == (
         "portfolio",
         "queued",
         0,
-        8,
+        17,
     )
 
 

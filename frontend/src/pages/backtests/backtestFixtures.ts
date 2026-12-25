@@ -10,6 +10,7 @@ import type {
   PortfolioBacktestRun,
   PortfolioBacktestSummary,
   PortfolioFigures,
+  PortfolioScheduleFigures,
   PortfolioSeries,
 } from '../../types/api';
 
@@ -252,8 +253,8 @@ export function makePortfolioSummary(
     owner: 'alice',
     status: 'succeeded',
     step: null,
-    combinations_done: 8,
-    combinations_total: 8,
+    combinations_done: 17,
+    combinations_total: 17,
     error: null,
     created_at: '2026-12-24T09:00:00Z',
     started_at: '2026-12-24T09:00:01Z',
@@ -329,6 +330,54 @@ const PORTFOLIO_SERIES: readonly PortfolioSeries[] = [
   },
 ];
 
+const PORTFOLIO_SCHEDULES: readonly PortfolioScheduleFigures[] = [
+  {
+    version: 'with_indicators',
+    schedule: 'monthly',
+    figures: makePortfolioFigures(),
+    higher_cost_return: 0.85,
+  },
+  {
+    version: 'with_indicators',
+    schedule: 'weekly',
+    figures: makePortfolioFigures({
+      total_return: 0.95,
+      yearly_return: 0.08,
+      max_drawdown: 0.18,
+      first_half_return: 0.45,
+      second_half_return: 0.34,
+      yearly_turnover: 2.5,
+      orders: 410,
+      total_cost: 210.25,
+    }),
+    higher_cost_return: 0.78,
+  },
+  {
+    version: 'with_indicators',
+    schedule: 'daily',
+    figures: makePortfolioFigures({ total_return: 0.75 }),
+    higher_cost_return: 0.5,
+  },
+  {
+    version: 'without_indicators',
+    schedule: 'monthly',
+    figures: makePortfolioFigures({ total_return: 1.2 }),
+    higher_cost_return: 1.15,
+  },
+  {
+    version: 'without_indicators',
+    schedule: 'weekly',
+    figures: makePortfolioFigures({ total_return: 1.1 }),
+    higher_cost_return: 1.0,
+  },
+  {
+    version: 'without_indicators',
+    schedule: 'daily',
+    figures: makePortfolioFigures({ total_return: 1.05 }),
+    higher_cost_return: 0.88,
+  },
+];
+
 export function makePortfolioRun(
   overrides: Partial<PortfolioBacktestRun> = {},
 ): PortfolioBacktestRun {
@@ -381,6 +430,7 @@ export function makePortfolioRun(
         total_cost: 16.5,
       },
       series: PORTFOLIO_SERIES,
+      schedules: PORTFOLIO_SCHEDULES,
     },
     limits: ['Today’s stock list is used for the whole period.'],
     ...overrides,

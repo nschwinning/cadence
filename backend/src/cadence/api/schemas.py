@@ -2974,6 +2974,18 @@ class IndicatorEffectRead(BaseModel):
     total_cost: float
 
 
+class ScheduleFiguresRead(BaseModel):
+    """One version of the rules, decided monthly, weekly or daily."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    version: RuleVersion
+    schedule: RebalanceCadence
+    figures: PortfolioFigures
+    #: Total return at the run's higher slippage.
+    higher_cost_return: float
+
+
 class PortfolioBacktestResultRead(BaseModel):
     """What a succeeded portfolio run found."""
 
@@ -2981,6 +2993,8 @@ class PortfolioBacktestResultRead(BaseModel):
     indicator_effect: IndicatorEffectRead
     #: The four variants (main first), the comparisons, then the two with higher costs.
     series: list[PortfolioSeriesRead]
+    #: Empty for a run from before the weekly and daily simulations existed.
+    schedules: list[ScheduleFiguresRead]
 
 
 class PortfolioBacktestRunRead(PortfolioBacktestSummaryRead):

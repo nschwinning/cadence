@@ -11,7 +11,11 @@ from sqlalchemy.orm import Session
 from tests.portfolio_backtest_fixtures import TICKERS, create_portfolio_run
 from tests.test_auth import auth_on  # noqa: F401  (fixture)
 from tests.test_backtests_api import URL, _files, _rows
-from tests.test_portfolio_backtests_api import _completed_run, runner  # noqa: F401  (fixture)
+from tests.test_portfolio_backtests_api import (  # noqa: F401  (fixture)
+    _completed_run,
+    _remove_schedules,
+    runner,
+)
 from tests.test_user_ownership import _alice, users  # noqa: F401  (fixture)
 
 from cadence.backtests import portfolio_service
@@ -23,6 +27,7 @@ from cadence.backtests.constants import (
 from cadence.backtests.models import BacktestRun
 
 DEFAULT_NOTE = "Only a run with default settings counts"
+SCHEDULE_HEADING = "## Monthly, weekly and daily rebalancing\n"
 
 
 def _report(client: TestClient, run: BacktestRun) -> dict[str, str]:
@@ -99,6 +104,39 @@ def test_the_summary_states_settings_checks_figures_and_limits(
     assert DEFAULT_NOTE in summary
     for limit in PORTFOLIO_RESULT_LIMITS:
         assert limit in summary
+
+
+def test_the_summary_compares_the_schedules_and_says_when_another_one_counts(
+    client: TestClient, db_session: Session
+) -> None:
+    run = _completed_run(db_session)
+    summary = _report(client, run)["report.md"]
+    section = summary.split(SCHEDULE_HEADING)[1].split("\n## ")[0]
+    rows = [line.split(" | ") for line in section.splitlines() if "indicators |" in line]
+    assert [(row[0].removeprefix("| "), row[1]) for row in rows] == [
+        (version, schedule)
+        for version in ("With indicators", "Without indicators")
+        for schedule in ("Monthly", "Weekly", "Daily")
+    ]
+    results = portfolio_service.results(db_session, run.id)
+    weekly = results[PortfolioSeries.MAIN_WEEKLY].figures
+    expensive = results[PortfolioSeries.MAIN_WEEKLY_10BPS].figures
+    assert rows[1][2] == f"{weekly['total_return']:.2%}"
+    assert rows[1][8] == str(weekly["orders"])
+    assert rows[1][10] == f"{expensive['total_return']:.2%} |"
+    assert "makes a lucky result more likely" in section
+    assert "in both halves of the period and at 10 bps slippage" in section
+
+
+def test_the_other_tables_of_the_summary_stay_monthly(
+    client: TestClient, db_session: Session
+) -> None:
+    run = _completed_run(db_session)
+    summary = _report(client, run)["report.md"]
+    before, comparison = summary.split(SCHEDULE_HEADING)
+    _remove_schedules(db_session, run)
+    older = _report(client, run)["report.md"]
+    assert older == before + "## " + comparison.split("\n## ", 1)[1]
 
 
 def test_a_run_with_default_settings_carries_no_note(

@@ -1,4 +1,4 @@
-"""Pure monthly simulation of a portfolio that trades to target weights.
+"""Pure simulation of a portfolio that trades to target weights.
 
 Sizing and limits follow the live ``AIPortfolioExecutor`` with churn control; the parity test
 keeps both in line.
@@ -10,13 +10,14 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from itertools import pairwise
-from math import floor, inf
+from math import floor
 
 from cadence.ai_portfolio.executor import EQUITY_QTY_PRECISION, MIN_EQUITY_NOTIONAL_USD
 from cadence.assets.category import AssetCategory
 from cadence.backtests.calendar import trading_days
 from cadence.backtests.metrics import Costs
 from cadence.broker.models import OrderSide
+from cadence.paper_trading.constants import RebalanceCadence
 from cadence.portfolio_rules.rules import (
     VARIANTS,
     PortfolioDecision,
@@ -189,106 +190,144 @@ class PortfolioSimulation:
     total_cost: float
 
 
-def rebalance_days(first_day: date, last_day: date) -> list[tuple[date, date]]:
+def rebalance_days(
+    first_day: date, last_day: date, cadence: RebalanceCadence
+) -> list[tuple[date, date]]:
     """Each decision day with the trading day on which its orders are filled.
 
-    Decisions follow the last close before the period and the last close of every month.
+    Decisions follow the last close before the period and the last close of every day, calendar
+    week or month.
     """
-    before = trading_days(first_day - timedelta(days=10), first_day - timedelta(days=1))[-1]
-    days = [before, *trading_days(first_day, last_day)]
     return [
         (day, following)
-        for day, following in pairwise(days)
-        if day == before or day.month != following.month
+        for index, (day, following) in enumerate(_day_pairs(first_day, last_day))
+        if index == 0 or _is_last_of_its_period(day, following, cadence)
     ]
 
 
-def simulate_portfolio(
-    prices: DailyPrices,
-    first_day: date,
-    last_day: date,
-    *,
-    capital: float,
-    costs: Costs,
-    limits: TradingLimits,
-    choose: Callable[[date, Collection[str]], Targets],
-) -> PortfolioSimulation:
-    """Trade to the targets that ``choose`` returns for each decision day and the held stocks."""
-    decision_days = {
-        following: day for day, following in rebalance_days(first_day, last_day)
-    }
-    # The latest close per stock, for its value and for sizing on a day without a bar.
-    marks = {
-        ticker: max((day, close) for day, close in closes.items() if day < first_day)[1]
-        for ticker, closes in prices.closes.items()
-        if any(day < first_day for day in closes)
-    }
-    cash = capital
-    holdings: dict[str, float] = {}
-    orders: list[SimulatedOrder] = []
-    daily_values: DailyValues = []
-    position_counts: list[int] = []
-    cash_shares: list[float] = []
-    traded_value = 0.0
+def _day_pairs(first_day: date, last_day: date) -> list[tuple[date, date]]:
+    """Every trading day of the period with the trading day before it, which comes first."""
+    before = trading_days(first_day - timedelta(days=10), first_day - timedelta(days=1))[-1]
+    return list(pairwise([before, *trading_days(first_day, last_day)]))
 
-    for day in trading_days(first_day, last_day):
-        decision_day = decision_days.get(day)
-        if decision_day is not None:
-            targets = choose(decision_day, holdings.keys())
-            opens = {
-                ticker: series[day] for ticker, series in prices.opens.items() if day in series
-            }
-            plan = plan_orders(
-                targets.weights,
-                holdings,
-                cash,
-                {**marks, **opens},
-                tradable=opens.keys(),
-                limits=limits,
-                costs=costs,
-            )
-            for order in [*plan.sales, *plan.purchases]:
-                fill = _fill(order, day, costs, targets.reasons[order.ticker])
-                orders.append(fill)
-                traded_value += order.value
-                if order.side is OrderSide.BUY:
-                    cash -= order.value + fill.cost
-                    quantity = holdings.get(order.ticker, 0.0) + order.quantity
-                else:
-                    cash += order.value - fill.cost
-                    quantity = holdings[order.ticker] - order.quantity
-                holdings[order.ticker] = round(quantity, EQUITY_QTY_PRECISION)
-                if holdings[order.ticker] <= 0:
-                    del holdings[order.ticker]
-            orders += [
-                SimulatedOrder(
-                    day=day,
-                    ticker=order.ticker,
-                    side=order.side,
-                    quantity=order.quantity,
-                    price=None,
-                    cost=0.0,
-                    reason=f"skipped, no price that day ({targets.reasons[order.ticker]})",
-                )
-                for order in plan.skipped
-            ]
 
-        for ticker, closes in prices.closes.items():
+def _is_last_of_its_period(day: date, following: date, cadence: RebalanceCadence) -> bool:
+    match cadence:
+        case RebalanceCadence.DAILY:
+            return True
+        case RebalanceCadence.WEEKLY:
+            return day.isocalendar()[:2] != following.isocalendar()[:2]
+        case RebalanceCadence.MONTHLY:
+            return day.month != following.month
+
+
+#: The readings of all stocks on one decision day.
+Readings = Mapping[str, StockReading]
+#: Returns the targets for a decision day from its readings and the held stocks.
+Choose = Callable[[date, Readings, Collection[str]], Targets]
+
+
+class PortfolioSimulator:
+    """One portfolio that trades to chosen targets, advanced one trading day at a time."""
+
+    def __init__(
+        self,
+        prices: DailyPrices,
+        first_day: date,
+        *,
+        cadence: RebalanceCadence,
+        capital: float,
+        costs: Costs,
+        limits: TradingLimits,
+        choose: Choose,
+    ) -> None:
+        self.cadence = cadence
+        self._prices = prices
+        self._costs = costs
+        self._limits = limits
+        self._choose = choose
+        # The latest close per stock, for its value and for sizing on a day without a bar.
+        self._marks = {
+            ticker: max((day, close) for day, close in closes.items() if day < first_day)[1]
+            for ticker, closes in prices.closes.items()
+            if any(day < first_day for day in closes)
+        }
+        self._cash = capital
+        self._holdings: dict[str, float] = {}
+        self._targets: Targets | None = None
+        self._orders: list[SimulatedOrder] = []
+        self._daily_values: DailyValues = []
+        self._position_counts: list[int] = []
+        self._cash_shares: list[float] = []
+        self._traded_value = 0.0
+
+    def decide(self, day: date, readings: Readings) -> None:
+        """Choose the targets after the close of ``day``; the next day's open trades to them."""
+        self._targets = self._choose(day, readings, self._holdings.keys())
+
+    def advance(self, day: date) -> None:
+        """Trade at the open of ``day`` if there was a decision, and value the close."""
+        if self._targets is not None:
+            self._trade(day, self._targets)
+            self._targets = None
+        for ticker, closes in self._prices.closes.items():
             if day in closes:
-                marks[ticker] = closes[day]
-        value = cash + sum(quantity * marks[ticker] for ticker, quantity in holdings.items())
-        daily_values.append((day, value))
-        position_counts.append(len(holdings))
-        cash_shares.append(cash / value)
+                self._marks[ticker] = closes[day]
+        value = self._cash + sum(
+            quantity * self._marks[ticker] for ticker, quantity in self._holdings.items()
+        )
+        self._daily_values.append((day, value))
+        self._position_counts.append(len(self._holdings))
+        self._cash_shares.append(self._cash / value)
 
-    return PortfolioSimulation(
-        daily_values=daily_values,
-        orders=orders,
-        average_positions=sum(position_counts) / len(position_counts),
-        average_cash_share=sum(cash_shares) / len(cash_shares),
-        traded_value=traded_value,
-        total_cost=sum(order.cost for order in orders),
-    )
+    def result(self) -> PortfolioSimulation:
+        return PortfolioSimulation(
+            daily_values=self._daily_values,
+            orders=self._orders,
+            average_positions=sum(self._position_counts) / len(self._position_counts),
+            average_cash_share=sum(self._cash_shares) / len(self._cash_shares),
+            traded_value=self._traded_value,
+            total_cost=sum(order.cost for order in self._orders),
+        )
+
+    def _trade(self, day: date, targets: Targets) -> None:
+        opens = {
+            ticker: series[day] for ticker, series in self._prices.opens.items() if day in series
+        }
+        plan = plan_orders(
+            targets.weights,
+            self._holdings,
+            self._cash,
+            {**self._marks, **opens},
+            tradable=opens.keys(),
+            limits=self._limits,
+            costs=self._costs,
+        )
+        for order in [*plan.sales, *plan.purchases]:
+            fill = _fill(order, day, self._costs, targets.reasons[order.ticker])
+            self._orders.append(fill)
+            self._traded_value += order.value
+            if order.side is OrderSide.BUY:
+                self._cash -= order.value + fill.cost
+                quantity = self._holdings.get(order.ticker, 0.0) + order.quantity
+            else:
+                self._cash += order.value - fill.cost
+                quantity = self._holdings[order.ticker] - order.quantity
+            self._holdings[order.ticker] = round(quantity, EQUITY_QTY_PRECISION)
+            if self._holdings[order.ticker] <= 0:
+                del self._holdings[order.ticker]
+        self._orders += [
+            SimulatedOrder(
+                day=day,
+                ticker=order.ticker,
+                side=order.side,
+                quantity=order.quantity,
+                price=None,
+                cost=0.0,
+                reason=f"skipped, no price that day ({targets.reasons[order.ticker]})",
+            )
+            for order in plan.skipped
+        ]
 
 
 def _fill(order: PlannedOrder, day: date, costs: Costs, reason: str) -> SimulatedOrder:
@@ -305,105 +344,66 @@ def _fill(order: PlannedOrder, day: date, costs: Costs, reason: str) -> Simulate
     )
 
 
-@dataclass(frozen=True)
-class RulesSimulation:
-    simulation: PortfolioSimulation
-    decisions: list[tuple[date, PortfolioDecision]]
-
-
-#: The readings of every decision day, shared by all simulations of a run.
-Readings = Mapping[date, Mapping[str, StockReading]]
-
-
-def simulate_rules(
-    prices: DailyPrices,
-    readings: Readings,
-    parameters: RuleParameters,
+def simulate_together(
+    simulators: Collection[PortfolioSimulator],
     first_day: date,
     last_day: date,
-    *,
-    capital: float,
-    costs: Costs,
-    limits: TradingLimits,
-) -> RulesSimulation:
-    """Follow the portfolio rules over the stocks of ``prices``."""
-    eligible = dict.fromkeys(prices.closes, AssetCategory.STOCK)
-    decisions: list[tuple[date, PortfolioDecision]] = []
+    read: Callable[[date], Readings],
+) -> None:
+    """Advance all ``simulators`` through the period.
 
-    def choose(day: date, held: Collection[str]) -> Targets:
-        decision = decide(readings[day], parameters, eligible=eligible, held=held)
-        decisions.append((day, decision))
+    ``read`` is called once per decision day, and its result is dropped after the decisions:
+    the readings of all days would need too much memory.
+    """
+    decision_days = {
+        cadence: {day for day, _ in rebalance_days(first_day, last_day, cadence)}
+        for cadence in {simulator.cadence for simulator in simulators}
+    }
+    for day, following in _day_pairs(first_day, last_day):
+        deciding = [item for item in simulators if day in decision_days[item.cadence]]
+        if deciding:
+            readings = read(day)
+            for simulator in deciding:
+                simulator.decide(day, readings)
+            del readings
+        for simulator in simulators:
+            simulator.advance(following)
+
+
+def follow_rules(
+    parameters: RuleParameters,
+    tickers: Collection[str],
+    record: Callable[[date, PortfolioDecision], None] = lambda day, decision: None,
+) -> Choose:
+    """Follow the portfolio rules over ``tickers``; ``record`` receives every decision."""
+    eligible = dict.fromkeys(tickers, AssetCategory.STOCK)
+
+    def choose(day: date, readings: Readings, held: Collection[str]) -> Targets:
+        decision = decide(readings, parameters, eligible=eligible, held=held)
+        record(day, decision)
         return Targets(
             weights=decision.weights,
             reasons={item.ticker: item.reason for item in decision.decisions},
         )
 
-    simulation = simulate_portfolio(
-        prices,
-        first_day,
-        last_day,
-        capital=capital,
-        costs=costs,
-        limits=limits,
-        choose=choose,
-    )
-    return RulesSimulation(simulation=simulation, decisions=decisions)
+    return choose
 
 
-def simulate_equal_weight(
-    prices: DailyPrices,
-    readings: Readings,
-    first_day: date,
-    last_day: date,
-    *,
-    capital: float,
-    costs: Costs,
-    cash_reserve: float,
-) -> PortfolioSimulation:
-    """Hold every rankable stock with the same weight, rebalanced on the same days.
-
-    Without a drift band and a minimum trade, because the many small positions could never
-    reach them.
-    """
+def equal_weights(tickers: Collection[str]) -> Choose:
+    """Hold every rankable stock with the same weight."""
     lookback_days = VARIANTS[RuleVariant.MAIN].lookback_days
 
-    def choose(day: date, held: Collection[str]) -> Targets:
-        ranking = rank_stocks(readings[day], prices.closes.keys(), lookback_days)
+    def choose(day: date, readings: Readings, held: Collection[str]) -> Targets:
+        ranking = rank_stocks(readings, tickers, lookback_days)
         reasons = dict.fromkeys(held, "no longer rankable")
         reasons |= {stock.ticker: "equal weight of all rankable stocks" for stock in ranking}
         return Targets(
             weights={stock.ticker: 1 / len(ranking) for stock in ranking}, reasons=reasons
         )
 
-    return simulate_portfolio(
-        prices,
-        first_day,
-        last_day,
-        capital=capital,
-        costs=costs,
-        limits=TradingLimits(cash_reserve=cash_reserve),
-        choose=choose,
-    )
+    return choose
 
 
-def simulate_holding(
-    prices: DailyPrices,
-    ticker: str,
-    first_day: date,
-    last_day: date,
-    *,
-    capital: float,
-    costs: Costs,
-) -> PortfolioSimulation:
-    """Buy one stock on the first day and hold it."""
+def hold(ticker: str) -> Choose:
     targets = Targets(weights={ticker: 1.0}, reasons={ticker: "bought once and held"})
-    return simulate_portfolio(
-        prices,
-        first_day,
-        last_day,
-        capital=capital,
-        costs=costs,
-        # An endless drift band keeps the position as it was bought.
-        limits=TradingLimits(cash_reserve=0.0, drift_band=inf),
-        choose=lambda day, held: targets,
-    )
+    return lambda day, readings, held: targets

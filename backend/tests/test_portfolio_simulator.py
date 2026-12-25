@@ -1,11 +1,14 @@
-"""The monthly portfolio simulation, with hand-calculated results."""
+"""The portfolio simulation, with hand-calculated results."""
 
 from __future__ import annotations
 
+import gc
+import weakref
 from collections.abc import Collection, Mapping
 from datetime import date, datetime
 
 import pytest
+from tests.portfolio_backtest_fixtures import simulate_alone, simulate_rules
 
 from cadence.ai_portfolio.agent import AITargetAllocation
 from cadence.ai_portfolio.executor import AIPortfolioExecutor, ChurnControl
@@ -15,24 +18,25 @@ from cadence.backtests.portfolio_simulator import (
     DailyPrices,
     OrderPlan,
     PortfolioSimulation,
+    PortfolioSimulator,
+    Readings,
     Targets,
     TradingLimits,
+    equal_weights,
     plan_orders,
     rebalance_days,
-    simulate_equal_weight,
-    simulate_portfolio,
-    simulate_rules,
+    simulate_together,
 )
 from cadence.broker import stub
 from cadence.broker.models import OrderSide
 from cadence.broker.stub import StubBroker
 from cadence.config import settings
+from cadence.paper_trading.constants import RebalanceCadence
 from cadence.portfolio_rules.rules import (
     VARIANTS,
     Action,
     RuleVariant,
     StockReading,
-    read_market,
 )
 
 FREE = Costs(fee_bps=0, slippage_bps=0)
@@ -43,6 +47,7 @@ LIVE_LIMITS = TradingLimits(cash_reserve=0.015, drift_band=0.02, min_trade_usd=1
 FIRST_DAY, LAST_DAY = date(2025, 2, 3), date(2025, 3, 31)
 DECISION_1, FILL_1 = date(2025, 1, 31), date(2025, 2, 3)
 DECISION_2, FILL_2 = date(2025, 2, 28), date(2025, 3, 3)
+MONTHLY = RebalanceCadence.MONTHLY
 PRICE_DAYS = trading_days(date(2025, 1, 2), LAST_DAY)
 
 
@@ -65,13 +70,13 @@ def _simulate(
     costs: Costs = FREE,
     limits: TradingLimits = NO_LIMITS,
 ) -> PortfolioSimulation:
-    def choose(day: date, held: Collection[str]) -> Targets:
+    def choose(day: date, readings: Readings, held: Collection[str]) -> Targets:
         return Targets(
             weights=weights[day], reasons={ticker: "because" for ticker in prices.closes}
         )
 
-    return simulate_portfolio(
-        prices, FIRST_DAY, LAST_DAY, capital=capital, costs=costs, limits=limits, choose=choose
+    return simulate_alone(
+        prices, FIRST_DAY, LAST_DAY, choose, capital=capital, costs=costs, limits=limits
     )
 
 
@@ -88,7 +93,7 @@ def _trades(result: PortfolioSimulation) -> list[tuple[date, str, str, float]]:
 
 def test_decides_before_the_period_and_at_every_month_end() -> None:
     # 29 March 2024 is Good Friday; the period starts and ends within a month.
-    assert rebalance_days(date(2024, 2, 14), date(2024, 5, 31)) == [
+    assert rebalance_days(date(2024, 2, 14), date(2024, 5, 31), MONTHLY) == [
         (date(2024, 2, 13), date(2024, 2, 14)),
         (date(2024, 2, 29), date(2024, 3, 1)),
         (date(2024, 3, 28), date(2024, 4, 1)),
@@ -98,8 +103,79 @@ def test_decides_before_the_period_and_at_every_month_end() -> None:
 
 def test_friday_the_29th_fills_on_monday_the_1st() -> None:
     assert (date(2021, 1, 29), date(2021, 2, 1)) in rebalance_days(
-        date(2021, 1, 4), date(2021, 3, 1)
+        date(2021, 1, 4), date(2021, 3, 1), MONTHLY
     )
+
+
+def test_weekly_decisions_follow_the_last_close_of_each_week() -> None:
+    # The period starts on a Wednesday; 29 March 2024 is Good Friday.
+    assert rebalance_days(date(2024, 3, 20), date(2024, 4, 9), RebalanceCadence.WEEKLY) == [
+        (date(2024, 3, 19), date(2024, 3, 20)),
+        (date(2024, 3, 22), date(2024, 3, 25)),
+        (date(2024, 3, 28), date(2024, 4, 1)),
+        (date(2024, 4, 5), date(2024, 4, 8)),
+    ]
+
+
+def test_a_week_across_the_turn_of_the_year_has_one_decision() -> None:
+    # Monday 30 December 2024 to Friday 3 January 2025; 1 January is a holiday.
+    assert rebalance_days(date(2024, 12, 30), date(2025, 1, 7), RebalanceCadence.WEEKLY) == [
+        (date(2024, 12, 27), date(2024, 12, 30)),
+        (date(2025, 1, 3), date(2025, 1, 6)),
+    ]
+
+
+def test_daily_decisions_follow_every_close_but_the_last() -> None:
+    assert rebalance_days(date(2024, 3, 27), date(2024, 4, 2), RebalanceCadence.DAILY) == [
+        (date(2024, 3, 26), date(2024, 3, 27)),
+        (date(2024, 3, 27), date(2024, 3, 28)),
+        (date(2024, 3, 28), date(2024, 4, 1)),
+        (date(2024, 4, 1), date(2024, 4, 2)),
+    ]
+
+
+def test_simulations_share_the_readings_of_a_day_and_drop_them_afterwards() -> None:
+    class DayReadings(dict[str, StockReading]):
+        """A dict that a weak reference can watch."""
+
+    prices = _prices(AAA=100.0)
+    received: list[tuple[str, date, int]] = []
+    created: list[weakref.ref[DayReadings]] = []
+    read_days: list[date] = []
+
+    def read(day: date) -> Readings:
+        gc.collect()
+        assert [item for item in created if item() is not None] == []
+        readings = DayReadings()
+        read_days.append(day)
+        created.append(weakref.ref(readings))
+        return readings
+
+    def simulator(cadence: RebalanceCadence) -> PortfolioSimulator:
+        def choose(day: date, readings: Readings, held: Collection[str]) -> Targets:
+            received.append((cadence.value, day, id(readings)))
+            return Targets(weights={"AAA": 1.0}, reasons={"AAA": "because"})
+
+        return PortfolioSimulator(
+            prices,
+            FIRST_DAY,
+            cadence=cadence,
+            capital=1_000.0,
+            costs=FREE,
+            limits=NO_LIMITS,
+            choose=choose,
+        )
+
+    simulate_together(
+        [simulator(cadence) for cadence in RebalanceCadence], FIRST_DAY, LAST_DAY, read
+    )
+
+    every_day = [DECISION_1, *trading_days(FIRST_DAY, LAST_DAY)[:-1]]
+    assert read_days == every_day
+    # 28 February 2025 is a Friday and the end of a month: all three decide on the same readings.
+    shared = [(cadence, seen) for cadence, day, seen in received if day == DECISION_2]
+    assert {cadence for cadence, _ in shared} == {"daily", "weekly", "monthly"}
+    assert len({seen for _, seen in shared}) == 1
 
 
 # --- Orders and values ------------------------------------------------------
@@ -401,29 +477,22 @@ def _history(**series: dict[date, float]) -> DailyPrices:
     return DailyPrices(opens=series, closes=series)
 
 
-def _readings(prices: DailyPrices) -> dict[date, dict[str, StockReading]]:
-    return {
-        day: read_market(prices.closes, HISTORY, day)
-        for day, _ in rebalance_days(RULES_FIRST, RULES_LAST)
-    }
-
-
 def test_rules_hold_the_best_ranked_stocks_and_record_every_decision() -> None:
     prices = _history(**{f"S{index}": _curve(1 + index) for index in range(8)})
 
     result = simulate_rules(
         prices,
-        _readings(prices),
         VARIANTS[RuleVariant.MAIN],
         RULES_FIRST,
         RULES_LAST,
+        history=HISTORY,
         capital=10_000.0,
         costs=FREE,
         limits=LIVE_LIMITS,
     )
 
     assert [day for day, _ in result.decisions] == [
-        day for day, _ in rebalance_days(RULES_FIRST, RULES_LAST)
+        day for day, _ in rebalance_days(RULES_FIRST, RULES_LAST, MONTHLY)
     ]
     bought = [order.ticker for order in result.simulation.orders if order.day == RULES_FIRST]
     assert bought == ["S3", "S4", "S5", "S6", "S7"]
@@ -440,10 +509,10 @@ def test_only_the_variant_without_indicators_buys_a_stock_below_its_average() ->
     for variant in (RuleVariant.MAIN, RuleVariant.WITHOUT_INDICATORS):
         result = simulate_rules(
             prices,
-            _readings(prices),
             VARIANTS[variant],
             RULES_FIRST,
             RULES_LAST,
+            history=HISTORY,
             capital=10_000.0,
             costs=FREE,
             limits=LIVE_LIMITS,
@@ -472,10 +541,10 @@ def test_later_prices_do_not_change_earlier_decisions() -> None:
     def decisions(prices: DailyPrices) -> list[object]:
         result = simulate_rules(
             prices,
-            _readings(prices),
             VARIANTS[RuleVariant.MAIN],
             RULES_FIRST,
             RULES_LAST,
+            history=HISTORY,
             capital=10_000.0,
             costs=FREE,
             limits=LIVE_LIMITS,
@@ -488,14 +557,15 @@ def test_later_prices_do_not_change_earlier_decisions() -> None:
 
 
 def _equal_weight(prices: DailyPrices, costs: Costs = FREE) -> PortfolioSimulation:
-    return simulate_equal_weight(
+    return simulate_alone(
         prices,
-        _readings(prices),
         RULES_FIRST,
         RULES_LAST,
+        equal_weights(prices.closes.keys()),
+        history=HISTORY,
         capital=10_000.0,
         costs=costs,
-        cash_reserve=0.015,
+        limits=TradingLimits(cash_reserve=0.015),
     )
 
 
@@ -505,7 +575,7 @@ def test_equal_weight_includes_a_stock_once_it_is_rankable() -> None:
     # Its score needs a close 252 trading days before the decision.
     rankable_from = HISTORY[HISTORY.index(late_start) + 252 - 5]
     expected = next(
-        fill for day, fill in rebalance_days(RULES_FIRST, RULES_LAST) if day >= rankable_from
+        fill for day, fill in rebalance_days(RULES_FIRST, RULES_LAST, MONTHLY) if day >= rankable_from
     )
 
     result = _equal_weight(prices)

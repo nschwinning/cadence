@@ -7,6 +7,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Iterator, Sequence
 from datetime import date
+from typing import Any
 
 import pytest
 from sqlalchemy import Engine, delete, func, select
@@ -31,6 +32,7 @@ from cadence.backtests.portfolio_documents import (
 )
 from cadence.backtests.service import cancel_run
 from cadence.config import settings
+from cadence.portfolio_rules.rules import StockReading, read_market
 from cadence.strategy_bots.constants import MarketDataFeed
 from cadence.strategy_bots.strategy import Bar
 
@@ -68,6 +70,10 @@ def stocks(request: pytest.FixtureRequest) -> None:
 
 def _execute(session: Session, run: BacktestRun, source: StubHistoricalBars) -> BacktestRun:
     worker.execute_run(session, run.id, source)
+    return _reload(session, run)
+
+
+def _reload(session: Session, run: BacktestRun) -> BacktestRun:
     return session.get_one(BacktestRun, run.id, populate_existing=True)
 
 
@@ -76,11 +82,11 @@ def _result_count(session: Session, run: BacktestRun) -> int:
     return session.execute(query).scalar_one()
 
 
-def test_a_run_stores_all_eight_simulations(db_session: Session) -> None:
+def test_a_run_stores_all_simulations(db_session: Session) -> None:
     run = _execute(db_session, create_portfolio_run(db_session), _Source())
 
     assert (run.status, run.error, run.step) == ("succeeded", None, None)
-    assert (run.combinations_done, run.combinations_total) == (8, 8)
+    assert (run.combinations_done, run.combinations_total) == (17, 17)
     results = portfolio_service.results(db_session, run.id)
     assert list(results) == ALL_SERIES
     days = [day.isoformat() for day in trading_days(date(2024, 1, 2), date(2025, 1, 2))]
@@ -107,6 +113,15 @@ def test_the_variants_store_a_ranking_of_all_stocks_for_each_decision(
     assert all({row.ticker for row in ranking.stocks} == set(TICKERS) for ranking in rankings)
     assert results[PortfolioSeries.EQUAL_WEIGHT].rankings == []
     assert results[PortfolioSeries.SPY].rankings == []
+
+
+def test_only_monthly_variants_store_rankings(db_session: Session) -> None:
+    run = _execute(db_session, create_portfolio_run(db_session), _Source())
+    results = portfolio_service.results(db_session, run.id)
+
+    assert results[PortfolioSeries.MAIN_WEEKLY].rankings == []
+    assert results[PortfolioSeries.WITHOUT_INDICATORS_DAILY].rankings == []
+    assert results[PortfolioSeries.MAIN_DAILY].orders[0]["reason"]
 
 
 def test_spy_is_compared_but_never_ranked_or_listed_as_a_stock(db_session: Session) -> None:
@@ -149,6 +164,49 @@ def test_a_run_cancelled_while_it_works_stays_cancelled(db_session: Session) -> 
     assert _result_count(db_session, run) == 0
 
 
+def _on_every_decision_day(monkeypatch: pytest.MonkeyPatch, hook: Callable[[], object]) -> None:
+    def read_after_hook(*arguments: Any) -> dict[str, StockReading]:
+        hook()
+        return read_market(*arguments)
+
+    monkeypatch.setattr(worker, "read_market", read_after_hook)
+
+
+def test_the_step_names_the_month_that_is_simulated(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = create_portfolio_run(db_session)
+    steps: list[str | None] = []
+    _on_every_decision_day(monkeypatch, lambda: steps.append(_reload(db_session, run).step))
+
+    _execute(db_session, run, _Source())
+
+    assert list(dict.fromkeys(steps)) == [
+        "Simulating 2023-12",
+        *(f"Simulating 2024-{month:02}" for month in range(1, 13)),
+    ]
+
+
+def test_a_run_cancelled_during_the_simulation_stops_at_the_next_decision_day(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = create_portfolio_run(db_session)
+    decision_days: list[None] = []
+
+    def cancel_on_the_third_day() -> None:
+        decision_days.append(None)
+        if len(decision_days) == 3:
+            cancel_run(db_session, run.id)
+            db_session.commit()
+
+    _on_every_decision_day(monkeypatch, cancel_on_the_third_day)
+    run = _execute(db_session, run, _Source())
+
+    assert (run.status, run.combinations_done) == ("cancelled", 0)
+    assert len(decision_days) == 3
+    assert _result_count(db_session, run) == 0
+
+
 def test_the_worker_process_completes_a_run(test_engine: Engine) -> None:
     with Session(test_engine) as session:
         add_stocks(session)
@@ -171,7 +229,7 @@ def test_the_worker_process_completes_a_run(test_engine: Engine) -> None:
             assert completed.returncode == 0, completed.stderr
             run = session.get_one(BacktestRun, run_id, populate_existing=True)
             assert (run.status, run.error) == ("succeeded", None)
-            assert _result_count(session, run) == 8
+            assert _result_count(session, run) == 17
         finally:
             session.rollback()
             for model in (BacktestRun, HistoricalBarDay, HistoricalBarRange):

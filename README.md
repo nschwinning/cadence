@@ -28,7 +28,7 @@ rebalance**.
   breakdowns, per-portfolio AI (LLM) cost, and daily P&L reports via Pushover.
   Each AI run is recorded for per-run performance attribution.
 - **Backtests** (QA only, off by default) — run bot presets over past prices on 5-minute,
-  hourly and daily bars and compare them with buy-and-hold, or test the monthly portfolio rules.
+  hourly and daily bars and compare them with buy-and-hold, or test the portfolio rules.
   See *Backtests* below.
 
 ## Tech stack
@@ -182,6 +182,14 @@ stocks), *shorter look-back* (return from 126 trading days ago) and *without ind
 ranking decides). They are compared with equal weights of all stocks and with SPY. Main and equal
 weights are also simulated at 10 bps slippage.
 
+For comparison, *main* and *without indicators* are also simulated with **weekly** decisions (after
+the last close of each calendar week) and **daily** ones (after every close), and with every schedule
+at 10 bps slippage. The result lists monthly, weekly and daily below each other. This is information:
+the checks use monthly decisions, and live rules-based portfolios trade monthly. Comparing several
+schedules makes a lucky result more likely, so another schedule is only worth considering if it
+returned more than the monthly one of the same version in both halves of the period and at 10 bps
+slippage. Runs from before this comparison existed are shown without it.
+
 The result shows six **decision checks**. The rules should
 
 1. return more than equal weights over the whole period,
@@ -205,11 +213,11 @@ The report ZIP of a portfolio run contains:
 
 | File | Content |
 |---|---|
-| `report.md` | checks, effect of the indicators, figures, limits and a description of the files |
+| `report.md` | checks, effect of the indicators, schedule comparison, figures, limits and a description of the files |
 | `settings.json` | every setting of the run, including the rules' parameters |
-| `figures.csv` | all figures, one row per variant and comparison |
-| `daily_values.csv` | value of each variant and comparison at each close |
-| `rankings.csv` | every stock on every decision day, with its checks and the decision |
+| `figures.csv` | all figures, one row per simulation |
+| `daily_values.csv` | value of each simulation at each close |
+| `rankings.csv` | every stock on every decision day of the monthly variants, with its checks and the decision |
 | `orders.csv` | every simulated order; without a price it was skipped |
 | `data_coverage.csv` | the price bars found per stock |
 

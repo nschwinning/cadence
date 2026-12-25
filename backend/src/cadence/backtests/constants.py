@@ -24,7 +24,7 @@ class BacktestKind(StrEnum):
 
 
 class PortfolioSeries(StrEnum):
-    """The simulations of a portfolio backtest, in the order they are calculated and shown."""
+    """The simulations of a portfolio backtest, in the order they are shown."""
 
     MAIN = "main"
     BROADER = "broader"
@@ -34,6 +34,28 @@ class PortfolioSeries(StrEnum):
     SPY = "spy"
     MAIN_10BPS = "main_10bps"
     EQUAL_WEIGHT_10BPS = "equal_weight_10bps"
+    MAIN_WEEKLY = "main_weekly"
+    MAIN_DAILY = "main_daily"
+    WITHOUT_INDICATORS_WEEKLY = "without_indicators_weekly"
+    WITHOUT_INDICATORS_DAILY = "without_indicators_daily"
+    MAIN_WEEKLY_10BPS = "main_weekly_10bps"
+    MAIN_DAILY_10BPS = "main_daily_10bps"
+    WITHOUT_INDICATORS_10BPS = "without_indicators_10bps"
+    WITHOUT_INDICATORS_WEEKLY_10BPS = "without_indicators_weekly_10bps"
+    WITHOUT_INDICATORS_DAILY_10BPS = "without_indicators_daily_10bps"
+
+
+#: The series of the tables and the chart; the others only feed the schedule comparison.
+SHOWN_SERIES = (
+    PortfolioSeries.MAIN,
+    PortfolioSeries.BROADER,
+    PortfolioSeries.SHORTER_LOOKBACK,
+    PortfolioSeries.WITHOUT_INDICATORS,
+    PortfolioSeries.EQUAL_WEIGHT,
+    PortfolioSeries.SPY,
+    PortfolioSeries.MAIN_10BPS,
+    PortfolioSeries.EQUAL_WEIGHT_10BPS,
+)
 
 
 class BacktestStatus(StrEnum):
@@ -80,7 +102,7 @@ PORTFOLIO_DEFAULT_FEED = MarketDataFeed.SIP
 #: Less would run into the minimum trade with the positions of the broader variant.
 PORTFOLIO_MIN_CAPITAL = 5_000.0
 PORTFOLIO_MIN_STOCKS = 30
-#: Slippage of the two additional simulations with higher costs.
+#: Slippage of the additional simulations with higher costs.
 PORTFOLIO_HIGHER_SLIPPAGE_BPS = 10.0
 
 #: The market comparison; loaded with every run, never traded by it.

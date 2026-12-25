@@ -186,7 +186,7 @@ class BacktestTrade(Base):
 
 
 class PortfolioBacktestResult(Base):
-    """One simulation of a portfolio backtest: a variant, a comparison or one at higher costs."""
+    """One simulation of a portfolio backtest: a variant or comparison, its schedule and costs."""
 
     __tablename__ = "portfolio_backtest_results"
     __table_args__ = (

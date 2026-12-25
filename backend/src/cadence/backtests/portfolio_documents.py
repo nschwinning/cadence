@@ -20,7 +20,7 @@ class PortfolioSettings(Document):
     end: date
     initial_capital: float
     costs: Costs
-    #: Slippage of the two additional simulations with higher costs.
+    #: Slippage of the additional simulations with higher costs.
     higher_slippage_bps: float
     feed: MarketDataFeed
     limits: TradingLimits

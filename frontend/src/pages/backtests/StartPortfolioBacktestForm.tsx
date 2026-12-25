@@ -58,7 +58,11 @@ function RulesDescription() {
         </li>
       </ul>
       <p className="mt-3">
-        They are compared with SPY and with holding all stocks in equal weights. Only a run with the
+        For comparison, <em>main</em> and <em>without indicators</em> are also simulated with weekly
+        and with daily decisions. The checks use the monthly ones.
+      </p>
+      <p className="mt-3">
+        The variants are compared with SPY and with holding all stocks in equal weights. Only a run with the
         default settings counts for the decision about live portfolios.
       </p>
     </div>

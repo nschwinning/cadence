@@ -29,7 +29,6 @@ from cadence.backtests.constants import (
     BacktestKind,
     BacktestSegment,
     BacktestStatus,
-    PortfolioSeries,
 )
 from cadence.backtests.documents import (
     BacktestSettings,
@@ -48,8 +47,8 @@ from cadence.backtests.models import (
 )
 from cadence.backtests.portfolio_documents import OrderRecord, PortfolioSettings
 from cadence.backtests.portfolio_figures import portfolio_figures
-from cadence.backtests.portfolio_series import simulate_series
-from cadence.backtests.portfolio_simulator import DailyPrices, rebalance_days
+from cadence.backtests.portfolio_series import simulate_all_series
+from cadence.backtests.portfolio_simulator import DailyPrices, Readings
 from cadence.backtests.simulator import SimulationConfig, simulate
 from cadence.config import settings as app_settings
 from cadence.credentials.resolver import KeyResolver, historical_bars_for
@@ -291,14 +290,13 @@ class _PortfolioJob(_Job[PortfolioSettings]):
             raise NoPriceDataError(f"{MARKET_SYMBOL} has no price on {days[0]}")
 
         history = trading_days(history_start, settings.end)
-        readings = {}
-        for decision_day, _ in rebalance_days(days[0], days[-1]):
-            self.report(step=f"Calculating indicators ({decision_day:%Y-%m})")
-            readings[decision_day] = read_market(prices.closes, history, decision_day)
 
-        for done, series in enumerate(PortfolioSeries, start=1):
-            self.report(step=f"Simulating {series.replace('_', ' ')}")
-            result = simulate_series(series, settings, prices, market_prices, readings)
+        def read(decision_day: date) -> Readings:
+            self.report(step=f"Simulating {decision_day:%Y-%m}")
+            return read_market(prices.closes, history, decision_day)
+
+        results = simulate_all_series(settings, prices, market_prices, read)
+        for done, (series, result) in enumerate(results.items(), start=1):
             simulation = result.simulation
             figures = portfolio_figures(simulation, settings.initial_capital)
             self._session.add(

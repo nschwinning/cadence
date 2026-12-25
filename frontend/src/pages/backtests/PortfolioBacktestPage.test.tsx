@@ -15,6 +15,8 @@ const mockedGet = vi.mocked(apiClient.get);
 const NON_DEFAULT_NOTE =
   'This run does not use the default settings. Only a run with default settings counts for the decision about live portfolios.';
 
+const SCHEDULES_TABLE = 'Monthly, weekly and daily rebalancing';
+
 async function renderRun(run: PortfolioBacktestRun) {
   mockedGet.mockImplementation((url: string) => {
     if (url.endsWith('/system/environment')) {
@@ -76,7 +78,7 @@ it('shows what the indicators changed without calling a variant better', async (
   expect(row(table, 'Return')).toBe('Return90.00%120.00%-30.00 pp');
   expect(row(table, 'Largest drawdown')).toBe('Largest drawdown20.00%35.00%-15.00 pp');
   expect(row(table, 'Costs')).toBe('Costs$86.50$70.00+$16.50');
-  expect(screen.getByText(/For information, not a check/)).toBeInTheDocument();
+  expect(screen.getByText(/For information, not a check\. Differences are main minus/)).toBeInTheDocument();
 });
 
 it('lists the figures of all variants and comparisons with the main variant first', async () => {
@@ -96,6 +98,42 @@ it('lists the figures of all variants and comparisons with the main variant firs
     'Equal weights at 10 bps slippage',
   ]);
   expect(row('Figures', 'SPY')).toContain('+100.00%');
+});
+
+it('lists monthly, weekly and daily below each other for both versions', async () => {
+  await renderRun(makePortfolioRun());
+
+  const names = within(screen.getByRole('table', { name: SCHEDULES_TABLE }))
+    .getAllByRole('rowheader')
+    .map((header) => header.textContent);
+  expect(names).toEqual([
+    'With indicators, monthly',
+    'With indicators, weekly',
+    'With indicators, daily',
+    'Without indicators, monthly',
+    'Without indicators, weekly',
+    'Without indicators, daily',
+  ]);
+  expect(row(SCHEDULES_TABLE, 'With indicators, weekly')).toBe(
+    'With indicators, weekly+95.00%+8.00%18.00%+45.00%+34.00%250.00%410$210.25+78.00%',
+  );
+});
+
+it('says when another schedule is worth considering', async () => {
+  await renderRun(makePortfolioRun());
+
+  expect(screen.getByText(/makes a lucky result more likely/)).toHaveTextContent(
+    'only worth considering if it returned more than the monthly one of the same version in both halves of the period and at 10 bps slippage',
+  );
+});
+
+it('leaves out the schedules of a run that did not simulate them', async () => {
+  const run = makePortfolioRun();
+  if (!run.result) throw new Error('The fixture has no result');
+  await renderRun({ ...run, result: { ...run.result, schedules: [] } });
+
+  expect(screen.queryByRole('heading', { name: SCHEDULES_TABLE })).not.toBeInTheDocument();
+  expect(screen.getByRole('table', { name: 'Figures' })).toBeInTheDocument();
 });
 
 it('marks a partly covered year', async () => {
@@ -137,7 +175,7 @@ it('shows the progress of a running backtest and no result', async () => {
     }),
   );
 
-  expect(screen.getByText(/5 of 8 simulations · Simulating SPY/)).toBeInTheDocument();
+  expect(screen.getByText(/5 of 17 simulations · Simulating SPY/)).toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: 'Decision checks' })).not.toBeInTheDocument();
 });
 

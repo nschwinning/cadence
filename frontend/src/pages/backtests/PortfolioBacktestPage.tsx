@@ -12,6 +12,7 @@ import type {
   PortfolioFigures,
   PortfolioIndicatorEffect,
   PortfolioMeasure,
+  PortfolioScheduleFigures,
   PortfolioSeries,
 } from '../../types/api';
 import { BackToBacktests, Fact, ResultLimits, RunHeader } from './backtestRunParts';
@@ -175,6 +176,83 @@ const FIGURE_COLUMNS: readonly {
   { label: 'Costs', render: (figures) => formatCurrency(figures.total_cost) },
 ];
 
+const VERSION_NAMES: Readonly<Record<PortfolioScheduleFigures['version'], string>> = {
+  with_indicators: 'With indicators',
+  without_indicators: 'Without indicators',
+};
+
+const SCHEDULE_COLUMNS: readonly {
+  readonly label: string;
+  readonly render: (row: PortfolioScheduleFigures) => ReactNode;
+}[] = [
+  { label: 'Return', render: ({ figures }) => <SignedReturn value={figures.total_return} /> },
+  { label: 'Yearly', render: ({ figures }) => <SignedReturn value={figures.yearly_return} /> },
+  { label: 'Drawdown', render: ({ figures }) => formatPercent(figures.max_drawdown) },
+  {
+    label: 'First half',
+    render: ({ figures }) => <SignedReturn value={figures.first_half_return} />,
+  },
+  {
+    label: 'Second half',
+    render: ({ figures }) => <SignedReturn value={figures.second_half_return} />,
+  },
+  { label: 'Turnover', render: ({ figures }) => formatPercent(figures.yearly_turnover) },
+  { label: 'Orders', render: ({ figures }) => figures.orders },
+  { label: 'Costs', render: ({ figures }) => formatCurrency(figures.total_cost) },
+  {
+    label: 'Return at 10 bps',
+    render: ({ higher_cost_return }) => <SignedReturn value={higher_cost_return} />,
+  },
+];
+
+function SchedulesCard({ schedules }: { schedules: readonly PortfolioScheduleFigures[] }) {
+  if (schedules.length === 0) return null;
+  return (
+    <Card title="Monthly, weekly and daily rebalancing">
+      <p className="px-4 pt-3 text-sm text-slate-500">
+        For information, not a check; the checks use monthly rebalancing. Comparing several
+        schedules makes a lucky result more likely. Another schedule is only worth considering if it
+        returned more than the monthly one of the same version in both halves of the period and at
+        10 bps slippage.
+      </p>
+      <div className="overflow-x-auto">
+        <table
+          aria-label="Monthly, weekly and daily rebalancing"
+          className="mt-3 w-full border-collapse text-sm"
+        >
+          <thead>
+            <tr className="border-y border-slate-200 bg-slate-50">
+              <th className={TH_CLASS}>Version and schedule</th>
+              {SCHEDULE_COLUMNS.map(({ label }) => (
+                <th key={label} className={NUMBER_HEADER_CLASS}>
+                  {label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {schedules.map((row) => (
+              <tr
+                key={`${row.version}-${row.schedule}`}
+                className="border-b border-slate-100 hover:bg-slate-50"
+              >
+                <th scope="row" className={ROW_HEADER_CLASS}>
+                  {VERSION_NAMES[row.version]}, {row.schedule}
+                </th>
+                {SCHEDULE_COLUMNS.map(({ label, render }) => (
+                  <td key={label} className={NUMBER_CELL_CLASS}>
+                    {render(row)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
+}
+
 function FiguresCard({ series }: { series: readonly PortfolioSeries[] }) {
   return (
     <Card title="Figures">
@@ -302,6 +380,7 @@ function RunDetails({ run }: { run: PortfolioBacktestRun }) {
           <ResultLimits limits={run.limits} coverage={run.coverage} />
           <ChecksCard checks={result.checks} isDefault={settings.is_default} />
           <EffectCard effect={result.indicator_effect} series={result.series} />
+          <SchedulesCard schedules={result.schedules} />
           <FiguresCard series={result.series} />
           <YearsCard series={result.series} />
           <ValuesCard series={result.series} />

@@ -1,4 +1,4 @@
-"""Pure figures of a portfolio backtest, the six decision checks and the indicator effect.
+"""Pure figures of a portfolio backtest, its six decision checks and its information tables.
 
 The checks were fixed before the first run and must not be adjusted to a result.
 """
@@ -13,11 +13,15 @@ from itertools import groupby, pairwise
 from math import sqrt
 from statistics import fmean, stdev
 
+from cadence.ai_portfolio.constants import RuleVersion
 from cadence.backtests.calendar import trading_days
 from cadence.backtests.constants import PortfolioSeries
 from cadence.backtests.metrics import split_trading_days
 from cadence.backtests.portfolio_documents import PortfolioFigures, YearReturn
+from cadence.backtests.portfolio_series import RULES_SERIES, RulesSeries
 from cadence.backtests.portfolio_simulator import DailyValues, PortfolioSimulation
+from cadence.paper_trading.constants import RebalanceCadence
+from cadence.portfolio_rules.rules import RuleVariant
 
 _TRADING_DAYS_PER_YEAR = 252
 _DAYS_PER_YEAR = 365.25
@@ -195,3 +199,45 @@ def indicator_effect(figures: Figures) -> IndicatorEffect:
         yearly_turnover=main.yearly_turnover - without.yearly_turnover,
         total_cost=main.total_cost - without.total_cost,
     )
+
+
+@dataclass(frozen=True)
+class ScheduleFigures:
+    """One version of the rules, decided on one schedule."""
+
+    version: RuleVersion
+    schedule: RebalanceCadence
+    figures: PortfolioFigures
+    higher_cost_return: float
+
+
+_VERSION_VARIANTS = {
+    RuleVersion.WITH_INDICATORS: RuleVariant.MAIN,
+    RuleVersion.WITHOUT_INDICATORS: RuleVariant.WITHOUT_INDICATORS,
+}
+_COMPARED_SCHEDULES = (
+    RebalanceCadence.MONTHLY,
+    RebalanceCadence.WEEKLY,
+    RebalanceCadence.DAILY,
+)
+
+
+def schedule_comparison(figures: Figures) -> list[ScheduleFigures]:
+    """Both versions on each schedule; empty for a run from before the schedules existed."""
+    series_by_rules = {rules: series for series, rules in RULES_SERIES.items()}
+    rows = []
+    for version, variant in _VERSION_VARIANTS.items():
+        for schedule in _COMPARED_SCHEDULES:
+            normal = series_by_rules[RulesSeries(variant, schedule)]
+            higher = series_by_rules[RulesSeries(variant, schedule, has_higher_costs=True)]
+            if normal not in figures or higher not in figures:
+                return []
+            rows.append(
+                ScheduleFigures(
+                    version=version,
+                    schedule=schedule,
+                    figures=figures[normal],
+                    higher_cost_return=figures[higher].total_return,
+                )
+            )
+    return rows

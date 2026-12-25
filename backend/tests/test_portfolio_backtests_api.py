@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 from tests.backtest_fixtures import add_result, add_stock, create_run
 from tests.conftest import FakeClients
@@ -19,19 +19,28 @@ from tests.test_user_ownership import _admin, _alice, _bob, users  # noqa: F401 
 
 from cadence.accounts.models import LEGACY_OWNER_ID
 from cadence.api.app import app
-from cadence.backtests import service, worker
+from cadence.backtests import portfolio_service, service, worker
 from cadence.backtests.background import get_backtest_runner
 from cadence.backtests.bars import StubHistoricalBars
 from cadence.backtests.constants import (
     PORTFOLIO_RESULT_LIMITS,
     BacktestStatus,
-    PortfolioSeries,
 )
-from cadence.backtests.models import BacktestRun
+from cadence.backtests.models import BacktestRun, PortfolioBacktestResult
 from cadence.config import settings
 from cadence.credentials.service import KeySet
 
 PORTFOLIO_URL = f"{URL}/portfolio"
+SERIES_BEFORE_SCHEDULES = [
+    "main",
+    "broader",
+    "shorter_lookback",
+    "without_indicators",
+    "equal_weight",
+    "spy",
+    "main_10bps",
+    "equal_weight_10bps",
+]
 SUCCEEDED = BacktestStatus.SUCCEEDED
 
 
@@ -52,6 +61,16 @@ def _completed_run(session: Session, **changes: Any) -> BacktestRun:
     return session.get_one(BacktestRun, run.id, populate_existing=True)
 
 
+def _remove_schedules(session: Session, run: BacktestRun) -> None:
+    """Leave the run as it was stored before weekly and daily were simulated."""
+    session.execute(
+        delete(PortfolioBacktestResult).where(
+            PortfolioBacktestResult.run_id == run.id,
+            PortfolioBacktestResult.series.not_in(SERIES_BEFORE_SCHEDULES),
+        )
+    )
+
+
 def _run_count(session: Session) -> int:
     return session.execute(select(func.count()).select_from(BacktestRun)).scalar_one()
 
@@ -63,7 +82,7 @@ def test_a_run_without_choices_is_queued_with_the_default_settings(
     response = client.post(PORTFOLIO_URL, json={})
     assert response.status_code == 202
     body = response.json()
-    assert (body["kind"], body["status"], body["combinations_total"]) == ("portfolio", "queued", 8)
+    assert (body["kind"], body["status"], body["combinations_total"]) == ("portfolio", "queued", 17)
     chosen = body["settings"]
     assert (chosen["start"], chosen["feed"], chosen["initial_capital"]) == (
         "2017-02-01",
@@ -153,14 +172,14 @@ def test_the_endpoints_answer_404_while_switched_off(
 
 
 # Reading -------------------------------------------------------------------------------
-def test_a_succeeded_run_shows_checks_effect_and_all_series(
+def test_a_succeeded_run_shows_checks_effect_and_the_eight_monthly_series(
     client: TestClient, db_session: Session
 ) -> None:
     run = _completed_run(db_session)
     body = client.get(f"{PORTFOLIO_URL}/{run.id}").json()
     result = body["result"]
 
-    assert [row["series"] for row in result["series"]] == list(PortfolioSeries)
+    assert [row["series"] for row in result["series"]] == SERIES_BEFORE_SCHEDULES
     figures = {row["series"]: row["figures"] for row in result["series"]}
     assert [check["number"] for check in result["checks"]] == [1, 2, 3, 4, 5, 6]
     first = result["checks"][0]
@@ -182,6 +201,41 @@ def test_a_succeeded_run_shows_checks_effect_and_all_series(
     assert result["series"][0]["daily_values"][0][0] == "2024-01-02"
     assert body["limits"] == list(PORTFOLIO_RESULT_LIMITS)
     assert len(body["coverage"]) == len(TICKERS)
+
+
+def test_a_succeeded_run_compares_both_versions_on_three_schedules(
+    client: TestClient, db_session: Session
+) -> None:
+    run = _completed_run(db_session)
+    schedules = client.get(f"{PORTFOLIO_URL}/{run.id}").json()["result"]["schedules"]
+    stored = {
+        series.value: row.figures
+        for series, row in portfolio_service.results(db_session, run.id).items()
+    }
+    assert [
+        (row["version"], row["schedule"], row["figures"], row["higher_cost_return"])
+        for row in schedules
+    ] == [
+        (version, schedule, stored[normal], stored[f"{normal}_10bps"]["total_return"])
+        for version, schedule, normal in (
+            ("with_indicators", "monthly", "main"),
+            ("with_indicators", "weekly", "main_weekly"),
+            ("with_indicators", "daily", "main_daily"),
+            ("without_indicators", "monthly", "without_indicators"),
+            ("without_indicators", "weekly", "without_indicators_weekly"),
+            ("without_indicators", "daily", "without_indicators_daily"),
+        )
+    ]
+
+
+def test_a_run_from_before_the_schedules_only_lacks_the_comparison(
+    client: TestClient, db_session: Session
+) -> None:
+    run = _completed_run(db_session)
+    result = client.get(f"{PORTFOLIO_URL}/{run.id}").json()["result"]
+    _remove_schedules(db_session, run)
+    older = client.get(f"{PORTFOLIO_URL}/{run.id}").json()["result"]
+    assert older == {**result, "schedules": []}
 
 
 def test_a_cancelled_run_shows_no_result(client: TestClient, db_session: Session) -> None:

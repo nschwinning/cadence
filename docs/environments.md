@@ -188,6 +188,13 @@ A **portfolio backtest** shares that queue and priority. It loads daily bars onl
 2017-02-01. Only a run with these defaults counts for the decision about live rules portfolios; its
 rules, six checks and report files are described in the README under *Portfolio backtests*.
 
+Every portfolio backtest also simulates weekly and daily decisions. The daily ones need the indicators
+of all stocks for every trading day, about 2,500 days with the default settings instead of about 120.
+Such a run took about 13 minutes on a development machine with 130 stocks and can take longer in QA;
+other backtests wait until it ends. While it runs, the page shows the month being simulated and
+"0 of 17 simulations", because all results are stored together at the end. It can be cancelled at any
+time.
+
 **Rules-based portfolios** are an experiment for paper money: set `RULES_PORTFOLIOS_ENABLED=true` in
 QA's `.env` and recreate the backend. Turning it off again only hides the choice in "New portfolio";
 existing rules-based portfolios keep trading until they are closed. The README describes them under

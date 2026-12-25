@@ -1,8 +1,11 @@
-"""The eight simulations of a portfolio backtest: variants, comparisons and higher costs."""
+"""The simulations of a portfolio backtest: variants, comparisons, schedules and higher costs."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
+from datetime import date
+from math import inf
 
 from cadence.backtests.calendar import trading_days
 from cadence.backtests.constants import MARKET_SYMBOL, PortfolioSeries
@@ -14,86 +17,130 @@ from cadence.backtests.portfolio_documents import (
 from cadence.backtests.portfolio_simulator import (
     DailyPrices,
     PortfolioSimulation,
+    PortfolioSimulator,
     Readings,
-    simulate_equal_weight,
-    simulate_holding,
-    simulate_rules,
+    TradingLimits,
+    equal_weights,
+    follow_rules,
+    hold,
+    simulate_together,
 )
+from cadence.paper_trading.constants import RebalanceCadence
 from cadence.portfolio_rules.rules import PortfolioDecision, RuleVariant
 
-_VARIANT_OF = {
-    PortfolioSeries.MAIN: RuleVariant.MAIN,
-    PortfolioSeries.BROADER: RuleVariant.BROADER,
-    PortfolioSeries.SHORTER_LOOKBACK: RuleVariant.SHORTER_LOOKBACK,
-    PortfolioSeries.WITHOUT_INDICATORS: RuleVariant.WITHOUT_INDICATORS,
-    PortfolioSeries.MAIN_10BPS: RuleVariant.MAIN,
+
+@dataclass(frozen=True)
+class RulesSeries:
+    """What sets one simulation of the rules apart from the others."""
+
+    variant: RuleVariant
+    schedule: RebalanceCadence = RebalanceCadence.MONTHLY
+    has_higher_costs: bool = False
+
+
+_MAIN, _WITHOUT = RuleVariant.MAIN, RuleVariant.WITHOUT_INDICATORS
+_WEEKLY, _DAILY = RebalanceCadence.WEEKLY, RebalanceCadence.DAILY
+
+RULES_SERIES = {
+    PortfolioSeries.MAIN: RulesSeries(_MAIN),
+    PortfolioSeries.BROADER: RulesSeries(RuleVariant.BROADER),
+    PortfolioSeries.SHORTER_LOOKBACK: RulesSeries(RuleVariant.SHORTER_LOOKBACK),
+    PortfolioSeries.WITHOUT_INDICATORS: RulesSeries(_WITHOUT),
+    PortfolioSeries.MAIN_10BPS: RulesSeries(_MAIN, has_higher_costs=True),
+    PortfolioSeries.MAIN_WEEKLY: RulesSeries(_MAIN, _WEEKLY),
+    PortfolioSeries.MAIN_DAILY: RulesSeries(_MAIN, _DAILY),
+    PortfolioSeries.WITHOUT_INDICATORS_WEEKLY: RulesSeries(_WITHOUT, _WEEKLY),
+    PortfolioSeries.WITHOUT_INDICATORS_DAILY: RulesSeries(_WITHOUT, _DAILY),
+    PortfolioSeries.MAIN_WEEKLY_10BPS: RulesSeries(_MAIN, _WEEKLY, True),
+    PortfolioSeries.MAIN_DAILY_10BPS: RulesSeries(_MAIN, _DAILY, True),
+    PortfolioSeries.WITHOUT_INDICATORS_10BPS: RulesSeries(_WITHOUT, has_higher_costs=True),
+    PortfolioSeries.WITHOUT_INDICATORS_WEEKLY_10BPS: RulesSeries(_WITHOUT, _WEEKLY, True),
+    PortfolioSeries.WITHOUT_INDICATORS_DAILY_10BPS: RulesSeries(_WITHOUT, _DAILY, True),
 }
-_HIGHER_COSTS = (PortfolioSeries.MAIN_10BPS, PortfolioSeries.EQUAL_WEIGHT_10BPS)
 
 
 @dataclass(frozen=True)
 class SeriesResult:
     simulation: PortfolioSimulation
-    #: Empty for the comparisons, which follow no rules.
+    #: Only of the monthly variants.
     rankings: list[MonthlyRanking]
 
 
-def simulate_series(
-    series: PortfolioSeries,
+def simulate_all_series(
     settings: PortfolioSettings,
     prices: DailyPrices,
     market_prices: DailyPrices,
-    readings: Readings,
-) -> SeriesResult:
-    """Run one simulation; all of them share start, capital and costs.
+    read: Callable[[date], Readings],
+) -> dict[PortfolioSeries, SeriesResult]:
+    """Run every simulation; all of them share period, capital and the readings of a day.
 
     ``market_prices`` are those of SPY, kept apart because the rules must not rank it.
     """
     days = trading_days(settings.start, settings.end)
-    first_day, last_day = days[0], days[-1]
-    capital = settings.initial_capital
+    rankings: dict[PortfolioSeries, list[MonthlyRanking]] = {
+        series: [] for series in PortfolioSeries
+    }
+    simulators = {
+        series: _simulator(series, settings, prices, market_prices, days[0], rankings[series])
+        for series in PortfolioSeries
+    }
+    simulate_together(simulators.values(), days[0], days[-1], read)
+    return {
+        series: SeriesResult(simulation=simulator.result(), rankings=rankings[series])
+        for series, simulator in simulators.items()
+    }
+
+
+def _simulator(
+    series: PortfolioSeries,
+    settings: PortfolioSettings,
+    prices: DailyPrices,
+    market_prices: DailyPrices,
+    first_day: date,
+    rankings: list[MonthlyRanking],
+) -> PortfolioSimulator:
+    """The simulator of one series, which adds its monthly rankings to ``rankings``."""
+    rules = RULES_SERIES.get(series)
+    has_higher_costs = (
+        rules.has_higher_costs if rules else series is PortfolioSeries.EQUAL_WEIGHT_10BPS
+    )
+    schedule = rules.schedule if rules else RebalanceCadence.MONTHLY
     costs = settings.costs
-    if series in _HIGHER_COSTS:
+    if has_higher_costs:
         costs = replace(costs, slippage_bps=settings.higher_slippage_bps)
 
-    if series is PortfolioSeries.SPY:
-        held = simulate_holding(
-            market_prices, MARKET_SYMBOL, first_day, last_day, capital=capital, costs=costs
-        )
-        return SeriesResult(simulation=held, rankings=[])
-    variant = _VARIANT_OF.get(series)
-    if variant is None:
-        equal_weight = simulate_equal_weight(
-            prices,
-            readings,
-            first_day,
-            last_day,
-            capital=capital,
-            costs=costs,
-            cash_reserve=settings.limits.cash_reserve,
-        )
-        return SeriesResult(simulation=equal_weight, rankings=[])
-    result = simulate_rules(
-        prices,
-        readings,
-        settings.variants[variant],
+    def record(day: date, decision: PortfolioDecision) -> None:
+        if schedule is RebalanceCadence.MONTHLY:
+            rankings.append(_monthly_ranking(day, decision))
+
+    if rules is not None:
+        choose = follow_rules(settings.variants[rules.variant], prices.closes.keys(), record)
+        limits = settings.limits
+    elif series is PortfolioSeries.SPY:
+        choose = hold(MARKET_SYMBOL)
+        # An endless drift band keeps the position as it was bought.
+        limits = TradingLimits(cash_reserve=0.0, drift_band=inf)
+    else:
+        choose = equal_weights(prices.closes.keys())
+        # The many small positions could never reach a drift band or a minimum trade.
+        limits = TradingLimits(cash_reserve=settings.limits.cash_reserve)
+    return PortfolioSimulator(
+        market_prices if series is PortfolioSeries.SPY else prices,
         first_day,
-        last_day,
-        capital=capital,
+        cadence=schedule,
+        capital=settings.initial_capital,
         costs=costs,
-        limits=settings.limits,
+        limits=limits,
+        choose=choose,
     )
-    return SeriesResult(
-        simulation=result.simulation,
-        rankings=[
-            MonthlyRanking(
-                day=day,
-                positions=decision.positions,
-                rank_limit=decision.rank_limit,
-                stocks=_ranking_rows(decision),
-            )
-            for day, decision in result.decisions
-        ],
+
+
+def _monthly_ranking(day: date, decision: PortfolioDecision) -> MonthlyRanking:
+    return MonthlyRanking(
+        day=day,
+        positions=decision.positions,
+        rank_limit=decision.rank_limit,
+        stocks=_ranking_rows(decision),
     )
 
 

@@ -2504,7 +2504,7 @@ export interface BacktestTradeListResponse {
   readonly total: number;
 }
 
-/** The simulated variants (main first) and comparisons of a portfolio run. */
+/** The monthly variants (main first) and comparisons of a portfolio run. */
 export type PortfolioSeriesKey =
   | 'main'
   | 'broader'
@@ -2585,11 +2585,22 @@ export interface PortfolioIndicatorEffect {
   readonly total_cost: number;
 }
 
+/** One version of the rules, decided on one schedule. */
+export interface PortfolioScheduleFigures {
+  readonly version: RuleVersion;
+  readonly schedule: 'monthly' | 'weekly' | 'daily';
+  readonly figures: PortfolioFigures;
+  /** Total return at 10 bps slippage. */
+  readonly higher_cost_return: number;
+}
+
 export interface PortfolioBacktestResult {
   readonly checks: readonly PortfolioDecisionCheck[];
   readonly indicator_effect: PortfolioIndicatorEffect;
   /** The four variants (main first), the comparisons, then the two with higher costs. */
   readonly series: readonly PortfolioSeries[];
+  /** Empty for a run from before weekly and daily rebalancing were simulated. */
+  readonly schedules: readonly PortfolioScheduleFigures[];
 }
 
 export interface PortfolioBacktestRun extends PortfolioBacktestSummary {

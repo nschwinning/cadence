@@ -19,13 +19,12 @@ from cadence.backtests.portfolio_figures import (
     indicator_effect,
     portfolio_figures,
 )
-from cadence.backtests.portfolio_series import SeriesResult, simulate_series
+from cadence.backtests.portfolio_series import SeriesResult, simulate_all_series
 from cadence.backtests.portfolio_simulator import (
     DailyPrices,
     PortfolioSimulation,
     SimulatedOrder,
     TradingLimits,
-    rebalance_days,
 )
 from cadence.broker.models import OrderSide
 from cadence.portfolio_rules.rules import VARIANTS, Action, read_market
@@ -243,16 +242,12 @@ def _run_all(costs: Costs) -> dict[PortfolioSeries, SeriesResult]:
         variants=dict(VARIANTS),
         is_default=False,
     )
-    readings = {
-        day: read_market(series, HISTORY, day)
-        for day, _ in rebalance_days(trading_days(START, END)[0], END)
-    }
-    return {
-        item: simulate_series(
-            item, settings, prices, DailyPrices(opens=market, closes=market), readings
-        )
-        for item in PortfolioSeries
-    }
+    return simulate_all_series(
+        settings,
+        prices,
+        DailyPrices(opens=market, closes=market),
+        lambda day: read_market(series, HISTORY, day),
+    )
 
 
 def _cost_rates(result: SeriesResult) -> set[float]:
@@ -267,7 +262,16 @@ def test_every_series_has_the_same_start_capital_and_costs() -> None:
     results = _run_all(Costs(fee_bps=1, slippage_bps=3))
 
     expected_days = trading_days(START, END)
-    higher = {PortfolioSeries.MAIN_10BPS, PortfolioSeries.EQUAL_WEIGHT_10BPS}
+    higher = {
+        PortfolioSeries.MAIN_10BPS,
+        PortfolioSeries.EQUAL_WEIGHT_10BPS,
+        PortfolioSeries.MAIN_WEEKLY_10BPS,
+        PortfolioSeries.MAIN_DAILY_10BPS,
+        PortfolioSeries.WITHOUT_INDICATORS_10BPS,
+        PortfolioSeries.WITHOUT_INDICATORS_WEEKLY_10BPS,
+        PortfolioSeries.WITHOUT_INDICATORS_DAILY_10BPS,
+    }
+    assert list(results) == list(PortfolioSeries)
     for series, result in results.items():
         simulation = result.simulation
         assert [day for day, _ in simulation.daily_values] == expected_days
@@ -288,7 +292,7 @@ def test_spy_is_bought_once_and_held() -> None:
     assert simulation.daily_values[-1][1] == pytest.approx(expected, rel=1e-5)
 
 
-def test_only_the_rule_variants_carry_rankings_with_decisions() -> None:
+def test_only_the_monthly_rule_variants_carry_rankings_with_decisions() -> None:
     results = _run_all(Costs(fee_bps=0, slippage_bps=3))
 
     assert {series for series, result in results.items() if result.rankings} == {
@@ -297,6 +301,7 @@ def test_only_the_rule_variants_carry_rankings_with_decisions() -> None:
         PortfolioSeries.SHORTER_LOOKBACK,
         PortfolioSeries.WITHOUT_INDICATORS,
         PortfolioSeries.MAIN_10BPS,
+        PortfolioSeries.WITHOUT_INDICATORS_10BPS,
     }
     first = results[PortfolioSeries.MAIN].rankings[0]
     assert first.day == date(2022, 12, 30)

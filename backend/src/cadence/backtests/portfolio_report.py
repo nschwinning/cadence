@@ -14,8 +14,9 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from sqlalchemy.orm import Session
 
+from cadence.ai_portfolio.constants import RuleVersion
 from cadence.backtests import portfolio_service
-from cadence.backtests.constants import PORTFOLIO_RESULT_LIMITS, PortfolioSeries
+from cadence.backtests.constants import PORTFOLIO_RESULT_LIMITS, SHOWN_SERIES, PortfolioSeries
 from cadence.backtests.documents import Coverage
 from cadence.backtests.models import BacktestRun, PortfolioBacktestResult
 from cadence.backtests.portfolio_documents import (
@@ -24,7 +25,11 @@ from cadence.backtests.portfolio_documents import (
     PortfolioFigures,
     PortfolioSettings,
 )
-from cadence.backtests.portfolio_figures import decision_checks, indicator_effect
+from cadence.backtests.portfolio_figures import (
+    decision_checks,
+    indicator_effect,
+    schedule_comparison,
+)
 from cadence.backtests.report import (
     COVERAGE_COLUMNS,
     coverage_gaps,
@@ -83,6 +88,11 @@ _SERIES_NAMES = {
     PortfolioSeries.SPY: "SPY",
     PortfolioSeries.MAIN_10BPS: "Main at 10 bps slippage",
     PortfolioSeries.EQUAL_WEIGHT_10BPS: "Equal weights at 10 bps slippage",
+}
+
+_VERSION_NAMES = {
+    RuleVersion.WITH_INDICATORS: "With indicators",
+    RuleVersion.WITHOUT_INDICATORS: "Without indicators",
 }
 
 _Results = Mapping[PortfolioSeries, PortfolioBacktestResult]
@@ -245,6 +255,7 @@ def _summary(
     write(
         f"| Costs | {main.total_cost:,.2f} USD | {without.total_cost:,.2f} USD "
         f"| {effect.total_cost:+,.2f} USD |",
+        *_schedule_section(figures, settings.higher_slippage_bps),
         "",
         "## Figures",
         "",
@@ -252,7 +263,8 @@ def _summary(
         "| Positions | Cash | Turnover | Orders | Costs |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|",
     )
-    for series, row in figures.items():
+    for series in SHOWN_SERIES:
+        row = figures[series]
         cells = [
             _SERIES_NAMES[series],
             percent(row.total_return),
@@ -280,9 +292,9 @@ def _summary(
         "|---" * (len(years) + 1) + "|",
         *(
             f"| {_SERIES_NAMES[series]} | "
-            + " | ".join(percent(year.total_return) for year in row.years)
+            + " | ".join(percent(year.total_return) for year in figures[series].years)
             + " |"
-            for series, row in figures.items()
+            for series in SHOWN_SERIES
         ),
         "",
         "## Missing price data",
@@ -298,10 +310,43 @@ def _summary(
         "Returns and shares are fractions (0.01 = 1%).",
         "",
         "- `settings.json`: every setting of the run, including the rules' parameters",
-        "- `figures.csv`: all figures, one row per variant and comparison",
+        "- `figures.csv`: all figures, one row per simulation",
         "- `daily_values.csv`: value at each close",
-        "- `rankings.csv`: every stock on every decision day, with checks and decision",
+        "- `rankings.csv`: every stock on every decision day, with checks and decision; monthly "
+        "variants only",
         "- `orders.csv`: every simulated order; without a price it was skipped",
         "- `data_coverage.csv`: the price bars found per stock",
     )
     return text.getvalue()
+
+
+def _schedule_section(figures: _Figures, higher_slippage_bps: float) -> list[str]:
+    rows = schedule_comparison(figures)
+    if not rows:
+        return []
+    return [
+        "",
+        "## Monthly, weekly and daily rebalancing",
+        "",
+        (
+            "For information, not a check; the checks use monthly rebalancing. Comparing several "
+            "schedules makes a lucky result more likely. Another schedule is only worth "
+            "considering if it returned more than the monthly one of the same version in both "
+            f"halves of the period and at {higher_slippage_bps:g} bps slippage."
+        ),
+        "",
+        (
+            "| Version | Schedule | Return | Yearly | Drawdown | First half | Second half "
+            f"| Turnover | Orders | Costs | Return at {higher_slippage_bps:g} bps |"
+        ),
+        "|---|---|---|---|---|---|---|---|---|---|---|",
+        *(
+            f"| {_VERSION_NAMES[row.version]} | {row.schedule.capitalize()} "
+            f"| {percent(row.figures.total_return)} | {percent(row.figures.yearly_return)} "
+            f"| {percent(row.figures.max_drawdown)} | {percent(row.figures.first_half_return)} "
+            f"| {percent(row.figures.second_half_return)} "
+            f"| {percent(row.figures.yearly_turnover)} | {row.figures.orders} "
+            f"| {row.figures.total_cost:,.2f} | {percent(row.higher_cost_return)} |"
+            for row in rows
+        ),
+    ]

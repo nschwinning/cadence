@@ -118,7 +118,7 @@ describe('list', () => {
     ];
     renderPage();
 
-    expect(await screen.findByText(/5 of 8 simulations · Simulating SPY/)).toBeInTheDocument();
+    expect(await screen.findByText(/5 of 17 simulations · Simulating SPY/)).toBeInTheDocument();
   });
 
   it('shows what a running backtest is doing', async () => {
@@ -309,6 +309,15 @@ describe('portfolio start form', () => {
     for (const variant of ['Main:', 'Broader:', 'Shorter look-back:', 'Without indicators:']) {
       expect(screen.getByText(variant)).toBeInTheDocument();
     }
+  });
+
+  it('names the three schedules and offers no field for them', async () => {
+    renderPage();
+    await openPortfolioForm();
+
+    expect(screen.getByText(/after the last close of each month/)).toBeInTheDocument();
+    expect(screen.getByText(/also simulated with weekly and with daily/)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/schedule|weekly|daily|monthly/i)).not.toBeInTheDocument();
   });
 
   it('moves the default start when the price source changes', async () => {

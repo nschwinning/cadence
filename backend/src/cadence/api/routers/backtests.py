@@ -39,6 +39,7 @@ from cadence.api.schemas import (
     PortfolioBacktestRunRead,
     PortfolioBacktestSummaryRead,
     PortfolioSeriesRead,
+    ScheduleFiguresRead,
 )
 from cadence.backtests import portfolio_service, service
 from cadence.backtests.background import BacktestRunner, get_backtest_runner
@@ -53,6 +54,7 @@ from cadence.backtests.constants import (
     PORTFOLIO_MIN_CAPITAL,
     PORTFOLIO_RESULT_LIMITS,
     RESULT_LIMITS,
+    SHOWN_SERIES,
     BacktestBarSize,
     BacktestKind,
     BacktestStatus,
@@ -67,7 +69,11 @@ from cadence.backtests.errors import (
 from cadence.backtests.metrics import Costs
 from cadence.backtests.models import BacktestResult, BacktestRun
 from cadence.backtests.portfolio_documents import PortfolioFigures, PortfolioSettings
-from cadence.backtests.portfolio_figures import decision_checks, indicator_effect
+from cadence.backtests.portfolio_figures import (
+    decision_checks,
+    indicator_effect,
+    schedule_comparison,
+)
 from cadence.backtests.portfolio_report import build_portfolio_report
 from cadence.backtests.report import build_report
 from cadence.config import settings
@@ -175,9 +181,12 @@ def _portfolio_result(db: Session, run: BacktestRun) -> PortfolioBacktestResultR
             PortfolioSeriesRead(
                 series=series,
                 figures=figures[series],
-                daily_values=[(day, value) for day, value in row.daily_values],
+                daily_values=[(day, value) for day, value in results[series].daily_values],
             )
-            for series, row in results.items()
+            for series in SHOWN_SERIES
+        ],
+        schedules=[
+            ScheduleFiguresRead.model_validate(row) for row in schedule_comparison(figures)
         ],
     )
 

@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from tests.fakes import FakeClients
+from tests.portfolio_backtest_fixtures import simulate_rules
 from tests.rules_portfolio_fixtures import (
     BUILD_URL,
     DAYS,
@@ -36,15 +37,13 @@ from cadence.backtests.metrics import Costs
 from cadence.backtests.portfolio_simulator import (
     DailyPrices,
     TradingLimits,
-    rebalance_days,
-    simulate_rules,
 )
 from cadence.broker import stub
 from cadence.config import settings
 from cadence.credentials.service import AlpacaKeys, KeySet
 from cadence.orders.models import BrokerOrder
 from cadence.paper_trading.constants import RebalanceCadence, schedule_mode_to_cadence
-from cadence.portfolio_rules.rules import VARIANTS, RuleVariant, read_market
+from cadence.portfolio_rules.rules import VARIANTS, RuleVariant
 from cadence.savings_plans import service as savings_service
 from cadence.savings_plans.schedule import today_et
 from cadence.strategy_bots.constants import MarketDataFeed
@@ -370,13 +369,10 @@ def test_live_orders_match_the_backtest(
     }[version]
     backtest = simulate_rules(
         prices,
-        {
-            day: read_market(closes, DAYS, day)
-            for day, _ in rebalance_days(first_day, RUN_DATE)
-        },
         VARIANTS[variant],
         first_day,
         RUN_DATE,
+        history=DAYS,
         capital=10_000.0,
         costs=Costs(fee_bps=0, slippage_bps=0),
         limits=TradingLimits(cash_reserve=0.015, drift_band=0.02, min_trade_usd=100.0),
