@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
+import { MemoryRouter } from 'react-router-dom';
 import { WeeklyUpdateCard } from './WeeklyUpdateCard';
 import { apiClient } from '../../api/client';
 import type { Role } from '../../auth/roles';
@@ -26,7 +27,10 @@ const UPDATE: WatchlistUpdate = {
   finished_at: '2026-12-28T15:32:00Z',
   status: 'succeeded',
   target_size: 14,
-  added: [{ ticker: 'NEW', name: 'New Corp', reason: 'Fast growth.' }],
+  added: [
+    { ticker: 'NEW', name: 'New Corp', reason: 'Fast growth.' },
+    { ticker: 'NEXT', name: 'Next Corp', reason: 'New market.' },
+  ],
   removed: [{ ticker: 'OLD', name: 'Old Corp', reason: 'Growth has stalled.' }],
   error: null,
 };
@@ -54,7 +58,9 @@ function renderCard(state: WatchlistState) {
   });
   render(
     <QueryClientProvider client={client}>
-      <WeeklyUpdateCard />
+      <MemoryRouter>
+        <WeeklyUpdateCard />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -69,7 +75,7 @@ beforeEach(() => {
 });
 
 describe('WeeklyUpdateCard', () => {
-  it('shows the target, the current size and the last update with its reasons', async () => {
+  it('shows the target, the current size and the last update with its numbers', async () => {
     renderCard(ON);
 
     expect(
@@ -78,9 +84,15 @@ describe('WeeklyUpdateCard', () => {
     expect(
       screen.getByText(`Last update: ${new Date(UPDATE.started_at).toLocaleString()}`),
     ).toBeInTheDocument();
-    expect(screen.getByText(/Fast growth\./)).toHaveTextContent('NEW (New Corp): Fast growth.');
-    expect(screen.getByText(/Growth has stalled\./)).toHaveTextContent(
-      'OLD (Old Corp): Growth has stalled.',
+    expect(screen.getByText('2 added, 1 removed.')).toBeInTheDocument();
+  });
+
+  it('links to the details of the last update', async () => {
+    renderCard(ON);
+
+    expect(await screen.findByRole('link', { name: 'Show details' })).toHaveAttribute(
+      'href',
+      '/runs/watchlist/1',
     );
   });
 
@@ -158,7 +170,7 @@ describe('WeeklyUpdateCard', () => {
     renderCard(ON);
 
     expect(await screen.findByText(/Target: 10% of the universe/)).toBeInTheDocument();
-    expect(screen.getByText('OLD')).toBeInTheDocument();
+    expect(screen.getByText('2 added, 1 removed.')).toBeInTheDocument();
     expect(screen.queryByLabelText(/Target size/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });

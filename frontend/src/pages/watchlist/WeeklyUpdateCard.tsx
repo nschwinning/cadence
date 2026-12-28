@@ -1,10 +1,11 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { describeRequestError } from '../../api/errors';
 import { useSetWatchlistTarget, useWatchlistState } from '../../api/watchlist';
 import { RequireRole } from '../../auth/RequireRole';
 import { BUTTON_CLASS, Card } from '../../components/Card';
 import { QueryErrorState } from '../../components/QueryErrorState';
-import type { ChangedWatchlistStock, WatchlistState, WatchlistUpdate } from '../../types/api';
+import type { WatchlistState, WatchlistUpdate } from '../../types/api';
 
 /** Allowed target in percent of the universe; the backend enforces the same range. */
 const MIN_PERCENT = 1;
@@ -26,34 +27,12 @@ function targetSize(percent: number, universeSize: number): number {
   return Math.max(1, Math.round((percent * universeSize) / 100));
 }
 
-function ChangedStocks({
-  title,
-  stocks,
-}: {
-  readonly title: string;
-  readonly stocks: readonly ChangedWatchlistStock[];
-}) {
-  if (stocks.length === 0) return null;
-  return (
-    <div>
-      <h4 className="text-sm font-medium text-slate-700">{title}</h4>
-      <ul className="mt-1 flex flex-col gap-1 text-sm text-slate-600">
-        {stocks.map((stock) => (
-          <li key={stock.ticker}>
-            <span className="font-semibold text-slate-900">{stock.ticker}</span> ({stock.name}):{' '}
-            {stock.reason}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
 function LastUpdate({ update }: { readonly update: WatchlistUpdate | null }) {
   if (update === null) {
     return <p className="text-sm text-slate-500">The watchlist has not been updated yet.</p>;
   }
-  const isUnchanged = update.added.length === 0 && update.removed.length === 0;
+  const added = update.added.length;
+  const removed = update.removed.length;
   return (
     <div className="flex flex-col gap-2">
       <h3 className="text-sm font-semibold text-slate-900">
@@ -71,11 +50,19 @@ function LastUpdate({ update }: { readonly update: WatchlistUpdate | null }) {
           <p className="mt-1 whitespace-pre-wrap break-words">{update.error}</p>
         </div>
       )}
-      {update.status === 'succeeded' && isUnchanged && (
-        <p className="text-sm text-slate-500">No stock was added or removed.</p>
+      {update.status !== 'running' && (
+        <p className="text-sm text-slate-600">
+          {added + removed === 0
+            ? 'No stock was added or removed.'
+            : `${added} added, ${removed} removed.`}
+        </p>
       )}
-      <ChangedStocks title="Added" stocks={update.added} />
-      <ChangedStocks title="Removed" stocks={update.removed} />
+      <Link
+        to={`/runs/watchlist/${update.id}`}
+        className="self-start text-sm font-medium text-emerald-700 hover:text-emerald-800 hover:underline"
+      >
+        Show details
+      </Link>
     </div>
   );
 }

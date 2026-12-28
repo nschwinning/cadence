@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from cadence.accounts.service import CurrentAccount
@@ -14,7 +14,13 @@ from cadence.api.cron_auth import require_valid_cron_token
 from cadence.api.keys import KeyResolverDep
 from cadence.api.routers.ai_portfolio import get_ai_job_runner
 from cadence.api.routers.recommendations import Agent, Fundamentals, Provider
-from cadence.api.schemas import WatchlistJobRead, WatchlistStateRead, WatchlistTargetUpdate
+from cadence.api.schemas import (
+    WatchlistJobRead,
+    WatchlistStateRead,
+    WatchlistTargetUpdate,
+    WatchlistUpdateListResponse,
+    WatchlistUpdateRead,
+)
 from cadence.database import get_db
 from cadence.platform_settings import service as platform_settings
 from cadence.watchlist import job, service
@@ -29,6 +35,33 @@ DbSession = Annotated[Session, Depends(get_db)]
 def get_watchlist_update(db: DbSession) -> WatchlistStateRead:
     """The target size, the current size and the last automatic update."""
     return WatchlistStateRead.model_validate(service.get_state(db))
+
+
+@router.get("/updates", response_model=WatchlistUpdateListResponse)
+def list_watchlist_updates(
+    db: DbSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> WatchlistUpdateListResponse:
+    """All automatic updates, newest first."""
+    updates, total = service.list_updates(db, limit=limit, offset=offset)
+    return WatchlistUpdateListResponse(
+        items=[WatchlistUpdateRead.model_validate(update) for update in updates], total=total
+    )
+
+
+@router.get("/updates/{update_id}", response_model=WatchlistUpdateRead)
+def get_single_watchlist_update(
+    update_id: int, db: DbSession
+) -> WatchlistUpdateRead:
+    """One automatic update with the stocks it added and removed."""
+    update = service.get_update(db, update_id)
+    if update is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Watchlist update {update_id} not found",
+        )
+    return WatchlistUpdateRead.model_validate(update)
 
 
 @router.put("/target", response_model=WatchlistStateRead)

@@ -37,7 +37,7 @@ from cadence.broker.base import Broker
 from cadence.credentials.context import run_keys
 from cadence.credentials.service import PLATFORM, key_set
 from cadence.dashboard.service import get_universe_composition
-from cadence.platform_settings.service import get_recommender_model
+from cadence.platform_settings.service import get_recommender_model, get_watchlist_target
 from cadence.recommendations.agent import (
     RecommenderAgent,
     default_eligibility_criteria,
@@ -52,10 +52,19 @@ from cadence.recommendations.constants import (
 from cadence.recommendations.errors import (
     RecommendationValidationError,
     RunNotFoundError,
+    WatchlistRunBlockedError,
 )
 from cadence.recommendations.models import RecommendationRun
 
 logger = logging.getLogger(__name__)
+
+
+def ensure_run_is_allowed(session: Session, target: RunTarget) -> None:
+    """Raise :class:`WatchlistRunBlockedError` if the weekly update fills the watchlist."""
+    if target == RunTarget.WATCHLIST and get_watchlist_target(session) is not None:
+        raise WatchlistRunBlockedError(
+            "The weekly update fills the watchlist. Turn it off to discover companies yourself."
+        )
 
 
 def create_run(

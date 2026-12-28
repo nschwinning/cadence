@@ -199,6 +199,13 @@ class WatchlistUpdateRead(BaseModel):
     error: str | None
 
 
+class WatchlistUpdateListResponse(BaseModel):
+    """A page of watchlist updates (newest first) plus the number of all updates."""
+
+    items: list[WatchlistUpdateRead]
+    total: int
+
+
 class WatchlistStateRead(BaseModel):
     """The watchlist's target, its current size and its last automatic update.
 

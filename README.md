@@ -285,7 +285,9 @@ Configured via the root `.env` (see `.env.example`):
   size, and replaces up to 20% of it with better stocks. A removed stock is not added
   again for 90 days. All portfolios holding a removed stock sell it right away, whatever
   their rebalance schedule; the stock is deleted once nobody holds it. The later runs
-  only retry sales that were not possible before, and a failed update on the next day
+  only retry sales that were not possible before, and a failed update on the next day.
+  Every update is listed on the Runs page with the added and removed stocks and the
+  reasons. While a target size is set, "Discover emerging companies" is disabled
 - Quarterly fundamentals refresh: `FUNDAMENTALS_SCHEDULE` (default
   `0 6 1 1,4,7,10 *` — 06:00 ET on the 1st of Jan/Apr/Jul/Oct; the sidecar POSTs
   `/assets/fundamentals/refresh` to re-fetch SEC EDGAR fundamentals for **every

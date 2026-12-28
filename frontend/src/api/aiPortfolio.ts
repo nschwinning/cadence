@@ -303,10 +303,14 @@ export function useSessionEvents(
 }
 
 /** React Query hook listing AI runs across all sessions, newest first. */
-export function useAIRuns(query: AIRunsQuery = {}) {
+export function useAIRuns(
+  query: AIRunsQuery = {},
+  { enabled = true }: { readonly enabled?: boolean } = {},
+) {
   return useQuery<AIPortfolioRunListResponse>({
     queryKey: aiPortfolioKeys.runs(query),
     queryFn: () => listAIRuns(query),
+    enabled,
   });
 }
 

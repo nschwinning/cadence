@@ -19,6 +19,7 @@ from cadence.watchlist.models import WatchlistUpdate
 
 UPDATE_URL = "/api/v1/watchlist/update"
 TARGET_URL = "/api/v1/watchlist/target"
+UPDATES_URL = "/api/v1/watchlist/updates"
 
 #: 11:30 in New York on a Monday and the Tuesday and Monday after it.
 MONDAY = datetime(2026, 3, 2, 16, 30, tzinfo=UTC)
@@ -163,3 +164,56 @@ def test_running_update_blocks_a_second_one_until_it_counts_as_failed(
     db_session.refresh(row)
     assert row.status == UpdateStatus.FAILED.value
     assert row.error is not None
+
+
+def test_updates_are_paged_newest_first(
+    client: TestClient, db_session: Session, auth_on: None  # noqa: F811
+) -> None:
+    middle, newest, oldest = (
+        _record(db_session, UpdateStatus.SUCCEEDED, started_at).id
+        for started_at in (TUESDAY, NEXT_MONDAY, MONDAY)
+    )
+    viewer = _bearer(_token("viewer"))
+
+    first = client.get(UPDATES_URL, params={"limit": 2}, headers=viewer).json()
+    second = client.get(UPDATES_URL, params={"limit": 2, "offset": 2}, headers=viewer).json()
+
+    assert [item["id"] for item in first["items"]] == [newest, middle]
+    assert [item["id"] for item in second["items"]] == [oldest]
+    assert first["total"] == second["total"] == 3
+
+
+def test_single_update_has_its_stocks_and_reasons(
+    client: TestClient, db_session: Session, auth_on: None  # noqa: F811
+) -> None:
+    row = _record(db_session, UpdateStatus.SUCCEEDED, MONDAY)
+    row.removed = [{"ticker": "OLD", "name": "Old Corp", "reason": "Growth has stalled."}]
+    db_session.flush()
+    viewer = _bearer(_token("viewer"))
+
+    update = client.get(f"{UPDATES_URL}/{row.id}", headers=viewer).json()
+
+    assert (update["status"], update["target_size"], update["added"]) == ("succeeded", 5, [])
+    assert update["removed"] == [
+        {"ticker": "OLD", "name": "Old Corp", "reason": "Growth has stalled."}
+    ]
+
+
+def test_unknown_update_is_404(client: TestClient) -> None:
+    assert client.get(f"{UPDATES_URL}/99999999").status_code == 404
+
+
+def test_interrupted_update_is_listed_as_failed(client: TestClient, db_session: Session) -> None:
+    row = _record(db_session, UpdateStatus.RUNNING, MONDAY)
+
+    listed = client.get(UPDATES_URL).json()["items"][0]
+    assert (listed["id"], listed["status"]) == (row.id, "failed")
+    assert listed["error"] is not None
+
+
+def test_single_interrupted_update_is_read_as_failed(
+    client: TestClient, db_session: Session
+) -> None:
+    row = _record(db_session, UpdateStatus.RUNNING, MONDAY)
+
+    assert client.get(f"{UPDATES_URL}/{row.id}").json()["status"] == "failed"

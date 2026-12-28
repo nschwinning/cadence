@@ -1,43 +1,82 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAIRuns } from '../../api/aiPortfolio';
-import type { AIPortfolioEvent } from '../../types/api';
+import { useWatchlistUpdates } from '../../api/watchlist';
+import type { AIPortfolioEvent, WatchlistUpdate } from '../../types/api';
 import { AllUsersToggle, ownerLabel } from '../../components/AllUsersToggle';
+import { EventStatusBadge } from './EventStatusBadge';
+import { formatUpdateDuration } from './watchlistUpdateDuration';
+
+/** How many of the newest runs the history shows. */
+const HISTORY_LIMIT = 50;
 
 /** Format an ISO timestamp for display, or an em dash when absent. */
 function ts(value: string | null | undefined): string {
   return value ? new Date(value).toLocaleString() : '—';
 }
 
-const EVENT_STATUS_STYLES: Record<string, string> = {
-  queued: 'bg-slate-100 text-slate-700',
-  running: 'bg-sky-100 text-sky-800',
-  succeeded: 'bg-emerald-100 text-emerald-800',
-  partial: 'bg-amber-100 text-amber-800',
-  skipped: 'bg-slate-100 text-slate-600',
-  failed: 'bg-red-100 text-red-800',
-};
-
-function EventStatusBadge({ status }: { status: string }) {
-  const className = EVENT_STATUS_STYLES[status] ?? 'bg-slate-100 text-slate-700';
-  return (
-    <span
-      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${className}`}
-    >
-      {status}
-    </span>
-  );
-}
-
 /** Which run types the history can be filtered to. */
-type TypeFilter = 'all' | 'build' | 'rebalance' | 'close';
+type TypeFilter = 'all' | 'build' | 'rebalance' | 'close' | 'watchlist';
 
 const TYPE_FILTERS: { value: TypeFilter; label: string }[] = [
   { value: 'all', label: 'All' },
   { value: 'build', label: 'Builds' },
   { value: 'rebalance', label: 'Rebalances' },
   { value: 'close', label: 'Closes' },
+  { value: 'watchlist', label: 'Watchlist' },
 ];
+
+type HistoryEntry =
+  | { readonly kind: 'portfolio'; readonly time: string; readonly run: AIPortfolioEvent }
+  | { readonly kind: 'watchlist'; readonly time: string; readonly update: WatchlistUpdate };
+
+/** The newest entries of both lists; each list must hold its own newest `HISTORY_LIMIT`. */
+function mergeHistory(
+  runs: readonly AIPortfolioEvent[],
+  updates: readonly WatchlistUpdate[],
+): readonly HistoryEntry[] {
+  const entries: HistoryEntry[] = [
+    ...runs.map((run) => ({ kind: 'portfolio', time: run.created_at, run }) as const),
+    ...updates.map((update) => ({ kind: 'watchlist', time: update.started_at, update }) as const),
+  ];
+  return entries
+    .sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
+    .slice(0, HISTORY_LIMIT);
+}
+
+function WatchlistUpdateRow({
+  update,
+  showOwner,
+}: {
+  readonly update: WatchlistUpdate;
+  readonly showOwner: boolean;
+}) {
+  return (
+    <tr className="border-b border-slate-100 hover:bg-slate-50">
+      <td className="px-4 py-3 font-semibold">
+        <Link
+          to={`/runs/watchlist/${update.id}`}
+          className="text-emerald-700 hover:text-emerald-800 hover:underline focus:outline-none focus:ring-1 focus:ring-emerald-500"
+        >
+          {ts(update.started_at)}
+        </Link>
+      </td>
+      <td className="px-4 py-3 text-slate-700">Watchlist update</td>
+      <td className="px-4 py-3">
+        <EventStatusBadge status={update.status} />
+      </td>
+      <td className="px-4 py-3 text-right tabular-nums text-slate-700">
+        {update.added.length + update.removed.length}
+      </td>
+      <td className="px-4 py-3 text-right text-slate-400">—</td>
+      <td className="px-4 py-3 text-right tabular-nums text-slate-500">
+        {formatUpdateDuration(update)}
+      </td>
+      <td className="px-4 py-3 text-slate-400">—</td>
+      {showOwner && <td className="px-4 py-3 text-slate-400">—</td>}
+    </tr>
+  );
+}
 
 function RunRow({ run, showOwner = false }: { run: AIPortfolioEvent; showOwner?: boolean }) {
   return (
@@ -83,12 +122,26 @@ function RunRow({ run, showOwner = false }: { run: AIPortfolioEvent; showOwner?:
 export function RunsPage() {
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const [allUsers, setAllUsers] = useState(false);
-  const { data, isPending, isError } = useAIRuns({
-    eventType: typeFilter === 'all' ? undefined : typeFilter,
-    allUsers,
-  });
-  const runs = data?.items ?? [];
-  const total = data?.total ?? 0;
+  const showsRuns = typeFilter !== 'watchlist';
+  const showsUpdates = typeFilter === 'all' || typeFilter === 'watchlist';
+  const runsQuery = useAIRuns(
+    {
+      eventType: typeFilter === 'all' || typeFilter === 'watchlist' ? undefined : typeFilter,
+      limit: HISTORY_LIMIT,
+      allUsers,
+    },
+    { enabled: showsRuns },
+  );
+  const updatesQuery = useWatchlistUpdates({ limit: HISTORY_LIMIT, enabled: showsUpdates });
+  const isError = (showsRuns && runsQuery.isError) || (showsUpdates && updatesQuery.isError);
+  const isPending =
+    !isError &&
+    ((showsRuns && runsQuery.isPending) || (showsUpdates && updatesQuery.isPending));
+  // A disabled query keeps its cached data, so each list is read only if the filter shows it.
+  const runs = showsRuns ? runsQuery.data : undefined;
+  const updates = showsUpdates ? updatesQuery.data : undefined;
+  const entries = mergeHistory(runs?.items ?? [], updates?.items ?? []);
+  const total = (runs?.total ?? 0) + (updates?.total ?? 0);
 
   return (
     <section className="flex flex-col gap-6">
@@ -112,7 +165,7 @@ export function RunsPage() {
                 type="button"
                 onClick={() => setTypeFilter(f.value)}
                 aria-pressed={typeFilter === f.value}
-                className={`rounded px-3 py-1 text-sm font-medium ${
+                className={`rounded px-2 py-1 sm:px-3 text-sm font-medium ${
                   typeFilter === f.value
                     ? 'bg-emerald-500 text-white'
                     : 'text-slate-600 hover:bg-slate-50'
@@ -140,13 +193,15 @@ export function RunsPage() {
           </div>
         )}
 
-        {!isPending && !isError && runs.length === 0 && (
+        {!isPending && !isError && entries.length === 0 && (
           <p className="p-6 text-slate-500">
-            No runs yet. Build or rebalance a portfolio to record one.
+            {typeFilter === 'watchlist'
+              ? 'The watchlist has not been updated yet.'
+              : 'No runs yet. Build or rebalance a portfolio to record one.'}
           </p>
         )}
 
-        {!isPending && !isError && runs.length > 0 && (
+        {!isPending && !isError && entries.length > 0 && (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[820px] border-collapse text-sm">
               <thead>
@@ -162,9 +217,17 @@ export function RunsPage() {
                 </tr>
               </thead>
               <tbody>
-                {runs.map((run) => (
-                  <RunRow key={run.id} run={run} showOwner={allUsers} />
-                ))}
+                {entries.map((entry) =>
+                  entry.kind === 'portfolio' ? (
+                    <RunRow key={entry.run.id} run={entry.run} showOwner={allUsers} />
+                  ) : (
+                    <WatchlistUpdateRow
+                      key={`watchlist-${entry.update.id}`}
+                      update={entry.update}
+                      showOwner={allUsers}
+                    />
+                  ),
+                )}
               </tbody>
             </table>
           </div>

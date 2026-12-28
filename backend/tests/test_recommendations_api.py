@@ -184,6 +184,61 @@ def test_create_rejects_watchlist_with_crypto(
     assert resp.status_code == 422
 
 
+def test_watchlist_run_is_409_while_a_target_is_set(
+    client: TestClient, db_session: Session
+) -> None:
+    executor = ManualExecutor()
+    _wire(client, db_session, FakeRecommenderAgent(candidates=[], tool_call_count=0), executor)
+    request = {"count": 1, "categories": ["stock"], "target": "watchlist"}
+    client.put("/api/v1/watchlist/target", json={"percent": 10})
+
+    refused = client.post("/api/v1/recommendations", json=request)
+
+    assert refused.status_code == 409
+    assert "weekly update" in refused.json()["detail"]
+    assert client.get("/api/v1/recommendations").json() == []
+
+    client.put("/api/v1/watchlist/target", json={"percent": None})
+    assert client.post("/api/v1/recommendations", json=request).status_code == 202
+
+
+def test_universe_run_is_queued_while_a_target_is_set(
+    client: TestClient, db_session: Session
+) -> None:
+    executor = ManualExecutor()
+    _wire(client, db_session, FakeRecommenderAgent(candidates=[], tool_call_count=0), executor)
+    client.put("/api/v1/watchlist/target", json={"percent": 10})
+    request = {"count": 1, "categories": ["stock"]}
+
+    assert client.post("/api/v1/recommendations", json=request).status_code == 202
+
+    # The universe run is still going; a watchlist run is refused, not answered with it.
+    refused = client.post("/api/v1/recommendations", json={**request, "target": "watchlist"})
+    assert refused.status_code == 409
+
+
+def test_watchlist_run_finishes_when_a_target_is_set_meanwhile(
+    client: TestClient, db_session: Session
+) -> None:
+    agent = FakeRecommenderAgent(
+        candidates=[RecommendationCandidate(ticker="EMERG", rationale="x")],
+        tool_call_count=1,
+    )
+    executor = ManualExecutor()
+    _wire(client, db_session, agent, executor)
+    run_id = client.post(
+        "/api/v1/recommendations",
+        json={"count": 1, "categories": ["stock"], "target": "watchlist"},
+    ).json()["id"]
+    client.put("/api/v1/watchlist/target", json={"percent": 10})
+
+    executor.run_pending()
+
+    run = client.get(f"/api/v1/recommendations/{run_id}").json()
+    assert run["status"] == "completed"
+    assert run["results"][0]["outcome"] == "added"
+
+
 def test_create_defaults_model_to_configured_recommender_model(
     client: TestClient, db_session: Session
 ) -> None:

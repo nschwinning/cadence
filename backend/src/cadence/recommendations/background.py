@@ -27,7 +27,12 @@ from cadence.logging_config import submit_logged
 from cadence.recommendations.agent import RecommenderAgent
 from cadence.recommendations.constants import TERMINAL_PHASES, RunPhase, RunTarget
 from cadence.recommendations.models import RecommendationRun
-from cadence.recommendations.service import create_run, execute_run, get_run
+from cadence.recommendations.service import (
+    create_run,
+    ensure_run_is_allowed,
+    execute_run,
+    get_run,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +90,10 @@ class RecommendationJobRunner:
         returned with ``started=False`` and no new run is created (single-run
         concurrency guard). Validation errors from :func:`create_run` propagate.
         ``model`` selects the AI model; ``None`` uses the configured default.
+        Raises ``WatchlistRunBlockedError`` for a watchlist run while the weekly
+        update is on.
         """
+        ensure_run_is_allowed(session, target)
         with self._lock:
             inflight_id = self._inflight_locked()
             if inflight_id is not None:

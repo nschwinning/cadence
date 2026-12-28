@@ -176,6 +176,12 @@ export interface WatchlistUpdate {
   readonly error: string | null;
 }
 
+/** Newest updates first, plus the number of all updates. */
+export interface WatchlistUpdateListResponse {
+  readonly items: readonly WatchlistUpdate[];
+  readonly total: number;
+}
+
 /**
  * The watchlist's target and last update. Mirrors the backend `WatchlistStateRead`; the
  * target is `null` while automatic updates are off.

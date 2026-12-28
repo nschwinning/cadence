@@ -31,6 +31,7 @@ from cadence.recommendations.background import (
 from cadence.recommendations.errors import (
     RecommendationValidationError,
     RunNotFoundError,
+    WatchlistRunBlockedError,
 )
 from cadence.recommendations.stub import StubRecommenderAgent
 
@@ -107,6 +108,8 @@ def create_recommendation_run(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
         ) from exc
+    except WatchlistRunBlockedError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     return RecommendationRunRead.model_validate(run)
 
 

@@ -6,7 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { RunsPage } from './RunsPage';
 import { apiClient } from '../../api/client';
-import type { AIPortfolioEvent } from '../../types/api';
+import type { AIPortfolioEvent, WatchlistUpdate } from '../../types/api';
 
 vi.mock('../../api/client', () => ({
   apiClient: { get: vi.fn(), post: vi.fn() },
@@ -35,6 +35,47 @@ function makeRun(overrides: Partial<AIPortfolioEvent> = {}): AIPortfolioEvent {
   };
 }
 
+function makeUpdate(overrides: Partial<WatchlistUpdate> = {}): WatchlistUpdate {
+  return {
+    id: 5,
+    started_at: '2026-09-15T15:30:00Z',
+    finished_at: '2026-09-15T15:30:02.500Z',
+    status: 'succeeded',
+    target_size: 14,
+    added: [
+      { ticker: 'NEW', name: 'New Corp', reason: 'Fast growth.' },
+      { ticker: 'NEXT', name: 'Next Corp', reason: 'New market.' },
+    ],
+    removed: [{ ticker: 'OLD', name: 'Old Corp', reason: 'Growth has stalled.' }],
+    error: null,
+    ...overrides,
+  };
+}
+
+const RUNS_URL = '/api/v1/ai-portfolio/runs';
+const UPDATES_URL = '/api/v1/watchlist/updates';
+
+function routeGet({
+  runs = [],
+  updates = [],
+}: {
+  runs?: AIPortfolioEvent[];
+  updates?: WatchlistUpdate[];
+}) {
+  mockedGet.mockImplementation((url: string) => {
+    const items = url === UPDATES_URL ? updates : runs;
+    return Promise.resolve({ data: { items, total: items.length } });
+  });
+}
+
+function requestedUrls(): string[] {
+  return mockedGet.mock.calls.map(([url]) => url);
+}
+
+function time(timestamp: string): string {
+  return new Date(timestamp).toLocaleString();
+}
+
 function renderPage(ui: ReactNode) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -52,9 +93,7 @@ beforeEach(() => {
 
 describe('RunsPage', () => {
   it('lists AI runs with a link to each run detail', async () => {
-    mockedGet.mockResolvedValue({
-      data: { items: [makeRun()], total: 1 },
-    });
+    routeGet({ runs: [makeRun()] });
 
     renderPage(<RunsPage />);
 
@@ -69,7 +108,7 @@ describe('RunsPage', () => {
   });
 
   it('shows an empty state when there are no runs', async () => {
-    mockedGet.mockResolvedValue({ data: { items: [], total: 0 } });
+    routeGet({});
 
     renderPage(<RunsPage />);
 
@@ -77,7 +116,7 @@ describe('RunsPage', () => {
   });
 
   it('passes the event_type filter when a type is selected', async () => {
-    mockedGet.mockResolvedValue({ data: { items: [], total: 0 } });
+    routeGet({});
 
     renderPage(<RunsPage />);
     await screen.findByText(/No runs yet/);
@@ -90,5 +129,103 @@ describe('RunsPage', () => {
     expect(lastCall?.[1]).toMatchObject({
       params: expect.objectContaining({ event_type: 'build' }),
     });
+  });
+
+  it('lists watchlist updates and runs together, newest first', async () => {
+    routeGet({
+      runs: [
+        makeRun({ id: 'after', created_at: '2026-09-16T00:00:00Z' }),
+        makeRun({ id: 'before', created_at: '2026-09-14T00:00:00Z' }),
+      ],
+      updates: [makeUpdate()],
+    });
+
+    renderPage(<RunsPage />);
+    await screen.findByRole('link', { name: time('2026-09-15T15:30:00Z') });
+
+    const targets = screen
+      .getAllByRole('link')
+      .map((link) => link.getAttribute('href'))
+      .filter((href) => href?.startsWith('/runs/'));
+    expect(targets).toEqual(['/runs/after', '/runs/watchlist/5', '/runs/before']);
+    expect(screen.getByText('3 total')).toBeInTheDocument();
+  });
+
+  it('shows the values of a watchlist update', async () => {
+    routeGet({ updates: [makeUpdate()] });
+
+    renderPage(<RunsPage />);
+
+    const link = await screen.findByRole('link', { name: time('2026-09-15T15:30:00Z') });
+    const cells = within(link.closest('tr') as HTMLElement).getAllByRole('cell');
+    expect(cells.map((cell) => cell.textContent)).toEqual([
+      time('2026-09-15T15:30:00Z'),
+      'Watchlist update',
+      'succeeded',
+      '3',
+      '—',
+      '2500 ms',
+      '—',
+    ]);
+  });
+
+  it('shows no duration while an update is running', async () => {
+    routeGet({
+      updates: [makeUpdate({ status: 'running', finished_at: null, added: [], removed: [] })],
+    });
+
+    renderPage(<RunsPage />);
+
+    const row = (await screen.findByText('running')).closest('tr') as HTMLElement;
+    expect(within(row).queryByText(/ms$/)).not.toBeInTheDocument();
+  });
+
+  it('shows only watchlist updates with the watchlist filter', async () => {
+    routeGet({ runs: [makeRun()], updates: [makeUpdate()] });
+
+    renderPage(<RunsPage />);
+    await screen.findByText('2 total');
+    mockedGet.mockClear();
+    await userEvent.click(screen.getByRole('button', { name: 'Watchlist' }));
+
+    expect(await screen.findByText('1 total')).toBeInTheDocument();
+    expect(screen.getByText('Watchlist update')).toBeInTheDocument();
+    expect(screen.queryByText('rebalance')).not.toBeInTheDocument();
+    expect(requestedUrls()).not.toContain(RUNS_URL);
+  });
+
+  it('shows no watchlist update with another filter', async () => {
+    routeGet({ runs: [makeRun()], updates: [makeUpdate()] });
+
+    renderPage(<RunsPage />);
+    await screen.findByText('2 total');
+    mockedGet.mockClear();
+    await userEvent.click(screen.getByRole('button', { name: 'Rebalances' }));
+
+    expect(await screen.findByText('1 total')).toBeInTheDocument();
+    expect(screen.queryByText('Watchlist update')).not.toBeInTheDocument();
+    expect(requestedUrls()).toEqual([RUNS_URL]);
+  });
+
+  it('says when the watchlist has not been updated yet', async () => {
+    routeGet({ runs: [makeRun()] });
+
+    renderPage(<RunsPage />);
+    await userEvent.click(screen.getByRole('button', { name: 'Watchlist' }));
+
+    expect(await screen.findByText('The watchlist has not been updated yet.')).toBeInTheDocument();
+  });
+
+  it.each([RUNS_URL, UPDATES_URL])('shows an error when %s fails', async (failingUrl) => {
+    mockedGet.mockImplementation((url: string) =>
+      url === failingUrl
+        ? Promise.reject(new Error('boom'))
+        : Promise.resolve({ data: { items: [], total: 0 } }),
+    );
+
+    renderPage(<RunsPage />);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load runs');
+    expect(screen.queryByText(/No runs yet/)).not.toBeInTheDocument();
   });
 });

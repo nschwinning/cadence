@@ -15,6 +15,7 @@ import {
   SECTOR_OPTIONS,
   SortableHeader,
 } from '../assets/AssetsPage';
+import { Card } from '../../components/Card';
 import { CategoryBadge } from '../../components/CategoryBadge';
 import { SectorBadge } from '../../components/SectorBadge';
 import {
@@ -22,7 +23,9 @@ import {
   useCreateRecommendationRun,
   useRecommendationRun,
 } from '../../api/recommendations';
+import { describeRequestError } from '../../api/errors';
 import { useModels } from '../../api/paperTrading';
+import { useWatchlistState } from '../../api/watchlist';
 import type {
   Asset,
   AssetCategory,
@@ -66,7 +69,14 @@ function rollup(results: RecommendationCandidateResult[]) {
 }
 
 /** Card that triggers a watchlist-targeted recommendation run and polls it. */
-function WatchlistRecommendCard({ onAdded }: { onAdded: () => void }) {
+function WatchlistRecommendCard({
+  isTargetSet,
+  onAdded,
+}: {
+  /** The weekly update then fills the watchlist, so no run can be started. */
+  readonly isTargetSet: boolean;
+  readonly onAdded: () => void;
+}) {
   const createRun = useCreateRecommendationRun();
   const [count, setCount] = useState('3');
   const [model, setModel] = useState<string>(DEFAULT_RECOMMENDER_MODEL);
@@ -114,159 +124,173 @@ function WatchlistRecommendCard({ onAdded }: { onAdded: () => void }) {
   };
 
   return (
-    <div className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
-      <h2 className="text-lg font-semibold text-slate-900">
-        Discover emerging companies
-      </h2>
-      <p className="mt-1 text-sm text-slate-500">
-        Let Cadence&apos;s AI surface emerging stocks from promising sectors and
-        add them to your watchlist with their SEC EDGAR fundamentals. Only
-        portfolios that include watchlist assets trade them; bots never do.
-      </p>
+    <Card title="Discover emerging companies">
+      <div className="p-4">
+        <p className="text-sm text-slate-500">
+          Let Cadence&apos;s AI surface emerging stocks from promising sectors and
+          add them to your watchlist with their SEC EDGAR fundamentals. Only
+          portfolios that include watchlist assets trade them; bots never do.
+        </p>
 
-      {runId === null && (
-        <form onSubmit={handleSubmit} className="mt-4 flex flex-col gap-4">
-          <div>
-            <label
-              htmlFor="watchlist-count"
-              className="block text-sm font-medium text-slate-700"
+        {isTargetSet && (
+          <p
+            id="watchlist-discovery-disabled"
+            className="mt-4 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700"
+          >
+            The weekly update fills the watchlist. Turn it off to discover companies yourself.
+          </p>
+        )}
+
+        {runId === null && (
+          <form onSubmit={handleSubmit} className="mt-4">
+            <fieldset
+              disabled={isTargetSet}
+              aria-describedby={isTargetSet ? 'watchlist-discovery-disabled' : undefined}
+              className="flex flex-col gap-4"
             >
-              How many to add (up to)
-            </label>
-            <div className="mt-1 flex items-center gap-3">
-              <input
-                id="watchlist-count"
-                type="number"
-                inputMode="numeric"
-                min={1}
-                step={1}
-                value={count}
-                onChange={(e) => setCount(e.target.value)}
-                onBlur={() => {
-                  if (!countValid) setCount('1');
-                }}
-                className="w-28 rounded border border-slate-300 px-3 py-2 text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-              />
-              <span className="text-xs text-slate-500">
-                Emerging stocks only.
-              </span>
+              <div>
+                <label
+                  htmlFor="watchlist-count"
+                  className="block text-sm font-medium text-slate-700"
+                >
+                  How many to add (up to)
+                </label>
+                <div className="mt-1 flex items-center gap-3">
+                  <input
+                    id="watchlist-count"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    step={1}
+                    value={count}
+                    onChange={(e) => setCount(e.target.value)}
+                    onBlur={() => {
+                      if (!countValid) setCount('1');
+                    }}
+                    className="w-28 rounded border border-slate-300 px-3 py-2 text-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  />
+                  <span className="text-xs text-slate-500">
+                    Emerging stocks only.
+                  </span>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="watchlist-model"
+                  className="block text-sm font-medium text-slate-700"
+                >
+                  AI model
+                </label>
+                <select
+                  id="watchlist-model"
+                  value={model}
+                  onChange={(e) => setModel(e.target.value)}
+                  className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                >
+                  {(
+                    modelCatalog ?? [
+                      { id: DEFAULT_RECOMMENDER_MODEL, name: 'GPT-5 Mini' },
+                    ]
+                  ).map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {createRun.isError && (
+                <p
+                  role="alert"
+                  className="rounded border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800"
+                >
+                  Could not start the watchlist run. {describeRequestError(createRun.error).message}
+                </p>
+              )}
+
+              <div className="flex justify-end">
+                <RequireRole role="admin">
+                  <button
+                    type="submit"
+                    disabled={!countValid || createRun.isPending}
+                    aria-busy={createRun.isPending}
+                    className="rounded bg-emerald-500 px-4 py-2 font-medium text-white hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {createRun.isPending ? 'Discover…' : 'Discover'}
+                  </button>
+                </RequireRole>
+              </div>
+            </fieldset>
+          </form>
+        )}
+
+        {running && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mt-4 flex items-center gap-2 text-sm text-slate-600"
+          >
+            <span
+              aria-hidden="true"
+              className="h-3.5 w-3.5 rounded-full border-2 border-slate-300 border-t-emerald-500 motion-safe:animate-spin"
+            />
+            <span>Discovering… phase: {PHASE_LABELS[phase ?? 'queued']}</span>
+          </div>
+        )}
+
+        {runId !== null && phase === 'completed' && run && (
+          <div className="mt-4 flex flex-col gap-3">
+            <div
+              role="alert"
+              className="rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800"
+            >
+              {(() => {
+                const { added, skipped, errored } = rollup(run.results);
+                const word = added === 1 ? 'company' : 'companies';
+                return added > 0
+                  ? `Added ${added} ${word} to your watchlist. Skipped ${skipped}, ${errored} error(s).`
+                  : `No new companies were added. Skipped ${skipped}, ${errored} error(s).`;
+              })()}
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={reset}
+                className="rounded border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Discover more
+              </button>
             </div>
           </div>
+        )}
 
-          <div>
-            <label
-              htmlFor="watchlist-model"
-              className="block text-sm font-medium text-slate-700"
-            >
-              AI model
-            </label>
-            <select
-              id="watchlist-model"
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-            >
-              {(
-                modelCatalog ?? [
-                  { id: DEFAULT_RECOMMENDER_MODEL, name: 'GPT-5 Mini' },
-                ]
-              ).map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {createRun.isError && (
-            <p
+        {runId !== null && phase === 'failed' && run && (
+          <div className="mt-4 flex flex-col gap-3">
+            <div
               role="alert"
               className="rounded border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800"
             >
-              Could not start the watchlist run. Please try again.
-            </p>
-          )}
-
-          <div className="flex justify-end">
-            <RequireRole role="admin">
+              <p className="font-semibold">Watchlist run failed.</p>
+              <p className="mt-1 whitespace-pre-wrap break-words">
+                {run.error && run.error.trim().length > 0
+                  ? run.error
+                  : 'An unknown error occurred.'}
+              </p>
+            </div>
+            <div className="flex justify-end">
               <button
-                type="submit"
-                disabled={!countValid || createRun.isPending}
-                aria-busy={createRun.isPending}
-                className="rounded bg-emerald-500 px-4 py-2 font-medium text-white hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-50"
+                type="button"
+                onClick={reset}
+                className="rounded border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
               >
-                {createRun.isPending ? 'Discover…' : 'Discover'}
+                Try again
               </button>
-            </RequireRole>
+            </div>
           </div>
-        </form>
-      )}
-
-      {running && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="mt-4 flex items-center gap-2 text-sm text-slate-600"
-        >
-          <span
-            aria-hidden="true"
-            className="h-3.5 w-3.5 rounded-full border-2 border-slate-300 border-t-emerald-500 motion-safe:animate-spin"
-          />
-          <span>Discovering… phase: {PHASE_LABELS[phase ?? 'queued']}</span>
-        </div>
-      )}
-
-      {runId !== null && phase === 'completed' && run && (
-        <div className="mt-4 flex flex-col gap-3">
-          <div
-            role="alert"
-            className="rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800"
-          >
-            {(() => {
-              const { added, skipped, errored } = rollup(run.results);
-              const word = added === 1 ? 'company' : 'companies';
-              return added > 0
-                ? `Added ${added} ${word} to your watchlist. Skipped ${skipped}, ${errored} error(s).`
-                : `No new companies were added. Skipped ${skipped}, ${errored} error(s).`;
-            })()}
-          </div>
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={reset}
-              className="rounded border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Discover more
-            </button>
-          </div>
-        </div>
-      )}
-
-      {runId !== null && phase === 'failed' && run && (
-        <div className="mt-4 flex flex-col gap-3">
-          <div
-            role="alert"
-            className="rounded border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800"
-          >
-            <p className="font-semibold">Watchlist run failed.</p>
-            <p className="mt-1 whitespace-pre-wrap break-words">
-              {run.error && run.error.trim().length > 0
-                ? run.error
-                : 'An unknown error occurred.'}
-            </p>
-          </div>
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={reset}
-              className="rounded border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Try again
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
+        )}
+      </div>
+    </Card>
   );
 }
 
@@ -340,6 +364,8 @@ function readStoredPageSize(): AssetPageSize {
 
 export function WatchlistPage() {
   const queryClient = useQueryClient();
+  const { data: watchlistState } = useWatchlistState();
+  const isTargetSet = watchlistState !== undefined && watchlistState.target_percent !== null;
 
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -453,9 +479,10 @@ export function WatchlistPage() {
         Watchlist
       </h1>
 
-      <WeeklyUpdateCard />
-
-      <WatchlistRecommendCard onAdded={refreshWatchlist} />
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <WeeklyUpdateCard />
+        <WatchlistRecommendCard isTargetSet={isTargetSet} onAdded={refreshWatchlist} />
+      </div>
 
       {/* List section */}
       <div className="rounded-lg border border-slate-200 bg-white shadow-sm">
@@ -536,8 +563,10 @@ export function WatchlistPage() {
 
         {!isPending && !isError && total === 0 && !isFiltering && (
           <p className="p-6 text-slate-500">
-            Your watchlist is empty. Use “Discover emerging companies” above to
-            add research candidates.
+            Your watchlist is empty.{' '}
+            {isTargetSet
+              ? 'The weekly update will fill it.'
+              : 'Use “Discover emerging companies” above to add research candidates.'}
           </p>
         )}
 

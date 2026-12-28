@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { AxiosError, AxiosHeaders } from 'axios';
 import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { WatchlistPage } from './WatchlistPage';
@@ -9,11 +10,12 @@ import { apiClient } from '../../api/client';
 import type { Asset, RecommendationRun, WatchlistState } from '../../types/api';
 
 vi.mock('../../api/client', () => ({
-  apiClient: { get: vi.fn(), post: vi.fn() },
+  apiClient: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
 }));
 
 const mockedGet = vi.mocked(apiClient.get);
 const mockedPost = vi.mocked(apiClient.post);
+const mockedPut = vi.mocked(apiClient.put);
 
 const WATCHLIST_STATE: WatchlistState = {
   target_percent: null,
@@ -22,6 +24,11 @@ const WATCHLIST_STATE: WatchlistState = {
   universe_size: 135,
   last_update: null,
 };
+
+const WITH_TARGET: WatchlistState = { ...WATCHLIST_STATE, target_percent: 10, target_size: 14 };
+
+const DISCOVERY_DISABLED =
+  'The weekly update fills the watchlist. Turn it off to discover companies yourself.';
 
 function makeAsset(overrides: Partial<Asset> = {}): Asset {
   return {
@@ -67,13 +74,16 @@ function makeRun(overrides: Partial<RecommendationRun> = {}): RecommendationRun 
  * Route `apiClient.get` by URL: the watchlist is listed via the shared assets
  * endpoint; recommendation-run polling hits a separate endpoint.
  */
-function routeGet(assets: Asset[]) {
+function routeGet(
+  assets: Asset[],
+  { state = WATCHLIST_STATE, run = makeRun() }: { state?: WatchlistState; run?: RecommendationRun } = {},
+) {
   mockedGet.mockImplementation((url: string) => {
     if (url.startsWith('/api/v1/recommendations')) {
-      return Promise.resolve({ data: makeRun() });
+      return Promise.resolve({ data: run });
     }
     if (url === '/api/v1/watchlist/update') {
-      return Promise.resolve({ data: WATCHLIST_STATE });
+      return Promise.resolve({ data: state });
     }
     return Promise.resolve({
       data: { items: assets, total: assets.length },
@@ -250,6 +260,96 @@ describe('WatchlistPage', () => {
     // The completed run's summary surfaces the added company.
     expect(
       await screen.findByText(/Added 1 company to your watchlist/),
+    ).toBeInTheDocument();
+  });
+
+  it('disables the discovery and says why while a target is set', async () => {
+    routeGet([makeAsset()], { state: WITH_TARGET });
+
+    renderPage(<WatchlistPage />);
+
+    expect(await screen.findByText(DISCOVERY_DISABLED)).toBeInTheDocument();
+    expect(screen.getByLabelText(/How many to add/)).toBeDisabled();
+    expect(screen.getByLabelText('AI model')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Discover' })).toBeDisabled();
+  });
+
+  it('keeps the discovery usable without a target', async () => {
+    routeGet([makeAsset()]);
+
+    renderPage(<WatchlistPage />);
+
+    await screen.findByText(/The weekly update is off\./);
+    expect(screen.getByRole('button', { name: 'Discover' })).toBeEnabled();
+    expect(screen.queryByText(DISCOVERY_DISABLED)).not.toBeInTheDocument();
+  });
+
+  it('disables the discovery as soon as a target is saved', async () => {
+    routeGet([makeAsset()]);
+    mockedPut.mockResolvedValue({ data: WITH_TARGET });
+
+    renderPage(<WatchlistPage />);
+    await userEvent.type(await screen.findByLabelText('Target size in % of the universe'), '10');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText(DISCOVERY_DISABLED)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Discover' })).toBeDisabled();
+  });
+
+  it('enables the discovery as soon as the target is turned off', async () => {
+    routeGet([makeAsset()], { state: WITH_TARGET });
+    mockedPut.mockResolvedValue({ data: WATCHLIST_STATE });
+
+    renderPage(<WatchlistPage />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Turn off' }));
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Discover' })).toBeEnabled());
+    expect(screen.queryByText(DISCOVERY_DISABLED)).not.toBeInTheDocument();
+  });
+
+  it('keeps showing a run in progress after a target is saved', async () => {
+    routeGet([makeAsset()], { run: makeRun({ status: 'searching', results: [] }) });
+    mockedPost.mockResolvedValue({ data: makeRun({ status: 'queued', results: [] }) });
+    mockedPut.mockResolvedValue({ data: WITH_TARGET });
+
+    renderPage(<WatchlistPage />);
+    await userEvent.type(await screen.findByLabelText('Target size in % of the universe'), '10');
+    await userEvent.click(screen.getByRole('button', { name: 'Discover' }));
+    await screen.findByText(/Discovering…/);
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await screen.findByText(DISCOVERY_DISABLED);
+    expect(screen.getByText(/Discovering…/)).toBeInTheDocument();
+  });
+
+  it('shows why the backend refused a run', async () => {
+    routeGet([makeAsset()]);
+    mockedPost.mockRejectedValue(
+      new AxiosError('refused', 'ERR_BAD_REQUEST', undefined, undefined, {
+        status: 409,
+        statusText: 'Conflict',
+        headers: {},
+        config: { headers: new AxiosHeaders() },
+        data: { detail: DISCOVERY_DISABLED },
+      }),
+    );
+
+    renderPage(<WatchlistPage />);
+    await screen.findByText(/The weekly update is off\./);
+    await userEvent.click(screen.getByRole('button', { name: 'Discover' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      `Could not start the watchlist run. ${DISCOVERY_DISABLED}`,
+    );
+  });
+
+  it('says that the weekly update will fill an empty watchlist when a target is set', async () => {
+    routeGet([], { state: WITH_TARGET });
+
+    renderPage(<WatchlistPage />);
+
+    expect(
+      await screen.findByText('Your watchlist is empty. The weekly update will fill it.'),
     ).toBeInTheDocument();
   });
 });

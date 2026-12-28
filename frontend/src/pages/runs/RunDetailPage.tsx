@@ -2,6 +2,7 @@ import { Link, useParams } from 'react-router-dom';
 import { useAIRunDetail } from '../../api/aiPortfolio';
 import { formatCurrency, formatQuantity } from '../../lib/format';
 import { CHURN_RULE_LABELS } from '../../lib/churnControl';
+import { EventStatusBadge } from './EventStatusBadge';
 import { RulesDecisionCard } from './RulesDecisionCard';
 import { RunCard } from './RunCard';
 import type {
@@ -23,26 +24,6 @@ function pnlClass(value: number): string {
   if (value > 0) return 'text-emerald-700';
   if (value < 0) return 'text-red-700';
   return 'text-slate-700';
-}
-
-const EVENT_STATUS_STYLES: Record<string, string> = {
-  queued: 'bg-slate-100 text-slate-700',
-  running: 'bg-sky-100 text-sky-800',
-  succeeded: 'bg-emerald-100 text-emerald-800',
-  partial: 'bg-amber-100 text-amber-800',
-  skipped: 'bg-slate-100 text-slate-600',
-  failed: 'bg-red-100 text-red-800',
-};
-
-function EventStatusBadge({ status }: { status: string }) {
-  const className = EVENT_STATUS_STYLES[status] ?? 'bg-slate-100 text-slate-700';
-  return (
-    <span
-      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium capitalize ${className}`}
-    >
-      {status}
-    </span>
-  );
 }
 
 function BackLink() {

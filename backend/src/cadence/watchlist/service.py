@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from cadence.ai_portfolio.scheduling import MARKET_TIMEZONE
@@ -57,11 +57,32 @@ def get_state(session: Session, *, now: datetime | None = None) -> WatchlistStat
         target_size=target_size(target.percent, universe_size) if target else None,
         current_size=len(list_stocks(session, marked=False)),
         universe_size=universe_size,
-        last_update=session.scalars(
+        last_update=next(iter(_newest_updates(session, limit=1)), None),
+    )
+
+
+def list_updates(
+    session: Session, *, limit: int, offset: int = 0
+) -> tuple[list[WatchlistUpdate], int]:
+    """A page of the updates, newest first, and the number of all updates."""
+    fail_stuck_updates(session, now=datetime.now(UTC))
+    total = session.scalar(select(func.count()).select_from(WatchlistUpdate)) or 0
+    return _newest_updates(session, limit=limit, offset=offset), total
+
+
+def get_update(session: Session, update_id: int) -> WatchlistUpdate | None:
+    fail_stuck_updates(session, now=datetime.now(UTC))
+    return session.get(WatchlistUpdate, update_id)
+
+
+def _newest_updates(session: Session, *, limit: int, offset: int = 0) -> list[WatchlistUpdate]:
+    return list(
+        session.scalars(
             select(WatchlistUpdate)
             .order_by(WatchlistUpdate.started_at.desc(), WatchlistUpdate.id.desc())
-            .limit(1)
-        ).first(),
+            .limit(limit)
+            .offset(offset)
+        )
     )
 
 
