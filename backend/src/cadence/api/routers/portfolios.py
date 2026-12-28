@@ -27,7 +27,6 @@ from cadence.config import settings
 from cadence.credentials.constants import Provider as KeyProvider
 from cadence.database import get_db
 from cadence.environment import rules_portfolios_offered
-from cadence.paper_trading.constants import RebalanceCadence
 from cadence.portfolios import service
 from cadence.portfolios.errors import (
     PortfolioNotArchivableError,
@@ -103,7 +102,7 @@ def build_rules_portfolio(
         churn_min_trade_usd=payload.churn_min_trade_usd,
         churn_drift_band_pct=payload.churn_drift_band_pct,
         churn_min_holding_days=payload.churn_min_holding_days,
-        rebalance_cadence=RebalanceCadence.MONTHLY.value,
+        rebalance_cadence=payload.rebalance_cadence.value,
         savings_plan=None if payload.savings_plan is None else payload.savings_plan.to_terms(),
     )
     keys = resolver.keys(account.user_id)

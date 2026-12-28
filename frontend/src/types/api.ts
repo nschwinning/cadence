@@ -395,7 +395,7 @@ export interface PaperTradingSession {
    * How often this session rebalances (frozen at build time). Derived from
    * `schedule_mode`; legacy sessions on a non-rebalancing mode read as `'daily'`.
    */
-  rebalance_cadence: 'daily' | 'weekly' | 'monthly';
+  rebalance_cadence: RebalanceCadence;
   archived_at: string | null;
   /** The session's savings plan, or `null` when it has none. */
   savings_plan?: SavingsPlan | null;
@@ -795,7 +795,7 @@ export interface AIPortfolioBuildRequest {
    * `weekly`, or `monthly`. Defaults to `daily`; a value outside this set is
    * rejected (422).
    */
-  rebalance_cadence?: 'daily' | 'weekly' | 'monthly';
+  rebalance_cadence?: RebalanceCadence;
   /** Benchmark id to compare the session against. Defaults to `SP500`. */
   benchmark?: string;
   /**
@@ -897,9 +897,12 @@ export interface AIPortfolioBuildRequest {
 /** Which rules manage a rules-based portfolio; chosen at creation and fixed afterwards. */
 export type RuleVersion = 'with_indicators' | 'without_indicators';
 
+export type RebalanceCadence = 'daily' | 'weekly' | 'monthly';
+
 /** Request body for `POST /api/v1/portfolios/rules`. */
 export interface RulesPortfolioBuildRequest {
   readonly rule_version: RuleVersion;
+  readonly rebalance_cadence: RebalanceCadence;
   readonly allocated_capital: number;
   readonly benchmark: string;
   readonly stop_loss_enabled: boolean;

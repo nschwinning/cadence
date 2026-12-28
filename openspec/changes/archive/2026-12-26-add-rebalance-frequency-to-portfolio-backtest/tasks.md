@@ -49,7 +49,7 @@
 - [x] 5.2 In a local stack with stub data, start, follow, cancel, open and download a run in the browser,
   and open a run made before this change. Verify: all steps work; the containers started for this are
   removed.
-- [ ] 5.3 In QA (by the user), run one portfolio backtest with default settings. Verify: the comparison,
+- [x] 5.3 In QA (by the user), run one portfolio backtest with default settings. Verify: the comparison,
   the run time and whether a schedule meets the condition are recorded in `design.md`.
 
 ## Workflow follow-up

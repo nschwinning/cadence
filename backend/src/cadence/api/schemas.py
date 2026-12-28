@@ -1338,8 +1338,8 @@ class AIPortfolioBuildRequest(BaseModel):
 class RulesPortfolioBuildRequest(BaseModel):
     """Request body for building a portfolio managed by the fixed rules instead of AI.
 
-    It holds stocks only and is rebalanced monthly, so neither can be chosen. AI options
-    are unknown fields here and are rejected (422).
+    It holds stocks only, so the scope cannot be chosen. AI options are unknown fields here
+    and are rejected (422).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1349,6 +1349,10 @@ class RulesPortfolioBuildRequest(BaseModel):
         description="'with_indicators' (default) buys and keeps ranked stocks only while "
         "their technical indicators allow it; 'without_indicators' uses the ranking alone. "
         "Fixed after the build.",
+    )
+    rebalance_cadence: RebalanceCadence = Field(
+        default=RebalanceCadence.MONTHLY,
+        description="'daily', 'weekly' or 'monthly' (default). Fixed after the build.",
     )
     allocated_capital: float = Field(
         default=DEFAULT_INITIAL_CAPITAL,
@@ -1373,7 +1377,8 @@ class RulesPortfolioBuildRequest(BaseModel):
     )
     churn_min_trade_usd: ChurnMinTradeUsd = 100.0
     churn_drift_band_pct: ChurnDriftBand = 0.02
-    churn_min_holding_days: ChurnMinHoldingDays = 5
+    #: 0 because the backtested rules sell without a holding period.
+    churn_min_holding_days: ChurnMinHoldingDays = 0
     savings_plan: SavingsPlanInput | None = None
 
     @model_validator(mode="after")

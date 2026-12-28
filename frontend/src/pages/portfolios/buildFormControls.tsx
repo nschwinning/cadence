@@ -152,13 +152,18 @@ export interface SharedBuildSettings {
   readonly stopLoss: StopLossSettings;
   readonly savingsPlan: SavingsPlanSettings;
   readonly isValid: boolean;
-  readonly request: Omit<RulesPortfolioBuildRequest, 'rule_version' | 'allocated_capital'>;
+  readonly request: Omit<
+    RulesPortfolioBuildRequest,
+    'rule_version' | 'rebalance_cadence' | 'allocated_capital'
+  >;
 }
 
-export function useSharedBuildSettings(): SharedBuildSettings {
+export function useSharedBuildSettings(
+  initialChurn: ChurnDraft = DEFAULT_CHURN_DRAFT,
+): SharedBuildSettings {
   const [benchmark, setBenchmark] = useState(DEFAULT_BENCHMARK);
   const [churnEnabled, setChurnEnabled] = useState(true);
-  const [churnDraft, setChurnDraft] = useState(DEFAULT_CHURN_DRAFT);
+  const [churnDraft, setChurnDraft] = useState(initialChurn);
   const [stopLossEnabled, setStopLossEnabled] = useState(false);
   const [stopLossPercent, setStopLossPercent] = useState('15');
   const [savingsPlanEnabled, setSavingsPlanEnabled] = useState(false);

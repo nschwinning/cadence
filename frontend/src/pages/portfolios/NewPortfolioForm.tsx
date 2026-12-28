@@ -18,8 +18,8 @@ const MANAGERS: readonly {
   },
   {
     value: 'rules',
-    label: 'Technical rules (experiment)',
-    hint: 'Fixed rules rank all stocks by their past return once a month. No AI and no AI cost.',
+    label: 'Technical rules',
+    hint: 'Fixed rules rank all stocks by their past return. No AI and no AI cost.',
   },
 ];
 
@@ -58,15 +58,6 @@ function ManagerChoice({
         ))}
       </div>
       <p className="mt-1 text-xs text-slate-500">This choice cannot be changed later.</p>
-      {value === 'rules' && (
-        <p
-          role="note"
-          className="mt-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900"
-        >
-          Technical rules are an experiment. They passed 4 of the 6 checks of their backtest, and
-          their lead over the market could be chance.
-        </p>
-      )}
     </fieldset>
   );
 }

@@ -372,8 +372,8 @@ class Settings(BaseSettings):
     #: Largest accepted backtest, in bar evaluations (presets x stocks x bars).
     BACKTEST_MAX_BAR_EVALUATIONS: int = 60_000_000
 
-    #: Offers building rules-based portfolios (an experiment, meant for QA). Never offered
-    #: with live money. Existing ones stay managed while it is off.
+    #: Offers building rules-based portfolios in "New portfolio". Never offered with
+    #: live money. Existing ones stay managed while it is off.
     RULES_PORTFOLIOS_ENABLED: bool = False
 
     # Per-probe timeout (seconds) for the system-status endpoint. Each external

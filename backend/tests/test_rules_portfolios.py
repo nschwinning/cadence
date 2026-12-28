@@ -1,4 +1,4 @@
-"""Rules-based portfolios: build, monthly rebalance, recorded decisions and shared features."""
+"""Rules-based portfolios: build, scheduled rebalance, recorded decisions and shared features."""
 
 from __future__ import annotations
 
@@ -85,6 +85,7 @@ def test_build_defaults(rules: RulesPortfolios) -> None:  # noqa: F811
     assert row.stop_loss_enabled is False
     assert row.churn_control_enabled is True
     assert (row.churn_min_trade_usd, row.churn_drift_band_pct) == (100, 0.02)
+    assert row.churn_min_holding_days == 0
     assert row.session_metadata is not None
     assert row.session_metadata["asset_types"] == "stocks"
     assert schedule_mode_to_cadence(row.schedule_mode) is RebalanceCadence.MONTHLY
@@ -98,6 +99,21 @@ def test_build_stores_the_chosen_rule_version(rules: RulesPortfolios, version: s
     items = rules.client.get("/api/v1/paper-trading/sessions").json()["items"]
     [item] = [item for item in items if item["id"] == session_id]
     assert (item["strategy_key"], item["model"]) == (KEYS[version], None)
+
+
+@pytest.mark.parametrize("schedule", ["daily", "weekly", "monthly"])
+def test_build_reports_the_chosen_schedule(rules: RulesPortfolios, schedule: str) -> None:  # noqa: F811
+    session_id = rules.build(rebalance_cadence=schedule)
+
+    [session] = rules.client.get("/api/v1/paper-trading/sessions").json()["items"]
+    assert session["id"] == session_id
+    assert session["rebalance_cadence"] == schedule
+    assert session["churn_min_holding_days"] == 0
+
+
+def test_unknown_schedule_is_refused(rules: RulesPortfolios) -> None:  # noqa: F811
+    assert rules.client.post(BUILD_URL, json={"rebalance_cadence": "hourly"}).status_code == 422
+    assert _count(rules.db, AIPortfolioEvent) == 0
 
 
 def test_too_little_capital_names_the_minimum(rules: RulesPortfolios) -> None:  # noqa: F811
@@ -307,7 +323,7 @@ def test_sale_because_of_the_rank_states_rank_and_limit(
 
 
 def test_churn_control_holds_back_the_sale_of_a_new_position(rules: RulesPortfolios) -> None:  # noqa: F811
-    session_id = rules.build()
+    session_id = rules.build(churn_min_holding_days=5)
     rules.rebalance(session_id)
     rules.bars.closes["S02"] = broken(10)
 
@@ -331,20 +347,62 @@ def test_stopped_stock_is_replaced_by_the_next_best(rules: RulesPortfolios, vers
     assert set(rules.held(session_id)) == {"S00", "S02", "S03", "S04", "S05"}
 
 
-def test_cron_rebalances_once_a_month(rules: RulesPortfolios) -> None:  # noqa: F811
-    session_id = rules.build()
+def test_monthly_portfolio_rebalances_on_the_first_trading_day_of_a_month(
+    rules: RulesPortfolios,  # noqa: F811
+) -> None:
+    session_id = rules.build(rebalance_cadence="monthly")
 
-    first = rules.cron("ai-portfolio/rebalance-daily")
-    second = rules.cron("ai-portfolio/rebalance-daily")
+    rules.daily_cron_on(date(2026, 2, 26))
+    same_month = rules.daily_cron_on(date(2026, 2, 27))
+    rules.daily_cron_on(date(2026, 3, 2))
 
-    assert first["session_ids"] == [session_id]
-    assert (second["session_ids"], second["skipped_not_due"]) == ([], [session_id])
+    assert same_month["skipped_not_due"] == [session_id]
+    assert rules.decision_days(session_id) == ["2026-02-25", "2026-02-27"]
+
+
+def test_weekly_portfolio_rebalances_on_tuesday_after_a_monday_holiday(
+    rules: RulesPortfolios,  # noqa: F811
+) -> None:
+    session_id = rules.build(rebalance_cadence="weekly")
+
+    rules.daily_cron_on(date(2026, 2, 9))
+    for day in range(10, 14):
+        assert rules.daily_cron_on(date(2026, 2, day))["skipped_not_due"] == [session_id]
+    # Monday, 16 February is Presidents' Day.
+    rules.daily_cron_on(date(2026, 2, 17))
+
+    assert rules.decision_days(session_id) == ["2026-02-06", "2026-02-13"]
+
+
+def test_daily_portfolio_rebalances_every_trading_day(rules: RulesPortfolios) -> None:  # noqa: F811
+    session_id = rules.build(rebalance_cadence="daily")
+
+    rules.daily_cron_on(date(2026, 2, 26))
+    rules.daily_cron_on(date(2026, 2, 27))
+
+    assert rules.decision_days(session_id) == ["2026-02-25", "2026-02-26"]
+
+
+def test_daily_portfolio_sells_a_stock_that_lost_its_trend_the_day_after_buying(
+    rules: RulesPortfolios,  # noqa: F811
+) -> None:
+    rules.bars.closes["S02"] = broken(10)
+    session_id = rules.build(rebalance_cadence="daily")
+
+    # The price of S02 halves on 12 February, after that day's rebalance.
+    rules.daily_cron_on(date(2026, 2, 12))
+    assert "S02" in rules.held(session_id)
+    rules.daily_cron_on(date(2026, 2, 13))
+
+    assert "S02" not in rules.held(session_id)
 
 
 def test_weekend_crypto_rebalance_skips_rules_portfolios(rules: RulesPortfolios) -> None:  # noqa: F811
-    rules.build()
+    session_id = rules.build(rebalance_cadence="daily")
 
-    assert rules.cron("ai-portfolio/rebalance-crypto-daily")["session_ids"] == []
+    body = rules.cron("ai-portfolio/rebalance-crypto-daily")
+
+    assert (body["session_ids"], body["skipped_not_crypto_scope"]) == ([], [session_id])
     assert _count(rules.db, BrokerOrder) == 0
 
 
@@ -352,8 +410,12 @@ def test_weekend_crypto_rebalance_skips_rules_portfolios(rules: RulesPortfolios)
 
 
 @BOTH_VERSIONS
+@pytest.mark.parametrize("schedule", list(RebalanceCadence))
 def test_live_orders_match_the_backtest(
-    rules: RulesPortfolios, monkeypatch: pytest.MonkeyPatch, version: str  # noqa: F811
+    rules: RulesPortfolios,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    version: str,
+    schedule: RebalanceCadence,
 ) -> None:
     first_day = date(2026, 2, 2)
     # In February S01 loses its trend, S02 falls to the last rank and S03 gains weight.
@@ -373,15 +435,19 @@ def test_live_orders_match_the_backtest(
         first_day,
         RUN_DATE,
         history=DAYS,
+        cadence=schedule,
         capital=10_000.0,
         costs=Costs(fee_bps=0, slippage_bps=0),
         limits=TradingLimits(cash_reserve=0.015, drift_band=0.02, min_trade_usd=100.0),
     )
     monkeypatch.setattr(settings, "REBALANCE_CASH_BUFFER_PCT", 0.015)
-    session_id = rules.build(rule_version=version, churn_min_holding_days=0)
+    session_id = rules.build(rule_version=version, rebalance_cadence=schedule.value)
+    expected_runs = {"daily": 20, "weekly": 5, "monthly": 2}[schedule]
+    assert len(backtest.decisions) == expected_runs
 
-    months = [(first_day, backtest.decisions[0][1]), (RUN_DATE, backtest.decisions[1][1])]
-    for day, decision in months:
+    days_with_orders = 0
+    for decision_day, decision in backtest.decisions:
+        day = next(day for day in DAYS if day > decision_day)
         monkeypatch.setattr(rebalance, "_run_date", lambda day=day: day)
         monkeypatch.setattr(
             stub, "_deterministic_price", lambda symbol, day=day: closes[symbol][day]
@@ -403,9 +469,10 @@ def test_live_orders_match_the_backtest(
             for order in backtest.simulation.orders
             if order.day == day
         }
-        assert live
-        # Live orders are rounded to six decimals.
-        assert live == pytest.approx(simulated, abs=1e-5)
+        days_with_orders += bool(live)
+        # Live orders are rounded to six decimals, which adds up over the runs.
+        assert live == pytest.approx(simulated, abs=1e-4)
+    assert days_with_orders >= 2
 
 
 # --- Shared features ----------------------------------------------------------------

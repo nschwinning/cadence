@@ -106,6 +106,7 @@ describe('useBuildRulesPortfolio', () => {
     });
     const request = {
       rule_version: 'without_indicators',
+      rebalance_cadence: 'weekly',
       allocated_capital: 10000,
       benchmark: 'SP500',
       stop_loss_enabled: false,

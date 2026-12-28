@@ -519,11 +519,11 @@ The headline performance tiles (current value, unallocated cash, realised P&L, u
 
 ### Requirement: AI build form asset scope and default capital
 
-The AI portfolio build form SHALL be opened from a control on the Portfolios page and presented in a modal dialog rather than rendered inline on the page, so the page is not cluttered by the form when the user is not building a portfolio; the modal SHALL be dismissible via an explicit close control, a click on the backdrop, and the Escape key. The build form SHALL NOT offer a choice to disable rebalancing entirely — every AI portfolio is enrolled in rebalancing automatically — but SHALL present the **rebalance cadence** as a radio group of exactly three options — daily, weekly, and monthly — from which the user MUST select exactly one before the form can be submitted; the form SHALL NOT pre-select a cadence on the user's behalf, and SHALL prevent submission until a cadence is chosen, then SHALL send the chosen cadence with the build request so the resulting session is rebalanced at that cadence. The AI portfolio build form SHALL let the user choose the portfolio's asset scope — stocks only, crypto only, or both — defaulting to both, and SHALL let the user choose the session's benchmark from the fixed benchmark catalog, defaulting to S&P 500. The form SHALL also let the user choose the session's **AI model** from the fixed model catalog, defaulting to the configured default model. The form SHALL also let the user opt the portfolio into the **technical-indicator trend strategy** via a toggle that defaults to **off**. The form SHALL also let the user opt the portfolio into **company fundamentals** via a toggle that defaults to **off**, which when enabled supplies the session's rebalance agent with per-ticker company financials. The form SHALL also let the user opt the portfolio into the **price-ML signal** via a toggle that defaults to **off**, which when enabled supplies the session's rebalance agent with a per-ticker learned price-direction estimate. The form SHALL also let the user opt the portfolio into **news sentiment** via a toggle that defaults to **off**, which when enabled supplies the session's rebalance agent with per-ticker recent-news tone. The form SHALL also let the user opt the portfolio into **including watchlist assets** via a toggle that defaults to **off**, which when enabled adds the user's watchlist-membership assets to the candidate universe the session's AI picks from. The form SHALL also let the user opt the portfolio into an **automatic hard stop-loss** via a toggle that defaults to **off**, and SHALL let the user set the **stop-loss threshold percentage** (defaulting to the configured default) that applies when the stop-loss is enabled; the threshold control MAY be hidden or disabled while the stop-loss toggle is off. The form SHALL also let the user opt the portfolio into **portfolio risk guardrails** via a toggle that defaults to **off**, and SHALL let the user set the guardrail parameters that apply when the guardrails are enabled — the **maximum percentage per asset**, the **maximum percentage per asset class**, the **minimum number of positions**, and the **maximum invested percentage** (cash buffer) — each defaulting to its configured default; the guardrail parameter controls MAY be hidden or disabled while the guardrail toggle is off. The form SHALL also let the user opt the portfolio into **learning feedback** via a toggle that defaults to **off**, which when enabled informs the session's rebalance agent of its own recent prior-run outcomes, and SHALL let the user set the **learning window** (number of recent days, defaulting to the configured default) that applies when learning feedback is enabled; the window control MAY be hidden or disabled while the learning-feedback toggle is off. The form's allocated-capital input SHALL default to the configured default amount (10,000). The chosen asset scope SHALL be sent with the build request so the resulting portfolio is restricted to the selected asset types, the chosen benchmark SHALL be sent with the build request so the session is compared against it, the chosen model SHALL be sent with the build request so the session's AI runs execute on it, the technical-indicator opt-in SHALL be sent with the build request so the resulting session applies (or omits) the trend strategy accordingly, the company-fundamentals opt-in SHALL be sent with the build request so the resulting session enables (or omits) the fundamentals block accordingly, the price-ML opt-in SHALL be sent with the build request so the resulting session enables (or omits) the price-ML block accordingly, the news-sentiment opt-in SHALL be sent with the build request so the resulting session enables (or omits) the sentiment block accordingly, the watchlist-inclusion opt-in SHALL be sent with the build request so the resulting session includes (or omits) watchlist assets in its candidate universe accordingly, the stop-loss opt-in and (when enabled) threshold SHALL be sent with the build request so the resulting session applies (or omits) the automatic stop-loss accordingly, and the risk-guardrail opt-in and (when enabled) its parameters SHALL be sent with the build request so the resulting session applies (or omits) the guardrails accordingly, and the learning-feedback opt-in and (when enabled) its window SHALL be sent with the build request so the resulting session enables (or omits) learning feedback accordingly.
+The AI portfolio build form SHALL be shown in the portfolio creation dialog of the Portfolios page while AI is selected or no choice is offered (see "Choosing who manages a new portfolio") and presented in that modal dialog rather than rendered inline on the page, so the page is not cluttered by the form when the user is not building a portfolio; the modal SHALL be dismissible via an explicit close control, a click on the backdrop, and the Escape key. The build form SHALL NOT offer a choice to disable rebalancing entirely — every AI portfolio is enrolled in rebalancing automatically — but SHALL present the **rebalance cadence** as a radio group of exactly three options — daily, weekly, and monthly — from which the user MUST select exactly one before the form can be submitted; the form SHALL NOT pre-select a cadence on the user's behalf, and SHALL prevent submission until a cadence is chosen, then SHALL send the chosen cadence with the build request so the resulting session is rebalanced at that cadence. The AI portfolio build form SHALL let the user choose the portfolio's asset scope — stocks only, crypto only, or both — defaulting to both, and SHALL let the user choose the session's benchmark from the fixed benchmark catalog, defaulting to S&P 500. The form SHALL also let the user choose the session's **AI model** from the fixed model catalog, defaulting to the configured default model. The form SHALL also let the user opt the portfolio into the **technical-indicator trend strategy** via a toggle that defaults to **off**. The form SHALL also let the user opt the portfolio into **company fundamentals** via a toggle that defaults to **off**, which when enabled supplies the session's rebalance agent with per-ticker company financials. The form SHALL also let the user opt the portfolio into the **price-ML signal** via a toggle that defaults to **off**, which when enabled supplies the session's rebalance agent with a per-ticker learned price-direction estimate. The form SHALL also let the user opt the portfolio into **news sentiment** via a toggle that defaults to **off**, which when enabled supplies the session's rebalance agent with per-ticker recent-news tone. The form SHALL also let the user opt the portfolio into **including watchlist assets** via a toggle that defaults to **off**, which when enabled adds the user's watchlist-membership assets to the candidate universe the session's AI picks from. The form SHALL also let the user opt the portfolio into an **automatic hard stop-loss** via a toggle that defaults to **off**, and SHALL let the user set the **stop-loss threshold percentage** (defaulting to the configured default) that applies when the stop-loss is enabled; the threshold control MAY be hidden or disabled while the stop-loss toggle is off. The form SHALL also let the user opt the portfolio into **portfolio risk guardrails** via a toggle that defaults to **off**, and SHALL let the user set the guardrail parameters that apply when the guardrails are enabled — the **maximum percentage per asset**, the **maximum percentage per asset class**, the **minimum number of positions**, and the **maximum invested percentage** (cash buffer) — each defaulting to its configured default; the guardrail parameter controls MAY be hidden or disabled while the guardrail toggle is off. The form SHALL also let the user opt the portfolio into **learning feedback** via a toggle that defaults to **off**, which when enabled informs the session's rebalance agent of its own recent prior-run outcomes, and SHALL let the user set the **learning window** (number of recent days, defaulting to the configured default) that applies when learning feedback is enabled; the window control MAY be hidden or disabled while the learning-feedback toggle is off. The form's allocated-capital input SHALL default to the configured default amount (10,000). The chosen asset scope SHALL be sent with the build request so the resulting portfolio is restricted to the selected asset types, the chosen benchmark SHALL be sent with the build request so the session is compared against it, the chosen model SHALL be sent with the build request so the session's AI runs execute on it, the technical-indicator opt-in SHALL be sent with the build request so the resulting session applies (or omits) the trend strategy accordingly, the company-fundamentals opt-in SHALL be sent with the build request so the resulting session enables (or omits) the fundamentals block accordingly, the price-ML opt-in SHALL be sent with the build request so the resulting session enables (or omits) the price-ML block accordingly, the news-sentiment opt-in SHALL be sent with the build request so the resulting session enables (or omits) the sentiment block accordingly, the watchlist-inclusion opt-in SHALL be sent with the build request so the resulting session includes (or omits) watchlist assets in its candidate universe accordingly, the stop-loss opt-in and (when enabled) threshold SHALL be sent with the build request so the resulting session applies (or omits) the automatic stop-loss accordingly, and the risk-guardrail opt-in and (when enabled) its parameters SHALL be sent with the build request so the resulting session applies (or omits) the guardrails accordingly, and the learning-feedback opt-in and (when enabled) its window SHALL be sent with the build request so the resulting session enables (or omits) learning feedback accordingly.
 
 #### Scenario: Opening the build form opens a modal
 
-- **WHEN** a user activates the "Build an AI portfolio" control on the Portfolios page
+- **WHEN** a user activates the "New portfolio" control on the Portfolios page
 - **THEN** the build form SHALL be presented in a modal dialog overlaying the page rather than inline
 
 #### Scenario: Dismissing the build modal
@@ -667,7 +667,7 @@ The paper-trading session detail view SHALL let the user change the session's be
 
 ### Requirement: Show and switch a session's asset scope from the detail view
 
-The paper-trading session detail view SHALL display the session's current asset scope (stocks, crypto, or both) as a labeled fact alongside the session's other configuration facts. The detail view SHALL let the user change the session's scope to any supported scope at any time, presenting the available scopes for selection with the session's current scope shown as selected. When the selected scope change would liquidate currently-held positions — a narrowing that excludes the asset class of one or more open positions — the UI SHALL warn the user that those holdings will be sold and SHALL require the user to explicitly confirm before the change is requested; if the user does not confirm, no change SHALL be requested and the session's displayed scope SHALL remain unchanged. A scope change that would liquidate nothing (a widening, or a narrowing that excludes no held position) SHALL NOT require such a warning. On confirming a change, the UI SHALL request the change and, on success, refresh the session's scope-dependent figures (at least the displayed scope and the session's value and KPI figures, which a narrowing liquidation can move). While the change is in flight the control SHALL indicate progress, and a failed change SHALL surface an error without leaving the view in an inconsistent state.
+The paper-trading session detail view SHALL display the session's current asset scope (stocks, crypto, or both) as a labeled fact alongside the session's other configuration facts. For rules-based portfolios the scope SHALL be shown as stocks without a control to change it. For all other sessions the detail view SHALL let the user change the session's scope to any supported scope at any time, presenting the available scopes for selection with the session's current scope shown as selected. When the selected scope change would liquidate currently-held positions — a narrowing that excludes the asset class of one or more open positions — the UI SHALL warn the user that those holdings will be sold and SHALL require the user to explicitly confirm before the change is requested; if the user does not confirm, no change SHALL be requested and the session's displayed scope SHALL remain unchanged. A scope change that would liquidate nothing (a widening, or a narrowing that excludes no held position) SHALL NOT require such a warning. On confirming a change, the UI SHALL request the change and, on success, refresh the session's scope-dependent figures (at least the displayed scope and the session's value and KPI figures, which a narrowing liquidation can move). While the change is in flight the control SHALL indicate progress, and a failed change SHALL surface an error without leaving the view in an inconsistent state.
 
 #### Scenario: Scope shown on the detail view
 
@@ -703,6 +703,11 @@ The paper-trading session detail view SHALL display the session's current asset 
 
 - **WHEN** a scope change request fails
 - **THEN** the UI SHALL surface an error and leave the session's displayed scope unchanged
+
+#### Scenario: Fixed scope of a rules-based portfolio
+
+- **WHEN** a user opens the detail view of a rules-based portfolio
+- **THEN** the scope SHALL be shown as stocks and no scope control SHALL be offered
 
 ### Requirement: Monetary values displayed in USD
 
@@ -1464,7 +1469,7 @@ The range selector SHALL be presented in association with the range-scoped perfo
 
 ### Requirement: Session AI cost KPI tile
 
-The session-detail performance KPI group SHALL include an "AI cost" tile that displays the session's cumulative AI cost in US dollars. When no cost value is available (the cost source is unconfigured, errored, or the session has no attributed spend), the tile SHALL render a neutral placeholder rather than a zero or an error.
+For AI-managed sessions, the session-detail performance KPI group SHALL include an "AI cost" tile that displays the session's cumulative AI cost in US dollars. When no cost value is available (the cost source is unconfigured, errored, or the session has no attributed spend), the tile SHALL render a neutral placeholder rather than a zero or an error. For rules-based portfolios the tile SHALL NOT be shown.
 
 #### Scenario: Tile shows the cost when available
 
@@ -1475,6 +1480,11 @@ The session-detail performance KPI group SHALL include an "AI cost" tile that di
 
 - **WHEN** the session KPIs carry no AI cost value
 - **THEN** the "AI cost" tile renders a neutral placeholder (an em dash), not `$0.00` or an error
+
+#### Scenario: No tile for a rules-based portfolio
+
+- **WHEN** a user opens the detail view of a rules-based portfolio
+- **THEN** no "AI cost" tile SHALL be shown
 
 ### Requirement: Recommendation run model selection
 
@@ -1751,7 +1761,7 @@ When nothing needs attention the section SHALL state that all is healthy. The se
 
 ### Requirement: Switch a session's AI model from the detail view
 
-The paper-trading session detail view SHALL show the session's AI model and let the user change it to any non-retired model in the catalog, with retired models shown as such and not selectable. On confirming, the UI SHALL request the change and refresh the session on success; while in flight the control SHALL indicate progress, and a failure SHALL surface an error leaving the displayed model unchanged. The control SHALL be unavailable for archived sessions.
+For AI-managed sessions, the paper-trading session detail view SHALL show the session's AI model and let the user change it to any non-retired model in the catalog, with retired models shown as such and not selectable. On confirming, the UI SHALL request the change and refresh the session on success; while in flight the control SHALL indicate progress, and a failure SHALL surface an error leaving the displayed model unchanged. The control SHALL be unavailable for archived sessions and SHALL NOT be shown for rules-based portfolios.
 
 #### Scenario: Change the model
 
@@ -1767,6 +1777,11 @@ The paper-trading session detail view SHALL show the session's AI model and let 
 
 - **WHEN** the change request fails
 - **THEN** the UI SHALL surface an error and leave the displayed model unchanged
+
+#### Scenario: No model control for a rules-based portfolio
+
+- **WHEN** a user opens the detail view of a rules-based portfolio
+- **THEN** neither a model nor a model control SHALL be shown
 
 ### Requirement: Bounded loading and actionable error states
 
@@ -2250,3 +2265,207 @@ On the Account page, a positions row marked as awaiting booking SHALL be labelle
 
 - **WHEN** the only shortfall rows are marked awaiting booking
 - **THEN** the page SHALL NOT offer "Restore all"
+
+### Requirement: Backtests navigation entry
+
+The application shell SHALL show a "Backtests" navigation entry directly after "Orchestrators" only
+when the environment status reports backtests as enabled. While the status is unknown or backtests
+are disabled, the entry SHALL be hidden and the backtest addresses SHALL show the not-available
+message instead of a backtest view.
+
+#### Scenario: Enabled
+
+- **WHEN** a user opens the application in a deployment with backtests enabled
+- **THEN** the sidebar SHALL show "Backtests" directly after "Orchestrators"
+
+#### Scenario: Disabled
+
+- **WHEN** a user opens the application in a deployment with backtests disabled
+- **THEN** the sidebar SHALL NOT show "Backtests"
+
+#### Scenario: Direct address while disabled
+
+- **WHEN** a user opens a backtest address in a deployment with backtests disabled
+- **THEN** the shell SHALL say that backtests are not available here
+
+### Requirement: Backtest list and start form
+
+The Backtests view SHALL list the user's runs with start time, status, period, bar sizes, number of
+stocks and presets, and the best combination of the selection period with its test result. It SHALL offer a form to start
+a run with sensible defaults, and actions to cancel or delete a run. Deleting SHALL ask for
+confirmation. Progress SHALL update without a reload.
+
+#### Scenario: Start a run
+
+- **WHEN** a user submits the form
+- **THEN** the new run SHALL appear in the list and show its progress
+
+#### Scenario: Rejected run
+
+- **WHEN** the system rejects the run's settings
+- **THEN** the form SHALL show the reason and keep the entries
+
+### Requirement: Backtest comparison view
+
+A run's view SHALL show its settings, the limits of the results, and a table of all combinations
+ranked by the selection period, with selection and test figures and the buy-and-hold comparison
+side by side. The table SHALL be filterable by bar size. The view SHALL offer the report download
+once the run has succeeded.
+
+#### Scenario: Compare bar sizes
+
+- **WHEN** a user opens a run with one preset on three bar sizes
+- **THEN** the table SHALL show three rows with their selection and test returns
+
+#### Scenario: Download the report
+
+- **WHEN** a user selects "Download report" on a succeeded run
+- **THEN** the browser SHALL save the run's ZIP file
+
+### Requirement: Backtest result view
+
+Selecting a combination SHALL open its result with the figures of both periods, a chart of its daily
+value against both buy-and-hold lines with the two periods marked, a summary per stock, and the
+trades with entry, exit, reason and result.
+
+#### Scenario: Drill down to trades
+
+- **WHEN** a user selects a combination and then one of its stocks
+- **THEN** the view SHALL show that stock's trades with exit reason and result
+
+### Requirement: Portfolio backtest start form
+
+The Backtests page SHALL let the user choose between a bot backtest and a portfolio backtest before
+starting one. The portfolio form SHALL offer the period, capital, costs and price feed with their
+default values and SHALL describe the rules and the four fixed variants. The run list SHALL show each run's type.
+
+#### Scenario: Start with defaults
+
+- **WHEN** a user chooses the portfolio backtest and submits without changes
+- **THEN** the UI SHALL start the run and show it in the list as a portfolio backtest
+
+#### Scenario: Rejected run
+
+- **WHEN** the system rejects the run
+- **THEN** the form SHALL show the reason and keep the entries
+
+### Requirement: Portfolio backtest result page
+
+The page of a portfolio backtest SHALL show progress while it runs. After success it SHALL show the
+decision checks, the effect of the indicators, a table with the figures of the variants and
+comparisons, the returns per calendar year, a chart of their values over time, the limits of the results and the report download.
+
+#### Scenario: Checks at a glance
+
+- **WHEN** a user opens a succeeded portfolio backtest
+- **THEN** each decision check SHALL be shown as passed or not passed in words, with its figures
+
+#### Scenario: Failed run
+
+- **WHEN** a user opens a failed portfolio backtest
+- **THEN** the page SHALL show the reason and no result
+
+### Requirement: Choosing who manages a new portfolio
+
+While the deployment offers rules-based portfolios, the "New portfolio" control on the Portfolios page
+SHALL open a dialog that first asks whether AI or technical rules manage the portfolio, with AI
+preselected. It SHALL explain both in one or two sentences and SHALL state that the choice cannot be
+changed later. It SHALL NOT mark technical rules as an experiment or show a warning about them.
+Otherwise the dialog SHALL show the AI build form without a choice.
+
+#### Scenario: Default choice
+
+- **WHEN** a user opens the dialog
+- **THEN** AI SHALL be selected and the existing AI build form SHALL be shown
+
+#### Scenario: Choosing technical rules
+
+- **WHEN** a user chooses technical rules
+- **THEN** the form for a rules-based portfolio SHALL be shown without a warning
+
+#### Scenario: Not offered
+
+- **WHEN** the deployment does not offer rules-based portfolios and a user opens the dialog
+- **THEN** the AI build form SHALL be shown and technical rules SHALL NOT be mentioned
+
+### Requirement: Rules-based portfolio form
+
+The form for a rules-based portfolio SHALL let the user choose between the rules with indicators
+(preselected) and without, and SHALL explain the difference and state that it cannot be changed later.
+It SHALL let the user choose daily, weekly or monthly (preselected) rebalancing, SHALL say when each
+schedule trades, and SHALL state that the schedule cannot be changed later.
+Besides this it SHALL offer only the capital, the benchmark, the stop-loss,
+churn control and the savings plan, with the same defaults as the AI build form, except that the minimum
+holding period SHALL be 0 days. It SHALL state that
+the portfolio holds stocks only. It SHALL say that the stop-loss was not part of
+the backtest.
+
+#### Scenario: Reading the rules
+
+- **WHEN** a user opens the form
+- **THEN** it SHALL state in plain words when the chosen rule version buys, keeps and sells a stock and when money stays in cash
+
+#### Scenario: Choosing the rules without indicators
+
+- **WHEN** a user chooses the rules without indicators and submits the form
+- **THEN** the UI SHALL request a portfolio with that rule version
+
+#### Scenario: Choosing a schedule
+
+- **WHEN** a user chooses daily rebalancing and submits the form
+- **THEN** the UI SHALL request a rules-based portfolio with daily rebalancing, and its detail view SHALL show "Daily" as the rebalance cadence
+
+#### Scenario: Build with defaults
+
+- **WHEN** a user submits the form without changes
+- **THEN** the UI SHALL request a rules-based portfolio with indicators, monthly rebalancing, 10,000 USD, the S&P 500 benchmark, no stop-loss, and churn control on with a minimum holding period of 0 days
+
+#### Scenario: Capital below the minimum
+
+- **WHEN** a user enters less than 5,000 USD
+- **THEN** the form SHALL name the minimum and SHALL NOT submit
+
+### Requirement: Rules-based portfolios in lists and details
+
+Portfolio lists and the detail view SHALL state whether AI, rules with indicators or rules without
+indicators manage a portfolio. For
+a rules-based portfolio the detail view SHALL hide everything that only concerns AI: signals, risk
+profile, learning feedback and prompt version. Its run page SHALL show the ranking and the reason for each
+decision in place of the AI's reasoning.
+
+#### Scenario: Telling portfolios apart
+
+- **WHEN** a user has one portfolio of each rule version and one AI portfolio and opens the list
+- **THEN** each SHALL be labelled with what manages it
+
+#### Scenario: Reading a run
+
+- **WHEN** a user opens a completed rebalance of a rules-based portfolio
+- **THEN** each stock bought, kept or sold SHALL be shown with its rank, its indicators and the reason
+
+### Requirement: Schedule comparison on the portfolio backtest page
+
+The page of a succeeded portfolio backtest SHALL show the schedule comparison as a table with one row
+per version and schedule, together with its note. The other tables and the chart SHALL keep showing
+the monthly variants and comparisons only.
+
+#### Scenario: Comparing schedules
+
+- **WHEN** a user opens a succeeded portfolio backtest
+- **THEN** monthly, weekly and daily SHALL be listed below each other for the version with indicators
+  and for the one without
+
+#### Scenario: Older run
+
+- **WHEN** a user opens a run without weekly and daily simulations
+- **THEN** the page SHALL show no schedule comparison and SHALL otherwise be unchanged
+
+### Requirement: Schedules in the portfolio backtest form
+
+The portfolio start form SHALL say that the rules are tested monthly and that weekly and daily
+rebalancing are simulated for comparison. It SHALL NOT offer a schedule to choose.
+
+#### Scenario: Reading the form
+
+- **WHEN** a user opens the portfolio backtest form
+- **THEN** it SHALL name all three schedules and SHALL contain no field for them

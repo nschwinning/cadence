@@ -2,7 +2,8 @@ import { useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { useBuildRulesPortfolio } from '../../api/aiPortfolio';
 import { describeRequestError } from '../../api/errors';
-import type { RuleVersion } from '../../types/api';
+import { DEFAULT_CHURN_DRAFT, type ChurnDraft } from '../../lib/churnControl';
+import type { RebalanceCadence, RuleVersion } from '../../types/api';
 import { BuildOutcome } from './BuildOutcome';
 import {
   BenchmarkSelect,
@@ -17,11 +18,16 @@ import {
 /** The smallest capital the server accepts, because it is split over many stocks. */
 const MIN_CAPITAL = 5_000;
 
-const RULE_VERSIONS: readonly {
-  readonly value: RuleVersion;
+/** The backtested rules sell without a holding period. */
+const INITIAL_CHURN: ChurnDraft = { ...DEFAULT_CHURN_DRAFT, minHoldingDays: '0' };
+
+interface CardOption<Value extends string> {
+  readonly value: Value;
   readonly label: string;
   readonly hint: string;
-}[] = [
+}
+
+const RULE_VERSIONS: readonly CardOption<RuleVersion>[] = [
   {
     value: 'with_indicators',
     label: 'With indicators',
@@ -33,6 +39,18 @@ const RULE_VERSIONS: readonly {
     hint: 'Only the ranking decides. Earned more in the backtest, but fell further.',
   },
 ];
+
+const SCHEDULES: readonly CardOption<RebalanceCadence>[] = [
+  { value: 'daily', label: 'Daily', hint: 'Trades every trading day.' },
+  { value: 'weekly', label: 'Weekly', hint: 'Trades at the first rebalance of a week.' },
+  { value: 'monthly', label: 'Monthly', hint: 'Trades at the first rebalance of a month.' },
+];
+
+const TRADING_TIMES = {
+  daily: 'every trading day',
+  weekly: 'once a week, at the first rebalance of the week',
+  monthly: 'once a month, at the first rebalance of the month',
+} as const satisfies Record<RebalanceCadence, string>;
 
 const BUY_RULES = {
   with_indicators:
@@ -53,12 +71,18 @@ const CASH_RULES = {
     'Only a small reserve stays in cash, unless there are too few stocks to fill every place.',
 } as const satisfies Record<RuleVersion, string>;
 
-function RulesDescription({ ruleVersion }: { ruleVersion: RuleVersion }) {
+function RulesDescription({
+  ruleVersion,
+  schedule,
+}: {
+  ruleVersion: RuleVersion;
+  schedule: RebalanceCadence;
+}) {
   return (
     <div className="rounded border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
       <p>
-        The portfolio holds stocks only and trades once a month, at the first rebalance of the
-        month. It decides with the closing prices of the trading day before.
+        The portfolio holds stocks only and trades {TRADING_TIMES[schedule]}. It decides with the
+        closing prices of the trading day before.
       </p>
       <ul className="mt-2 list-disc space-y-1 pl-5">
         <li>
@@ -84,41 +108,47 @@ function RulesDescription({ ruleVersion }: { ruleVersion: RuleVersion }) {
   );
 }
 
-function RuleVersionChoice({
+function CardChoice<Value extends string>({
+  name,
+  legend,
+  options,
   value,
   onChange,
 }: {
-  value: RuleVersion;
-  onChange: (ruleVersion: RuleVersion) => void;
+  name: string;
+  legend: string;
+  options: readonly CardOption<Value>[];
+  value: Value;
+  onChange: (value: Value) => void;
 }) {
   return (
     <fieldset>
-      <legend className="text-sm font-medium text-slate-700">Rule version</legend>
-      <div className="mt-1 grid gap-2 sm:grid-cols-2">
-        {RULE_VERSIONS.map((version) => (
-          <label key={version.value} className={`${CONTROL_CARD_CLASS} cursor-pointer`}>
+      <legend className="text-sm font-medium text-slate-700">{legend}</legend>
+      <div className="mt-1 grid gap-2 sm:auto-cols-fr sm:grid-flow-col">
+        {options.map((option) => (
+          <label key={option.value} className={`${CONTROL_CARD_CLASS} cursor-pointer`}>
             <span className="flex items-center gap-2 text-sm font-medium text-slate-700">
               <input
                 type="radio"
-                name="rule-version"
-                value={version.value}
-                checked={value === version.value}
-                onChange={() => onChange(version.value)}
-                aria-labelledby={`rule-version-${version.value}-label`}
-                aria-describedby={`rule-version-${version.value}-hint`}
+                name={name}
+                value={option.value}
+                checked={value === option.value}
+                onChange={() => onChange(option.value)}
+                aria-labelledby={`${name}-${option.value}-label`}
+                aria-describedby={`${name}-${option.value}-hint`}
               />
-              <span id={`rule-version-${version.value}-label`}>{version.label}</span>
+              <span id={`${name}-${option.value}-label`}>{option.label}</span>
             </span>
             <span
-              id={`rule-version-${version.value}-hint`}
+              id={`${name}-${option.value}-hint`}
               className="mt-1 block text-xs text-slate-500"
             >
-              {version.hint}
+              {option.hint}
             </span>
           </label>
         ))}
       </div>
-      <p className="mt-1 text-xs text-slate-500">The rule version cannot be changed later.</p>
+      <p className="mt-1 text-xs text-slate-500">This choice cannot be changed later.</p>
     </fieldset>
   );
 }
@@ -131,8 +161,9 @@ export function BuildRulesPortfolioCard({
 }) {
   const build = useBuildRulesPortfolio();
   const [ruleVersion, setRuleVersion] = useState<RuleVersion>('with_indicators');
+  const [schedule, setSchedule] = useState<RebalanceCadence>('monthly');
   const [capital, setCapital] = useState('10000');
-  const shared = useSharedBuildSettings();
+  const shared = useSharedBuildSettings(INITIAL_CHURN);
   const [eventId, setEventId] = useState<string | null>(null);
 
   const capitalValue = Number.parseFloat(capital);
@@ -143,7 +174,12 @@ export function BuildRulesPortfolioCard({
     event.preventDefault();
     if (!canSubmit) return;
     build.mutate(
-      { rule_version: ruleVersion, allocated_capital: capitalValue, ...shared.request },
+      {
+        rule_version: ruleVersion,
+        rebalance_cadence: schedule,
+        allocated_capital: capitalValue,
+        ...shared.request,
+      },
       { onSuccess: (response) => setEventId(response.event_id) },
     );
   };
@@ -164,8 +200,21 @@ export function BuildRulesPortfolioCard({
 
       {eventId === null ? (
         <form onSubmit={handleSubmit} className="mt-4 flex flex-col gap-4" noValidate>
-          <RuleVersionChoice value={ruleVersion} onChange={setRuleVersion} />
-          <RulesDescription ruleVersion={ruleVersion} />
+          <CardChoice
+            name="rule-version"
+            legend="Rule version"
+            options={RULE_VERSIONS}
+            value={ruleVersion}
+            onChange={setRuleVersion}
+          />
+          <CardChoice
+            name="rules-schedule"
+            legend="Rebalance schedule"
+            options={SCHEDULES}
+            value={schedule}
+            onChange={setSchedule}
+          />
+          <RulesDescription ruleVersion={ruleVersion} schedule={schedule} />
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <NumberField

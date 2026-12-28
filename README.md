@@ -14,9 +14,9 @@ rebalance**.
   trades on Alpaca with a daily rebalance (plus a weekend crypto-only rebalance).
   A build creates an empty shell; the opening allocation runs as the session's
   first rebalance, so every rebalance enhancement applies to it too.
-- **Rules-based portfolios** (experiment; QA only, off by default) — paper portfolios that fixed
-  technical rules manage instead of an AI, with or without indicators. See *Rules-based portfolios*
-  below.
+- **Rules-based portfolios** (off by default) — paper portfolios that fixed technical rules manage
+  instead of an AI, with or without indicators, rebalanced daily, weekly or monthly. See
+  *Rules-based portfolios* below.
 - **Per-session configuration** — AI model (from a fixed catalog, for comparing
   models), technical indicators, company fundamentals, the price-ML signal, news
   sentiment, stop-loss, risk guardrails, and learning feedback are frozen at build
@@ -105,20 +105,23 @@ made once and cannot be changed later:
 | Kind | Who decides | When it trades | Needs |
 |---|---|---|---|
 | AI (preselected) | an AI model | on the chosen rebalance cadence | AI and Alpaca keys |
-| Rules with indicators | ranking, trend check and confirmation | once a month | Alpaca keys |
-| Rules without indicators | ranking only | once a month | Alpaca keys |
+| Rules with indicators | ranking, trend check and confirmation | daily, weekly or monthly (preselected) | Alpaca keys |
+| Rules without indicators | ranking only | daily, weekly or monthly (preselected) | Alpaca keys |
 
 The rules are the ones described under *Portfolio backtests* below: *with indicators* is the main
 variant, *without indicators* the variant of that name.
 
 - **Timing:** a new portfolio starts in cash and buys at the next scheduled rebalance (09:35 ET on
-  trading days). After that it trades at the first rebalance of each calendar month. "Rebalance now"
-  works at any time while the market is open.
+  trading days). After that a daily portfolio trades every trading day, a weekly one at the first
+  rebalance of each calendar week and a monthly one at the first rebalance of each calendar month.
+  The schedule cannot be changed later. "Rebalance now" works at any time while the market is open
+  and counts as the rebalance of that week or month.
 - **Prices:** split-adjusted SIP closes from Alpaca up to the trading day before. If they cannot be
   loaded, or fewer than 80% of the eligible stocks can be ranked, the run fails without any order and
   the portfolio stays due.
 - **Same as for AI portfolios:** churn control, stop-loss, savings plan, benchmark, capital increase,
-  snapshots and closing. The stop-loss was not part of the backtest.
+  snapshots and closing. The stop-loss was not part of the backtest. Churn control starts with a
+  minimum holding period of 0 days instead of 5, because the backtested rules have none.
 - **Not available:** crypto, AI signals, risk guardrails, and changing the model or the asset scope.
   The capital must be at least 5,000 USD.
 - **Run page:** each rebalance shows the full ranking, the indicator values and the reason for every
@@ -126,8 +129,9 @@ variant, *without indicators* the variant of that name.
 - **Switch:** building needs the switch and is never offered with live money. Existing rules-based
   portfolios stay managed after it is turned off.
 
-This is an experiment. The rules passed 4 of the 6 checks of their backtest in QA, and their lead
-over the market could be chance.
+With monthly decisions, the rules passed 4 of the 6 checks of their backtest in QA. In the comparison
+of schedules, daily decisions returned more than monthly ones with indicators (496% against 428%) and
+less without (691% against 812%).
 
 ## Backtests
 
@@ -185,10 +189,10 @@ weights are also simulated at 10 bps slippage.
 For comparison, *main* and *without indicators* are also simulated with **weekly** decisions (after
 the last close of each calendar week) and **daily** ones (after every close), and with every schedule
 at 10 bps slippage. The result lists monthly, weekly and daily below each other. This is information:
-the checks use monthly decisions, and live rules-based portfolios trade monthly. Comparing several
-schedules makes a lucky result more likely, so another schedule is only worth considering if it
-returned more than the monthly one of the same version in both halves of the period and at 10 bps
-slippage. Runs from before this comparison existed are shown without it.
+the checks use monthly decisions. Comparing several schedules makes a lucky result more likely, so
+another schedule is only worth considering if it returned more than the monthly one of the same
+version in both halves of the period and at 10 bps slippage. Runs from before this comparison existed
+are shown without it.
 
 The result shows six **decision checks**. The rules should
 

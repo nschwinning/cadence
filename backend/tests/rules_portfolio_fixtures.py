@@ -6,7 +6,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, time
+from datetime import UTC, date, datetime, time
 from typing import Any
 
 import pytest
@@ -17,13 +17,17 @@ from tests.backtest_fixtures import add_stock
 from tests.fakes import FakeAIPortfolioAgent, ManualExecutor
 from tests.test_ai_portfolio_api import _StopScanBroker, _wire
 
+from cadence.ai_portfolio import _helpers
+from cadence.ai_portfolio.constants import EventType
 from cadence.ai_portfolio.flows import rebalance, rules_rebalance
+from cadence.ai_portfolio.models import AIPortfolioEvent
+from cadence.api.routers import ai_portfolio as ai_portfolio_router
 from cadence.assets.models import Asset
 from cadence.backtests.calendar import market_time, trading_days
 from cadence.backtests.constants import BacktestBarSize
 from cadence.config import settings
 from cadence.paper_trading import service as paper_service
-from cadence.paper_trading.models import PaperTradingSession
+from cadence.paper_trading.models import PaperTradingSession, SessionPosition
 from cadence.strategy_bots.constants import MarketDataFeed
 from cadence.strategy_bots.strategy import Bar
 
@@ -87,6 +91,7 @@ class RulesPortfolios:
     bars: FakeBars
     broker: _StopScanBroker
     agent: FakeAIPortfolioAgent
+    monkeypatch: pytest.MonkeyPatch
 
     def build(self, **options: Any) -> str:
         """Build a portfolio and return the id of its session."""
@@ -112,6 +117,44 @@ class RulesPortfolios:
         assert response.status_code == 200, response.text
         body: dict[str, Any] = response.json()
         return body
+
+    def daily_cron_on(self, day: date) -> dict[str, Any]:
+        """Run the scheduled rebalance as if it were 09:35 in New York on ``day``."""
+        moment = market_time(day, time(9, 35)).astimezone(UTC)
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz: Any = None) -> datetime:  # type: ignore[override]
+                return moment.astimezone(tz)
+
+        known = {*self.db.scalars(select(AIPortfolioEvent.id))}
+        held = {*self.db.scalars(select(SessionPosition.id))}
+        with self.monkeypatch.context() as patch:
+            patch.setattr(rebalance, "_run_date", lambda: day)
+            patch.setattr(ai_portfolio_router, "datetime", Clock)
+            patch.setattr(_helpers, "datetime", Clock)
+            body = self.cron("ai-portfolio/rebalance-daily")
+        # New rows carry the real time.
+        for event in self.db.scalars(select(AIPortfolioEvent)):
+            if event.id not in known:
+                event.created_at = moment
+        for position in self.db.scalars(select(SessionPosition)):
+            if position.id not in held:
+                position.opened_at = moment
+        self.db.flush()
+        return body
+
+    def decision_days(self, session_id: str) -> list[str]:
+        """The last closing day behind every rebalance, oldest first."""
+        events = self.db.scalars(
+            select(AIPortfolioEvent)
+            .where(
+                AIPortfolioEvent.session_id == uuid.UUID(session_id),
+                AIPortfolioEvent.event_type == EventType.REBALANCE.value,
+            )
+            .order_by(AIPortfolioEvent.created_at)
+        )
+        return [(event.result_payload or {})["decision_day"] for event in events]
 
     def row(self, session_id: str) -> PaperTradingSession:
         return paper_service.get_session(self.db, uuid.UUID(session_id))
@@ -144,4 +187,4 @@ def rules(
     monkeypatch.setattr(settings, "REBALANCE_CRON_TOKEN", "secret")
     monkeypatch.setattr(rules_rebalance, "_bar_source", lambda session, owner: bars)
     monkeypatch.setattr(rebalance, "_run_date", lambda: RUN_DATE)
-    return RulesPortfolios(client, db_session, bars, broker, agent)
+    return RulesPortfolios(client, db_session, bars, broker, agent, monkeypatch)

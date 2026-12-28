@@ -74,13 +74,17 @@ describe('NewPortfolioForm', () => {
     expect(screen.queryByRole('note')).not.toBeInTheDocument();
   });
 
-  it('marks technical rules as an experiment with the backtest result', async () => {
+  it('shows technical rules without a warning', async () => {
     const user = userEvent.setup();
     renderForm();
 
     await chooseRules(user);
 
-    expect(screen.getByRole('note')).toHaveTextContent(/experiment.*4 of the 6 checks/);
+    expect(
+      screen.getByRole('heading', { name: 'Build a rules-based portfolio' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+    expect(screen.queryByText(/experiment/i)).not.toBeInTheDocument();
   });
 
   it('builds with the default values', async () => {
@@ -90,10 +94,12 @@ describe('NewPortfolioForm', () => {
 
     await chooseRules(user);
     expect(screen.getByRole('radio', { name: 'With indicators' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Monthly' })).toBeChecked();
     await user.click(screen.getByRole('button', { name: 'Build portfolio' }));
 
     expect(mockedPost).toHaveBeenCalledWith('/api/v1/portfolios/rules', {
       rule_version: 'with_indicators',
+      rebalance_cadence: 'monthly',
       allocated_capital: 10000,
       benchmark: 'SP500',
       stop_loss_enabled: false,
@@ -101,7 +107,7 @@ describe('NewPortfolioForm', () => {
       churn_control_enabled: true,
       churn_min_trade_usd: 100,
       churn_drift_band_pct: 0.02,
-      churn_min_holding_days: 5,
+      churn_min_holding_days: 0,
     });
   });
 
@@ -119,6 +125,23 @@ describe('NewPortfolioForm', () => {
     expect(mockedPost).toHaveBeenCalledWith(
       '/api/v1/portfolios/rules',
       expect.objectContaining({ rule_version: 'without_indicators' }),
+    );
+  });
+
+  it('describes and sends a daily schedule', async () => {
+    const user = userEvent.setup();
+    mockedPost.mockResolvedValue({ data: { event_id: 'evt-1', status: 'queued' } });
+    renderForm();
+
+    await chooseRules(user);
+    expect(screen.getByText(/stocks only and trades once a month/)).toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: 'Daily' }));
+    expect(screen.getByText(/stocks only and trades every trading day/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Build portfolio' }));
+
+    expect(mockedPost).toHaveBeenCalledWith(
+      '/api/v1/portfolios/rules',
+      expect.objectContaining({ rebalance_cadence: 'daily' }),
     );
   });
 

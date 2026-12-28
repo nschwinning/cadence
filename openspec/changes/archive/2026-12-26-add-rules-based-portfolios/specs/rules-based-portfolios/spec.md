@@ -3,7 +3,7 @@
 ## Purpose
 
 Let users create paper portfolios that are managed by the fixed portfolio rules instead of AI: a ranking
-decides what to trade, with or without technical indicators, stocks only, rebalanced monthly, with the same order handling, protection and reporting as AI portfolios.
+decides what to trade, with or without technical indicators, stocks only, rebalanced on a schedule, with the same order handling, protection and reporting as AI portfolios.
 
 ## ADDED Requirements
 

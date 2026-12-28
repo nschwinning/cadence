@@ -131,3 +131,27 @@ question of when the schedules differ.
 Rollback: delete the portfolio runs made with this release, downgrade the migration and deploy the
 previous release. The previous release cannot read the new series, and their names do not fit the
 shorter column.
+
+## QA Result
+
+Run `2b014c53-1e58-4dc3-b9b7-40013f1821bd` on 2026-12-25, default settings (2017-02-01 to 2026-12-24, SIP,
+130 stocks), 43 min 17 s. The market was closed, so the effect on live trading was not observed. As in the
+run before, 4 of the 6 checks passed (not passed: both halves, broader variant).
+
+| Version | Schedule | Return | First half | Second half | Return at 10 bps | Condition |
+|---|---|---|---|---|---|---|
+| With indicators | Monthly | 427.83% | 111.39% | 149.70% | 409.63% | – |
+| With indicators | Weekly | 441.88% | 119.50% | 146.87% | 420.00% | not met (second half) |
+| With indicators | Daily | 496.18% | 125.63% | 164.23% | 484.40% | met |
+| Without indicators | Monthly | 811.94% | 193.47% | 210.75% | 787.91% | – |
+| Without indicators | Weekly | 588.53% | 158.62% | 166.24% | 564.50% | not met |
+| Without indicators | Daily | 690.65% | 184.41% | 177.99% | 676.17% | not met |
+
+Only daily with indicators meets the condition. Its lead is weak evidence:
+
+- It comes from 2026. At the end of 2025 the daily portfolio was worth 7% less than the monthly one; at the
+  end of the run it was worth 13% more. Without its three best months it would be 7% behind.
+- The lead is 1.2 percentage points per year (log returns, t = 0.5). Resampling the monthly differences in
+  blocks of six gives a 90% range from 28% less to 76% more final value.
+- Without indicators, both faster schedules returned less than monthly.
+- Monthly without indicators still returned the most of all six.
