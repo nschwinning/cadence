@@ -79,11 +79,15 @@ def decide_live(
     strategy_key: str,
     *,
     stocks: Sequence[Stock],
+    watchlist: Sequence[Stock] = (),
     held: Collection[str],
     must_not_buy: Collection[str],
     run_date: date,
 ) -> LiveDecision:
     """Apply the portfolio's rules to the closes up to the last trading day before ``run_date``.
+
+    ``watchlist`` stocks are ranked together with ``stocks``, but only ``stocks`` decide whether
+    enough can be ranked: young companies must neither block a rebalance nor hide missing prices.
 
     Raises:
         RulesPricesError: if the closes cannot be loaded or too few stocks can be ranked.
@@ -91,7 +95,7 @@ def decide_live(
     yesterday = run_date - timedelta(days=1)
     history = trading_days(yesterday - timedelta(days=_HISTORY_DAYS), yesterday)
     decision_day = history[-1]
-    closes = _load_closes(source, stocks, history[0], decision_day)
+    closes = _load_closes(source, [*stocks, *watchlist], history[0], decision_day)
     decision = decide(
         read_market(closes, history, decision_day),
         VARIANTS[RULE_VARIANTS[strategy_key]],
@@ -99,10 +103,11 @@ def decide_live(
         held=held,
         must_not_buy=must_not_buy,
     )
-    ranked = len(decision.ranking)
+    tickers = {stock.ticker for stock in stocks}
+    ranked = sum(stock.ticker in tickers for stock in decision.ranking)
     if not stocks or ranked < _MIN_RANKED_SHARE * len(stocks):
         raise RulesPricesError(
-            f"Only {ranked} of {len(stocks)} eligible stocks have enough prices up to "
+            f"Only {ranked} of {len(stocks)} eligible universe stocks have enough prices up to "
             f"{decision_day}; at least {_MIN_RANKED_SHARE:.0%} are needed. No order was placed."
         )
     record = RulesRecord(
@@ -112,8 +117,8 @@ def decide_live(
         decision_day=decision_day,
         positions=decision.positions,
         rank_limit=decision.rank_limit,
-        eligible_stocks=len(stocks),
-        ranked_stocks=ranked,
+        eligible_stocks=len(closes),
+        ranked_stocks=len(decision.ranking),
         stocks=_stock_records(decision),
     )
     return LiveDecision(decision=decision, record=record)

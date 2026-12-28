@@ -20,6 +20,11 @@ from cadence.recommendations.agent import (
 )
 from cadence.recommendations.composition import UniverseComposition
 from cadence.recommendations.constants import RunTarget
+from cadence.recommendations.watchlist_review import (
+    StockWithReason,
+    WatchlistReview,
+    WatchlistReviewRequest,
+)
 
 #: Canned, liquid large-cap tickers per category. Chosen to comfortably clear
 #: the eligibility thresholds so the smoke actually adds assets.
@@ -73,6 +78,28 @@ class StubRecommenderAgent:
         # Simulate one web_search per candidate so the recorded tool-call count
         # on the run row is meaningful during the smoke.
         return RecommendationResult(output=output, tool_call_count=len(candidates))
+
+    def review_watchlist(
+        self, request: WatchlistReviewRequest, model: str | None = None
+    ) -> WatchlistReview:
+        """Rate the oldest stocks weakest and propose the canned stocks."""
+        _ = model
+        oldest_first = sorted(request.stocks, key=lambda stock: (stock.added_on, stock.ticker))
+        candidates = (
+            []
+            if request.excess
+            else self._pool_for([_FALLBACK_CATEGORY], list(request.excluded_tickers))
+        )
+        return WatchlistReview(
+            removals=[
+                StockWithReason(ticker=stock.ticker, reason="Stub: longest on the watchlist.")
+                for stock in oldest_first[: request.excess or request.replacement_limit]
+            ],
+            candidates=[
+                StockWithReason(ticker=ticker, reason="Stub: liquid and growing.")
+                for ticker in candidates[: request.candidate_count]
+            ],
+        )
 
     def _pool_for(
         self, categories: list[str], exclude_tickers: list[str]

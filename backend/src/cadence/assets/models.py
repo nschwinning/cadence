@@ -93,6 +93,11 @@ class Asset(Base):
         server_default=AssetMembership.UNIVERSE.value,
         index=True,
     )
+    # Set when an update removed the stock from the watchlist: nobody may buy it any
+    # more, and it is deleted once every portfolio has sold it.
+    removal_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     # Stable company-profile fields, captured from the provider at add time and
     # refreshed when the asset is re-added. All nullable: any field the provider
     # omits (and every asset added before this change) is stored as NULL. Unlike

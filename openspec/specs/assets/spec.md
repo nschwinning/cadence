@@ -116,7 +116,7 @@ The system SHALL allow removal of an asset by its identifier, cascading to its d
 
 The system SHALL record a **membership** for every asset that is one of
 `universe` (the tradable, curated universe) or `watchlist` (an emerging,
-tracked-but-not-traded candidate). Membership SHALL default to `universe`:
+tracked candidate that only portfolios including the watchlist may trade). Membership SHALL default to `universe`:
 manual adds and universe-recommendation additions SHALL create `universe`
 assets, and every asset existing before this change SHALL be treated as a
 `universe` member. Membership SHALL be **orthogonal to eligibility** — a
@@ -126,7 +126,9 @@ its membership.
 
 Every internal read of "the asset universe" SHALL be restricted to `universe`
 members so that watchlist assets never participate as trading candidates, in the
-recommender's exclusion/aggregate inputs, or in the universe evaluation. Reading
+recommender's exclusion/aggregate inputs, or in the universe evaluation. The only
+exception SHALL be a portfolio whose user chose to include watchlist assets: its
+trading candidates also contain them. Reading
 or deleting a single asset by id/ticker SHALL work regardless of its membership.
 
 #### Scenario: Existing assets are universe members
@@ -143,7 +145,7 @@ or deleting a single asset by id/ticker SHALL work regardless of its membership.
 
 #### Scenario: Watchlist assets are excluded from universe reads
 
-- **WHEN** the AI build or rebalance reads trading candidates, the recommender
+- **WHEN** a portfolio without the watchlist option or a bot reads trading candidates, the recommender
   computes its exclusion/aggregate inputs, or the universe evaluation summarizes
   the universe
 - **THEN** only `universe` members SHALL be included and `watchlist` members
@@ -155,6 +157,11 @@ or deleting a single asset by id/ticker SHALL work regardless of its membership.
   insufficient history or market capitalization)
 - **THEN** the system SHALL still store it as a `watchlist` member with its
   eligibility flag set to false and its per-criterion results recorded
+
+#### Scenario: Portfolio that includes the watchlist
+
+- **WHEN** a portfolio built with the watchlist option is rebalanced
+- **THEN** watchlist assets SHALL be among its trading candidates
 
 ### Requirement: Fetch and persist company fundamentals from SEC EDGAR
 

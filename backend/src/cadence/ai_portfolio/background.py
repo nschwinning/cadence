@@ -176,6 +176,11 @@ class AIPortfolioJobRunner:
         self._maybe_reap(session, event)
         return event
 
+    def is_rebalancing(self, session: Session, session_id: uuid.UUID) -> bool:
+        """Whether a rebalance of the session is queued or running; a dead worker is reaped."""
+        event = service.get_inflight_rebalance_event(session, session_id)
+        return event is not None and not self._maybe_reap(session, event)
+
     # Internal --------------------------------------------------------------
     def _maybe_reap(self, session: Session, event: AIPortfolioEvent) -> bool:
         """Fail ``event`` if its worker finished without a terminal status.

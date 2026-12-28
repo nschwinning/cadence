@@ -101,6 +101,7 @@ describe('NewPortfolioForm', () => {
       rule_version: 'with_indicators',
       rebalance_cadence: 'monthly',
       allocated_capital: 10000,
+      include_watchlist: false,
       benchmark: 'SP500',
       stop_loss_enabled: false,
       stop_loss_pct: null,
@@ -109,6 +110,25 @@ describe('NewPortfolioForm', () => {
       churn_drift_band_pct: 0.02,
       churn_min_holding_days: 0,
     });
+  });
+
+  it('explains and sends the watchlist option', async () => {
+    const user = userEvent.setup();
+    mockedPost.mockResolvedValue({ data: { event_id: 'evt-1', status: 'queued' } });
+    renderForm();
+
+    await chooseRules(user);
+    const option = screen.getByRole('checkbox', { name: 'Include watchlist assets' });
+    expect(option).toHaveAccessibleDescription(/price, turnover and market cap/);
+    expect(option).toHaveAccessibleDescription(/cannot be changed later/);
+    await user.click(option);
+    expect(screen.getByText(/and the watchlist stocks that count/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Build portfolio' }));
+
+    expect(mockedPost).toHaveBeenCalledWith(
+      '/api/v1/portfolios/rules',
+      expect.objectContaining({ include_watchlist: true }),
+    );
   });
 
   it('describes and sends the version without indicators', async () => {

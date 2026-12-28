@@ -2395,7 +2395,7 @@ The form for a rules-based portfolio SHALL let the user choose between the rules
 It SHALL let the user choose daily, weekly or monthly (preselected) rebalancing, SHALL say when each
 schedule trades, and SHALL state that the schedule cannot be changed later.
 Besides this it SHALL offer only the capital, the benchmark, the stop-loss,
-churn control and the savings plan, with the same defaults as the AI build form, except that the minimum
+churn control, the savings plan and including watchlist assets (off), with the same defaults as the AI build form, except that the minimum
 holding period SHALL be 0 days. It SHALL state that
 the portfolio holds stocks only. It SHALL say that the stop-loss was not part of
 the backtest.
@@ -2418,19 +2418,24 @@ the backtest.
 #### Scenario: Build with defaults
 
 - **WHEN** a user submits the form without changes
-- **THEN** the UI SHALL request a rules-based portfolio with indicators, monthly rebalancing, 10,000 USD, the S&P 500 benchmark, no stop-loss, and churn control on with a minimum holding period of 0 days
+- **THEN** the UI SHALL request a rules-based portfolio with indicators, monthly rebalancing, 10,000 USD, the S&P 500 benchmark, no stop-loss, no watchlist assets, and churn control on with a minimum holding period of 0 days
 
 #### Scenario: Capital below the minimum
 
 - **WHEN** a user enters less than 5,000 USD
 - **THEN** the form SHALL name the minimum and SHALL NOT submit
 
+#### Scenario: Including watchlist assets
+
+- **WHEN** a user enables "Include watchlist assets" and submits the form
+- **THEN** the UI SHALL request a portfolio that includes them, and the form SHALL have said which watchlist stocks count and that the choice cannot be changed later
+
 ### Requirement: Rules-based portfolios in lists and details
 
 Portfolio lists and the detail view SHALL state whether AI, rules with indicators or rules without
 indicators manage a portfolio. For
 a rules-based portfolio the detail view SHALL hide everything that only concerns AI: signals, risk
-profile, learning feedback and prompt version. Its run page SHALL show the ranking and the reason for each
+profile, learning feedback and prompt version. It SHALL show whether the portfolio includes watchlist assets. Its run page SHALL show the ranking and the reason for each
 decision in place of the AI's reasoning.
 
 #### Scenario: Telling portfolios apart
@@ -2442,6 +2447,11 @@ decision in place of the AI's reasoning.
 
 - **WHEN** a user opens a completed rebalance of a rules-based portfolio
 - **THEN** each stock bought, kept or sold SHALL be shown with its rank, its indicators and the reason
+
+#### Scenario: Watchlist option on the detail view
+
+- **WHEN** a user opens a rules-based portfolio that includes watchlist assets
+- **THEN** the detail view SHALL show the option as on
 
 ### Requirement: Schedule comparison on the portfolio backtest page
 
@@ -2469,3 +2479,41 @@ rebalancing are simulated for comparison. It SHALL NOT offer a schedule to choos
 
 - **WHEN** a user opens the portfolio backtest form
 - **THEN** it SHALL name all three schedules and SHALL contain no field for them
+
+### Requirement: Weekly update on the Watchlist page
+
+The Watchlist page SHALL show the target size in percent and as a number of stocks, the current size, and
+the last update with its date, the added and removed stocks and their reasons, or its error. An
+administrator SHALL be able to set, change and turn off the target there; other users SHALL only see it.
+Before a target is saved, the page SHALL say that portfolios sell removed stocks right away. A stock being
+removed SHALL be marked in the table.
+
+#### Scenario: Administrator enters a target
+
+- **WHEN** an administrator enters 10% with 135 universe assets
+- **THEN** the page SHALL show that this means 14 stocks and that portfolios sell removed stocks right away
+
+#### Scenario: Other user
+
+- **WHEN** a user without the admin role opens the page
+- **THEN** the page SHALL show the target and the last update without a way to change the target
+
+#### Scenario: No target
+
+- **WHEN** no target is set
+- **THEN** the page SHALL say that the weekly update is off
+
+#### Scenario: Failed update
+
+- **WHEN** the last update failed
+- **THEN** the page SHALL show that it failed and why
+
+### Requirement: Watchlist removals on the portfolio page
+
+The portfolio detail page SHALL label a trade and a run caused by the removal of a watchlist stock as
+"Watchlist removal", distinct from rebalances and stop-losses.
+
+#### Scenario: Sale after a removal
+
+- **WHEN** a user views a portfolio that sold a stock removed from the watchlist
+- **THEN** the trade and the run SHALL be labelled "Watchlist removal"

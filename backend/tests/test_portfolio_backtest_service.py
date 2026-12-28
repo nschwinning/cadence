@@ -77,6 +77,7 @@ def test_a_run_is_queued_with_its_simulations(db_session: Session) -> None:
 def test_the_stocks_eligible_now_are_stored(db_session: Session) -> None:
     add_stock(db_session, "BRK-B")
     add_stock(db_session, "WEAK", eligible=False)
+    add_stock(db_session, "WATCHED", membership="watchlist")
     run = create_portfolio_run(db_session)
     add_stock(db_session, "ZZZ")
     stored = [(stock.ticker, stock.symbol) for stock in _settings(run).stocks]

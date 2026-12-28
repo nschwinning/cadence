@@ -6,7 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { WatchlistPage } from './WatchlistPage';
 import { apiClient } from '../../api/client';
-import type { Asset, RecommendationRun } from '../../types/api';
+import type { Asset, RecommendationRun, WatchlistState } from '../../types/api';
 
 vi.mock('../../api/client', () => ({
   apiClient: { get: vi.fn(), post: vi.fn() },
@@ -14,6 +14,14 @@ vi.mock('../../api/client', () => ({
 
 const mockedGet = vi.mocked(apiClient.get);
 const mockedPost = vi.mocked(apiClient.post);
+
+const WATCHLIST_STATE: WatchlistState = {
+  target_percent: null,
+  target_size: null,
+  current_size: 1,
+  universe_size: 135,
+  last_update: null,
+};
 
 function makeAsset(overrides: Partial<Asset> = {}): Asset {
   return {
@@ -32,6 +40,7 @@ function makeAsset(overrides: Partial<Asset> = {}): Asset {
     is_eligible: false,
     criteria_results: [],
     created_at: '2026-10-05T00:00:00Z',
+    removal_requested_at: null,
     fundamentals: null,
     ...overrides,
   };
@@ -62,6 +71,9 @@ function routeGet(assets: Asset[]) {
   mockedGet.mockImplementation((url: string) => {
     if (url.startsWith('/api/v1/recommendations')) {
       return Promise.resolve({ data: makeRun() });
+    }
+    if (url === '/api/v1/watchlist/update') {
+      return Promise.resolve({ data: WATCHLIST_STATE });
     }
     return Promise.resolve({
       data: { items: assets, total: assets.length },
@@ -161,6 +173,31 @@ describe('WatchlistPage', () => {
     });
   });
 
+  it('says who trades watchlist assets', async () => {
+    routeGet([]);
+
+    renderPage(<WatchlistPage />);
+
+    expect(
+      await screen.findByText(/Only portfolios that include watchlist assets trade them/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/never traded/)).not.toBeInTheDocument();
+  });
+
+  it('marks only the stocks that are being removed', async () => {
+    routeGet([
+      makeAsset({ removal_requested_at: '2026-12-28T15:30:00Z' }),
+      makeAsset({ id: 2, ticker: 'STAYS', alpaca_symbol: 'STAYS' }),
+    ]);
+
+    renderPage(<WatchlistPage />);
+
+    const removed = (await screen.findByRole('link', { name: 'EMERG' })).closest('tr');
+    const staying = screen.getByRole('link', { name: 'STAYS' }).closest('tr');
+    expect(removed).toHaveTextContent('Being removed');
+    expect(staying).not.toHaveTextContent('Being removed');
+  });
+
   it('shows the empty state when the watchlist has no members', async () => {
     routeGet([]);
 
@@ -185,6 +222,9 @@ describe('WatchlistPage', () => {
     mockedGet.mockImplementation((url: string) => {
       if (url.startsWith('/api/v1/recommendations')) {
         return Promise.resolve({ data: makeRun() });
+      }
+      if (url === '/api/v1/watchlist/update') {
+        return Promise.resolve({ data: WATCHLIST_STATE });
       }
       return Promise.resolve({ data: { items: [], total: 0 } });
     });

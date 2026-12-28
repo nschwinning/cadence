@@ -102,8 +102,10 @@ Alpaca (needed to trade), OpenAI and/or Anthropic (each model needs its provider
 SerpAPI (AI web research) and optionally Pushover. Without keys a user can browse but not trade or
 run the AI; actions answer "Add your keys in Settings". Their portfolios, bots, orchestrators and
 scheduled jobs use only their own keys. Admins also edit the **platform keys** on the Admin page,
-which only the shared jobs use (universe evaluation, asset recommendations, asset lookups, bot
-summaries, the market clock). The deployment's paper/live mode (`ALPACA_PAPER`,
+which only the shared jobs use (universe evaluation, asset recommendations, the weekly watchlist
+update, asset lookups, bot summaries, the market clock). The watchlist update needs the platform's
+Alpaca keys and the key of the recommender model's provider. Its result goes to the Pushover keys of
+the admin who last set the target size, a portfolio's sales to those of the portfolio's owner. The deployment's paper/live mode (`ALPACA_PAPER`,
 `ALPACA_ALLOW_LIVE`) stays in `.env`; a user's Alpaca keys must match it. Alpaca keys can't be
 changed while the user still has an open portfolio, an active bot or orchestrator.
 

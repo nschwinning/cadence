@@ -98,7 +98,8 @@ churn settings.
 ### Requirement: Scheduled rules-based rebalance
 
 A rebalance of a rules-based portfolio SHALL apply the portfolio's rule version (the main variant of the
-portfolio rules, or the variant without indicators) to the owner's eligible universe stocks and the current holdings, and SHALL trade toward the resulting
+portfolio rules, or the variant without indicators) to the owner's eligible universe stocks, the
+watchlist stocks if the portfolio includes them, and the current holdings, and SHALL trade toward the resulting
 weights. It SHALL run at the first scheduled rebalance after the build. After that it SHALL run at every
 scheduled rebalance of a trading day (daily), at the first one of each calendar week starting on Monday
 (weekly), or at the first one of each calendar month (monthly). It SHALL NOT call an AI and SHALL NOT
@@ -148,8 +149,9 @@ add assets to the universe.
 
 The live ranking and indicators SHALL use freshly loaded, split-adjusted daily closes from the same source and feed
 as the default portfolio backtest, up to the last completed trading day. If prices cannot be loaded
-or fewer than 80% of the eligible stocks can be ranked, the rebalance SHALL fail without placing an
-order and SHALL be tried again at the next scheduled rebalance, whatever the schedule.
+or fewer than 80% of the eligible universe stocks can be ranked, the rebalance SHALL fail without placing an
+order and SHALL be tried again at the next scheduled rebalance, whatever the schedule. Watchlist stocks
+SHALL NOT count in this share.
 
 #### Scenario: Stock split during the year
 
@@ -160,6 +162,16 @@ order and SHALL be tried again at the next scheduled rebalance, whatever the sch
 
 - **WHEN** the prices of a weekly or monthly portfolio cannot be loaded on the day it is due
 - **THEN** no order SHALL be placed, the run SHALL state the reason, and the portfolio SHALL be due again on the next trading day
+
+#### Scenario: Watchlist stocks too young to rank
+
+- **WHEN** every universe stock can be ranked and no watchlist stock of the portfolio has enough closes
+- **THEN** the rebalance SHALL succeed with the universe stocks
+
+#### Scenario: Universe prices missing
+
+- **WHEN** fewer than 80% of the eligible universe stocks can be ranked but all watchlist stocks can
+- **THEN** the rebalance SHALL fail without placing an order
 
 ### Requirement: Stopped stocks are not bought back
 
@@ -197,3 +209,40 @@ model and no AI cost.
 
 - **WHEN** a user opens the run in which a stock was sold
 - **THEN** the run SHALL state the condition that failed with its values, the stock's rank and the rank limit
+
+### Requirement: Watchlist stocks in rules-based portfolios
+
+A user SHALL be able to include watchlist stocks when building a rules-based portfolio. The option SHALL
+be off by default and SHALL NOT change after the build. While it is on, the rules SHALL also rank the
+watchlist stocks that pass the price, daily turnover and market cap criteria, whatever their history
+criterion says. Portfolios built before this option SHALL have it off.
+
+#### Scenario: Option not given
+
+- **WHEN** a client asks for a rules-based portfolio without naming the option
+- **THEN** the portfolio SHALL be decided on eligible universe stocks only
+
+#### Scenario: Young company
+
+- **WHEN** a portfolio with the option is rebalanced and a watchlist stock with 2 years of prices fails only the history criterion
+- **THEN** that stock SHALL be ranked and SHALL be bought if its rank and the rule version allow it
+
+#### Scenario: Too small
+
+- **WHEN** a watchlist stock failed the market cap criterion
+- **THEN** it SHALL NOT be ranked or bought
+
+#### Scenario: Universe stock without enough history
+
+- **WHEN** a universe stock fails the history criterion
+- **THEN** it SHALL NOT be ranked, also in a portfolio with the option
+
+#### Scenario: Removed from the watchlist
+
+- **WHEN** a portfolio with the option holds a watchlist stock that is no longer on the watchlist or in the universe
+- **THEN** the next rebalance SHALL sell it as no longer eligible
+
+#### Scenario: Backtest
+
+- **WHEN** a user starts a portfolio backtest
+- **THEN** it SHALL use eligible universe stocks only

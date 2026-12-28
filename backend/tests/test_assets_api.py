@@ -166,6 +166,7 @@ def test_create_asset_success(client: TestClient) -> None:
         "criteria_results",
         "fundamentals",
         "created_at",
+        "removal_requested_at",
     }
     # The broker's canonical symbol is captured at add time; for a US equity it
     # equals the ticker.

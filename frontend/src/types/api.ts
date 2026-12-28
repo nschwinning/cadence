@@ -62,8 +62,8 @@ export type Sector =
 
 /**
  * Which bucket an asset belongs to. `universe` assets are the tradable set used
- * for portfolio build/rebalance; `watchlist` assets are emerging candidates held
- * for research only. Mirrors the backend `AssetMembership` enum.
+ * for portfolio build/rebalance; `watchlist` assets are emerging candidates that
+ * only portfolios including the watchlist trade. Mirrors the backend `AssetMembership` enum.
  */
 export type AssetMembership = 'universe' | 'watchlist';
 
@@ -137,6 +137,8 @@ export interface Asset {
   is_eligible: boolean;
   criteria_results: CriterionResult[];
   created_at: string;
+  /** When a watchlist update removed the stock; it stays until no portfolio holds it. */
+  removal_requested_at: string | null;
   /**
    * Company fundamentals (SEC EDGAR), when fetched — populated for watchlist
    * assets. `null` for assets that have no fundamentals row.
@@ -153,6 +155,37 @@ export interface Asset {
 export interface AssetPage {
   items: Asset[];
   total: number;
+}
+
+/** A stock an automatic watchlist update added or removed, and why. */
+export interface ChangedWatchlistStock {
+  readonly ticker: string;
+  readonly name: string;
+  readonly reason: string;
+}
+
+/** One automatic update of the watchlist. Mirrors the backend `WatchlistUpdateRead`. */
+export interface WatchlistUpdate {
+  readonly id: number;
+  readonly started_at: string;
+  readonly finished_at: string | null;
+  readonly status: 'running' | 'succeeded' | 'failed';
+  readonly target_size: number;
+  readonly added: readonly ChangedWatchlistStock[];
+  readonly removed: readonly ChangedWatchlistStock[];
+  readonly error: string | null;
+}
+
+/**
+ * The watchlist's target and last update. Mirrors the backend `WatchlistStateRead`; the
+ * target is `null` while automatic updates are off.
+ */
+export interface WatchlistState {
+  readonly target_percent: number | null;
+  readonly target_size: number | null;
+  readonly current_size: number;
+  readonly universe_size: number;
+  readonly last_update: WatchlistUpdate | null;
 }
 
 /** Request body for `POST /api/v1/assets`. */
@@ -913,6 +946,7 @@ export interface RulesPortfolioBuildRequest {
   readonly churn_drift_band_pct?: number;
   readonly churn_min_holding_days?: number;
   readonly savings_plan?: SavingsPlanInput;
+  readonly include_watchlist: boolean;
 }
 
 export type SavingsPlanFrequency = 'weekly' | 'monthly';

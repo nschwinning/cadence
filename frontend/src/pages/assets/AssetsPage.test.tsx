@@ -45,6 +45,7 @@ const apple: Asset = {
   is_eligible: true,
   criteria_results: [],
   created_at: '2026-08-01T00:00:00Z',
+  removal_requested_at: null,
   fundamentals: null,
 };
 

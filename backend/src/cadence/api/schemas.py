@@ -42,6 +42,11 @@ from cadence.savings_plans.constants import PaymentOutcome, SavingsPlanFrequency
 from cadence.savings_plans.errors import InvalidSavingsPlanError
 from cadence.savings_plans.schedule import SavingsPlanTerms, validate_terms
 from cadence.strategy_bots.constants import BotValueResolution, MarketDataFeed
+from cadence.watchlist.constants import (
+    MAX_TARGET_PERCENT,
+    MIN_TARGET_PERCENT,
+    UpdateStatus,
+)
 
 # Churn-control bounds, shared by the build request and the post-build change.
 ChurnMinTradeUsd = Annotated[float, Field(ge=0, le=1_000_000)]
@@ -163,10 +168,57 @@ class AssetRead(BaseModel):
     is_eligible: bool
     criteria_results: list[CriterionResult]
     created_at: datetime
+    # Set while the stock is being removed from the watchlist by an update.
+    removal_requested_at: datetime | None = None
     # Company fundamentals (SEC EDGAR), fetched on creation for every stock asset
     # and refreshed quarterly. ``None`` for assets that have no fundamentals row
     # (e.g. crypto, or a stock not yet reached by a refresh).
     fundamentals: AssetFundamentalsRead | None = None
+
+
+class ChangedWatchlistStockRead(BaseModel):
+    """A stock an update added to or removed from the watchlist, and why."""
+
+    ticker: str
+    name: str
+    reason: str
+
+
+class WatchlistUpdateRead(BaseModel):
+    """One automatic update of the watchlist."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    started_at: datetime
+    finished_at: datetime | None
+    status: UpdateStatus
+    target_size: int
+    added: list[ChangedWatchlistStockRead]
+    removed: list[ChangedWatchlistStockRead]
+    error: str | None
+
+
+class WatchlistStateRead(BaseModel):
+    """The watchlist's target, its current size and its last automatic update.
+
+    ``target_percent`` and ``target_size`` are ``None`` while automatic updates are
+    off. ``current_size`` leaves out stocks that are being removed.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    target_percent: int | None
+    target_size: int | None
+    current_size: int
+    universe_size: int
+    last_update: WatchlistUpdateRead | None
+
+
+class WatchlistTargetUpdate(BaseModel):
+    """The target size in percent of the universe; ``None`` turns updates off."""
+
+    percent: int | None = Field(ge=MIN_TARGET_PERCENT, le=MAX_TARGET_PERCENT)
 
 
 class AssetListResponse(BaseModel):
@@ -615,6 +667,21 @@ class SkippedOwnerRead(BaseModel):
 
     owner_id: uuid.UUID
     reason: str
+
+
+class WatchlistJobRead(BaseModel):
+    """What one run of the scheduled watchlist job did.
+
+    ``update`` is ``None`` when none was due or the market is closed. ``orders_sent``
+    counts the sell orders of portfolios, ``deleted`` names the stocks now gone.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    update: WatchlistUpdateRead | None
+    orders_sent: int
+    deleted: list[str]
+    skipped_owners: list[SkippedOwnerRead]
 
 
 class AIDailyReconcileResponse(BaseModel):
@@ -1379,6 +1446,11 @@ class RulesPortfolioBuildRequest(BaseModel):
     churn_drift_band_pct: ChurnDriftBand = 0.02
     #: 0 because the backtested rules sell without a holding period.
     churn_min_holding_days: ChurnMinHoldingDays = 0
+    include_watchlist: bool = Field(
+        default=False,
+        description="Also rank the watchlist stocks that pass every criterion except the "
+        "history. Fixed after the build.",
+    )
     savings_plan: SavingsPlanInput | None = None
 
     @model_validator(mode="after")

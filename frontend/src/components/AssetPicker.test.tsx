@@ -30,6 +30,7 @@ function asset(id: number, ticker: string, name: string): Asset {
     is_eligible: true,
     criteria_results: [],
     created_at: '2026-01-01T00:00:00Z',
+    removal_requested_at: null,
     fundamentals: null,
   };
 }

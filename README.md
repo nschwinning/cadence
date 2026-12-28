@@ -116,9 +116,12 @@ variant, *without indicators* the variant of that name.
   rebalance of each calendar week and a monthly one at the first rebalance of each calendar month.
   The schedule cannot be changed later. "Rebalance now" works at any time while the market is open
   and counts as the rebalance of that week or month.
+- **Watchlist:** with "Include watchlist assets" (off, fixed after the build) the rules also rank the
+  watchlist stocks that pass the price, turnover and market cap criteria. The history criterion does
+  not matter, but a stock needs about a year of prices to be ranked. Backtests use universe stocks only.
 - **Prices:** split-adjusted SIP closes from Alpaca up to the trading day before. If they cannot be
-  loaded, or fewer than 80% of the eligible stocks can be ranked, the run fails without any order and
-  the portfolio stays due.
+  loaded, or fewer than 80% of the eligible universe stocks can be ranked, the run fails without any
+  order and the portfolio stays due. Watchlist stocks do not count in this share.
 - **Same as for AI portfolios:** churn control, stop-loss, savings plan, benchmark, capital increase,
   snapshots and closing. The stop-loss was not part of the backtest. Churn control starts with a
   minimum holding period of 0 days instead of 5, because the backtested rules have none.
@@ -274,6 +277,15 @@ Configured via the root `.env` (see `.env.example`):
   to book each due AI-portfolio savings-plan payment as a capital contribution, or
   skip it when the account lacks free capital. It places no orders: the cash is
   invested at the portfolio's next scheduled rebalance; idempotent per due date)
+- Weekly watchlist update: `WATCHLIST_UPDATE_SCHEDULE` (default `30 10-15 * * 1-5` —
+  hourly from 10:30 to 15:30 ET on weekdays; the sidecar POSTs `/watchlist/update-due`).
+  An admin sets the target size on the Watchlist page (1–50% of the universe, off by
+  default). The first run in a calendar week with an open market removes stocks that
+  fail the price or turnover criteria or can no longer be traded, reaches the target
+  size, and replaces up to 20% of it with better stocks. A removed stock is not added
+  again for 90 days. All portfolios holding a removed stock sell it right away, whatever
+  their rebalance schedule; the stock is deleted once nobody holds it. The later runs
+  only retry sales that were not possible before, and a failed update on the next day
 - Quarterly fundamentals refresh: `FUNDAMENTALS_SCHEDULE` (default
   `0 6 1 1,4,7,10 *` — 06:00 ET on the 1st of Jan/Apr/Jul/Oct; the sidecar POSTs
   `/assets/fundamentals/refresh` to re-fetch SEC EDGAR fundamentals for **every

@@ -169,6 +169,20 @@ def stocks_by_ticker(run: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     return {stock["ticker"]: stock for stock in run["event"]["result_payload"]["stocks"]}
 
 
+def add_watchlist_stock(rules: RulesPortfolios, ticker: str, *, failed: str = "") -> Asset:
+    """A watchlist stock that would rank first; it fails the named criterion."""
+    add_stock(rules.db, ticker, eligible=not failed, membership="watchlist")
+    asset = rules.db.scalars(select(Asset).where(Asset.ticker == ticker)).one()
+    asset.fractionable = True
+    asset.criteria_results = [
+        {"name": name, "passed": name != failed, "value": 1.0, "threshold": 1.0}
+        for name in ("price", "avg_daily_turnover", "market_cap", "history")
+    ]
+    rules.db.flush()
+    rules.bars.closes[ticker] = rising(20)
+    return asset
+
+
 @pytest.fixture
 def rules(
     client: TestClient, db_session: Session, monkeypatch: pytest.MonkeyPatch

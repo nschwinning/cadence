@@ -33,6 +33,7 @@ import type {
   Sector,
 } from '../../types/api';
 import { RequireRole } from '../../auth/RequireRole';
+import { WeeklyUpdateCard } from './WeeklyUpdateCard';
 
 /** Human label per in-flight/terminal phase, for the live status badge. */
 const PHASE_LABELS: Record<RunPhase, string> = {
@@ -119,8 +120,8 @@ function WatchlistRecommendCard({ onAdded }: { onAdded: () => void }) {
       </h2>
       <p className="mt-1 text-sm text-slate-500">
         Let Cadence&apos;s AI surface emerging stocks from promising sectors and
-        add them to your watchlist with their SEC EDGAR fundamentals — research
-        only, never traded.
+        add them to your watchlist with their SEC EDGAR fundamentals. Only
+        portfolios that include watchlist assets trade them; bots never do.
       </p>
 
       {runId === null && (
@@ -307,6 +308,14 @@ function WatchlistRow({ asset }: { asset: Asset }) {
             Below universe bar
           </span>
         )}
+        {asset.removal_requested_at !== null && (
+          <span
+            title="Portfolios sell it first; it is deleted once nobody holds it."
+            className="ml-2 inline-flex items-center rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-medium text-red-800"
+          >
+            Being removed
+          </span>
+        )}
       </td>
     </tr>
   );
@@ -443,6 +452,8 @@ export function WatchlistPage() {
       <h1 className="text-2xl font-bold tracking-tight text-slate-900">
         Watchlist
       </h1>
+
+      <WeeklyUpdateCard />
 
       <WatchlistRecommendCard onAdded={refreshWatchlist} />
 

@@ -216,7 +216,7 @@ def eligible_stocks(session: Session) -> list[Stock]:
     from cadence.strategy_bots.service import resolve_universe_equities
 
     assets = sorted(resolve_universe_equities(session), key=lambda asset: asset.ticker)
-    return [Stock(ticker=asset.ticker, symbol=_symbol(asset)) for asset in assets]
+    return [as_stock(asset) for asset in assets]
 
 
 def _stocks(session: Session, tickers: Sequence[str] | None) -> list[Stock]:
@@ -235,8 +235,9 @@ def _stocks(session: Session, tickers: Sequence[str] | None) -> list[Stock]:
     return [eligible[ticker] for ticker in sorted(chosen)]
 
 
-def _symbol(asset: Asset) -> str:
-    return asset.alpaca_symbol or to_alpaca_symbol(asset.ticker, AssetClass.EQUITY)
+def as_stock(asset: Asset) -> Stock:
+    symbol = asset.alpaca_symbol or to_alpaca_symbol(asset.ticker, AssetClass.EQUITY)
+    return Stock(ticker=asset.ticker, symbol=symbol)
 
 
 def _check_work_limit(

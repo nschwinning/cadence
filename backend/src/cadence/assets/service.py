@@ -28,11 +28,12 @@ from cadence.assets.category import (
 from cadence.assets.errors import (
     AssetNotFoundError,
     DuplicateAssetError,
+    MarketDataUnavailableError,
     UnknownTickerError,
     UnsupportedCategoryError,
     UntradeableTickerError,
 )
-from cadence.assets.evaluation import EvaluationResult, evaluate
+from cadence.assets.evaluation import AssetMetrics, EvaluationResult, evaluate
 from cadence.assets.fundamentals import (
     SOURCE_SEC_EDGAR,
     Fundamentals,
@@ -54,7 +55,7 @@ from cadence.assets.universe_agent import (
     get_universe_evaluation_model,
 )
 from cadence.broker.base import Broker
-from cadence.broker.models import AssetClass
+from cadence.broker.models import AssetClass, BrokerAsset
 from cadence.credentials.context import run_keys
 from cadence.credentials.service import PLATFORM, key_set
 from cadence.price_history import service as price_history_service
@@ -165,19 +166,12 @@ def add_asset(
     # Authoritative tradability check: confirm the brokerage lists the asset and
     # capture its canonical symbol. A missing/untradable asset is rejected before
     # persistence so no untradeable row ever enters the universe.
-    asset_class = (
-        AssetClass.CRYPTO
-        if derived.category == AssetCategory.CRYPTO
-        else AssetClass.EQUITY
-    )
-    broker_asset = broker.get_asset(normalized, asset_class)
-    if broker_asset is None or not broker_asset.tradable:
+    broker_asset = _tradable_listing(broker, normalized, derived.category)
+    if broker_asset is None:
         raise UntradeableTickerError(
             f"Asset {normalized!r} is not tradable on Alpaca; "
             "use its US listing/ADR instead"
         )
-
-    result = evaluate(derived.metrics, derived.category)
 
     asset = Asset(
         ticker=normalized,
@@ -192,12 +186,10 @@ def add_asset(
         city=derived.city,
         employees=derived.employees,
         website=derived.website,
-        market_cap_usd=derived.metrics.market_cap_usd,
-        avg_daily_turnover_usd=derived.metrics.avg_daily_turnover_usd,
-        history_years=derived.metrics.history_years,
-        is_eligible=result.is_eligible,
-        criteria_results=_serialize_criteria(result),
         membership=membership.value,
+    )
+    _store_evaluation(
+        asset, derived.metrics, evaluate(derived.metrics, derived.category)
     )
     session.add(asset)
     session.commit()
@@ -215,6 +207,70 @@ def add_asset(
         record_fundamentals(session, asset, fundamentals)
 
     return asset
+
+
+def _tradable_listing(
+    broker: Broker, ticker: str, category: AssetCategory
+) -> BrokerAsset | None:
+    """The brokerage's entry for ``ticker``, or ``None`` if it does not trade it."""
+    asset_class = (
+        AssetClass.CRYPTO if category == AssetCategory.CRYPTO else AssetClass.EQUITY
+    )
+    broker_asset = broker.get_asset(ticker, asset_class)
+    return broker_asset if broker_asset is not None and broker_asset.tradable else None
+
+
+def _store_evaluation(
+    asset: Asset, metrics: AssetMetrics, result: EvaluationResult
+) -> None:
+    asset.market_cap_usd = metrics.market_cap_usd
+    asset.avg_daily_turnover_usd = metrics.avg_daily_turnover_usd
+    asset.history_years = metrics.history_years
+    asset.is_eligible = result.is_eligible
+    asset.criteria_results = _serialize_criteria(result)
+
+
+@dataclass(frozen=True)
+class RefreshedEvaluation:
+    """What a stored asset looks like on current data.
+
+    ``failed_criteria`` holds the names of the criteria whose current value is known
+    and too low; a missing value is not a failure here.
+    """
+
+    is_tradable: bool
+    failed_criteria: frozenset[str]
+
+
+def refresh_evaluation(
+    session: Session, asset: Asset, provider: MarketDataProvider, broker: Broker
+) -> RefreshedEvaluation:
+    """Check a stored asset again and store its new criteria results.
+
+    The stored results stay as they are when any current metric is missing.
+
+    Raises:
+        broker.ConnectionError: if the brokerage is unreachable or unconfigured.
+    """
+    category = AssetCategory(asset.category)
+    is_tradable = _tradable_listing(broker, asset.ticker, category) is not None
+    try:
+        metrics = derive_metrics(provider, asset.ticker).metrics
+    except (UnknownTickerError, MarketDataUnavailableError) as exc:
+        logger.warning("no current data to evaluate %s: %s", asset.ticker, exc)
+        return RefreshedEvaluation(is_tradable, frozenset())
+    result = evaluate(metrics, category)
+    if all(criterion.value is not None for criterion in result.criteria):
+        _store_evaluation(asset, metrics, result)
+        session.commit()
+    return RefreshedEvaluation(
+        is_tradable,
+        frozenset(
+            criterion.name
+            for criterion in result.criteria
+            if criterion.value is not None and not criterion.passed
+        ),
+    )
 
 
 def record_fundamentals(
@@ -558,6 +614,11 @@ def count_assets(
     for condition in _filters(search, categories, sectors, membership):
         stmt = stmt.where(condition)
     return session.execute(stmt).scalar_one()
+
+
+def list_tickers_being_removed(session: Session) -> list[str]:
+    """Return the tickers of watchlist stocks that are sold and then deleted."""
+    return list(session.scalars(select(Asset.ticker).where(Asset.removal_requested_at.is_not(None))))
 
 
 def delete_asset(session: Session, asset_id: int) -> bool:

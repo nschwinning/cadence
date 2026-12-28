@@ -23,7 +23,9 @@ TODAY = date(2026, 1, 15)
 KEYS = KeySet(owner=LEGACY_OWNER_ID, alpaca=AlpacaKeys(key_id="key-id-1", secret="secret-1"))
 
 
-def add_stock(session: Session, ticker: str, *, eligible: bool = True) -> None:
+def add_stock(
+    session: Session, ticker: str, *, eligible: bool = True, membership: str = "universe"
+) -> None:
     session.add(
         Asset(
             ticker=ticker,
@@ -33,6 +35,7 @@ def add_stock(session: Session, ticker: str, *, eligible: bool = True) -> None:
             currency="USD",
             is_eligible=eligible,
             criteria_results=[],
+            membership=membership,
         )
     )
     session.flush()

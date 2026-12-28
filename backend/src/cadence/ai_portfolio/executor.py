@@ -877,13 +877,16 @@ class AIPortfolioExecutor:
             if cls == AssetClass.CRYPTO:
                 intent = self._plan_crypto(ticker, pos, weight, price, net_base)
             else:
+                # A stock deleted from the assets is missing in the map; its exit must
+                # still sell the whole holding, including a fraction of a share.
+                exits_fraction = weight <= 0 and pos is not None and pos.quantity % 1 != 0
                 intent = self._plan_equity(
                     ticker,
                     pos,
                     weight,
                     price,
                     net_base,
-                    fractionable=frac.get(ticker, False),
+                    fractionable=frac.get(ticker, False) or exits_fraction,
                 )
 
             if intent is None:

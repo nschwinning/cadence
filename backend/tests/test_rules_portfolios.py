@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from tests.backtest_fixtures import add_stock
 from tests.fakes import FakeClients
 from tests.portfolio_backtest_fixtures import simulate_rules
 from tests.rules_portfolio_fixtures import (
@@ -19,6 +20,7 @@ from tests.rules_portfolio_fixtures import (
     RUN_DATE,
     STOCKS,
     RulesPortfolios,
+    add_watchlist_stock,
     broken,
     default_closes,
     rising,
@@ -109,6 +111,18 @@ def test_build_reports_the_chosen_schedule(rules: RulesPortfolios, schedule: str
     assert session["id"] == session_id
     assert session["rebalance_cadence"] == schedule
     assert session["churn_min_holding_days"] == 0
+
+
+@pytest.mark.parametrize(
+    ("options", "stored"), [({}, False), ({"include_watchlist": True}, True)]
+)
+def test_build_stores_whether_the_watchlist_is_included(
+    rules: RulesPortfolios, options: dict[str, Any], stored: bool  # noqa: F811
+) -> None:
+    session_id = rules.build(**options)
+
+    [session] = rules.client.get("/api/v1/paper-trading/sessions").json()["items"]
+    assert (session["id"], session["include_watchlist"]) == (session_id, stored)
 
 
 def test_unknown_schedule_is_refused(rules: RulesPortfolios) -> None:  # noqa: F811
@@ -214,7 +228,7 @@ def test_too_few_rankable_stocks_place_no_order(rules: RulesPortfolios) -> None:
     event = rules.rebalance(session_id)["event"]
 
     assert event["status"] == "failed"
-    assert "Only 9 of 12 eligible stocks have enough prices up to 2026-02-27" in event["error"]
+    assert "Only 9 of 12 eligible universe stocks have enough prices up to 2026-02-27" in event["error"]
     assert _count(rules.db, BrokerOrder) == 0
 
 
@@ -403,6 +417,81 @@ def test_weekend_crypto_rebalance_skips_rules_portfolios(rules: RulesPortfolios)
     body = rules.cron("ai-portfolio/rebalance-crypto-daily")
 
     assert (body["session_ids"], body["skipped_not_crypto_scope"]) == ([], [session_id])
+    assert _count(rules.db, BrokerOrder) == 0
+
+
+# --- Watchlist ----------------------------------------------------------------------
+
+
+def test_young_watchlist_stock_is_bought_only_with_the_option(rules: RulesPortfolios) -> None:  # noqa: F811
+    add_watchlist_stock(rules, "NEW", failed="history")
+    with_watchlist = rules.build(include_watchlist=True)
+    without_watchlist = rules.build()
+
+    run = rules.rebalance(with_watchlist)
+    other_run = rules.rebalance(without_watchlist)
+
+    assert "NEW" in rules.held(with_watchlist)
+    assert stocks_by_ticker(run)["NEW"]["rank"] == 1
+    assert run["event"]["result_payload"]["ranked_stocks"] == 13
+    assert set(rules.held(without_watchlist)) == TOP_FIVE
+    assert "NEW" not in stocks_by_ticker(other_run)
+
+
+@pytest.mark.parametrize("failed", ["price", "avg_daily_turnover", "market_cap"])
+def test_watchlist_stock_failing_another_criterion_is_not_ranked(
+    rules: RulesPortfolios, failed: str  # noqa: F811
+) -> None:
+    add_watchlist_stock(rules, "WEAK", failed=failed)
+
+    run = rules.rebalance(rules.build(include_watchlist=True))
+
+    assert "WEAK" not in stocks_by_ticker(run)
+
+
+def test_universe_stock_without_enough_history_is_not_ranked(rules: RulesPortfolios) -> None:  # noqa: F811
+    add_stock(rules.db, "YOUNG", eligible=False)
+    rules.bars.closes["YOUNG"] = rising(20)
+
+    run = rules.rebalance(rules.build(include_watchlist=True))
+
+    assert "YOUNG" not in stocks_by_ticker(run)
+
+
+def test_stock_removed_from_the_watchlist_is_sold(rules: RulesPortfolios) -> None:  # noqa: F811
+    asset = add_watchlist_stock(rules, "NEW")
+    session_id = rules.build(include_watchlist=True)
+    rules.rebalance(session_id)
+    assert "NEW" in rules.held(session_id)
+    rules.db.delete(asset)
+    rules.db.flush()
+
+    sold = stocks_by_ticker(rules.rebalance(session_id))["NEW"]
+
+    assert (sold["action"], sold["reason"]) == ("sold", "no longer an eligible stock")
+    assert "NEW" not in rules.held(session_id)
+
+
+def test_watchlist_stocks_without_prices_do_not_stop_a_rebalance(rules: RulesPortfolios) -> None:  # noqa: F811
+    for number in range(12):
+        add_watchlist_stock(rules, f"W{number:02}")
+        del rules.bars.closes[f"W{number:02}"]
+    session_id = rules.build(include_watchlist=True)
+
+    assert rules.rebalance(session_id)["event"]["status"] == "succeeded"
+    assert set(rules.held(session_id)) == TOP_FIVE
+
+
+def test_watchlist_prices_do_not_hide_missing_universe_prices(rules: RulesPortfolios) -> None:  # noqa: F811
+    for number in range(12):
+        add_watchlist_stock(rules, f"W{number:02}")
+    for ticker in STOCKS[:3]:
+        del rules.bars.closes[ticker]
+
+    event = rules.rebalance(rules.build(include_watchlist=True))["event"]
+
+    assert event["status"] == "failed"
+    assert "Only 9 of 12 eligible universe stocks have enough prices" in event["error"]
     assert _count(rules.db, BrokerOrder) == 0
 
 

@@ -267,7 +267,6 @@ describe('PaperTradingSessionPage', () => {
       'Company fundamentals',
       'Price ML',
       'News sentiment',
-      'Watchlist assets',
       'Technical indicators',
       'AI cost',
       'AI events',
@@ -277,6 +276,23 @@ describe('PaperTradingSessionPage', () => {
     expect(screen.queryByLabelText(/model/i)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Rebalance now' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Close portfolio' })).toBeInTheDocument();
+  });
+
+  it.each([
+    [true, 'On'],
+    [false, 'Off'],
+  ])('shows whether a rules-based session includes the watchlist (%s)', async (included, text) => {
+    installGet(() => 'running', KPIS, {
+      ...session,
+      strategy_key: 'technical_rules',
+      model: null,
+      include_watchlist: included,
+    });
+
+    renderPage(<PaperTradingSessionPage />);
+
+    const label = await screen.findByText('Watchlist assets');
+    expect(label.nextElementSibling).toHaveTextContent(text);
   });
 
   it('keeps the AI settings of an AI-managed session', async () => {
@@ -1249,6 +1265,71 @@ describe('PaperTradingSessionPage', () => {
       el.className.includes('bg-amber-100'),
     );
     expect(badges).toHaveLength(2);
+  });
+
+  it('labels the sale and the run of a removed watchlist stock', async () => {
+    const removalTrade: PaperTrade = {
+      id: 'trade-wl',
+      session_id: 's1',
+      ai_portfolio_event_id: null,
+      ticker: 'AAPL',
+      side: 'sell',
+      quantity: 10,
+      price: 100,
+      notional: 1000,
+      signal_type: 'watchlist_removal',
+      executed_at: '2026-09-12T09:30:00Z',
+      order_id: 'ord-wl',
+      order_status: 'filled',
+      filled_price: 100,
+      filled_at: '2026-09-12T09:30:01Z',
+    };
+    const laterFilledTrade: PaperTrade = {
+      ...removalTrade,
+      id: 'trade-wl-2',
+      ticker: 'MSFT',
+      signal_type: 'watchlist_removal_reconciled',
+    };
+    const removalRun = {
+      id: 'run-wl',
+      session_id: 's1',
+      ai_portfolio_event_id: null,
+      run_at: '2026-09-12T09:30:00Z',
+      run_trigger: 'watchlist_removal',
+      status: 'completed',
+      signals_scanned: 1,
+      signals_actionable: 1,
+      orders_executed: 1,
+      orders_skipped: 0,
+      duration_ms: 42,
+    };
+    mockedGet.mockImplementation((url: string) => {
+      if (url.endsWith('/paper-trading/sessions')) {
+        return Promise.resolve({ data: { items: [session], total: 1 } });
+      }
+      if (url.endsWith('/kpis')) {
+        return Promise.resolve({ data: KPIS });
+      }
+      if (url.endsWith('/sector-performance')) {
+        return Promise.resolve({ data: { by_sector: [], by_category: [] } });
+      }
+      if (url.includes('/ai-portfolio/sessions/') && url.endsWith('/events')) {
+        return Promise.resolve({ data: { items: [], total: 0 } });
+      }
+      if (url.includes('/trades')) {
+        return Promise.resolve({ data: { items: [removalTrade, laterFilledTrade], total: 2 } });
+      }
+      if (url.includes('/runs')) {
+        return Promise.resolve({ data: { items: [removalRun], total: 1 } });
+      }
+      return Promise.resolve({ data: { items: [], total: 0 } });
+    });
+
+    renderPage(<PaperTradingSessionPage />);
+    await screen.findByRole('heading', { name: 'Aggressive Jolly Wozniak' });
+
+    expect(await screen.findAllByText('Watchlist removal')).toHaveLength(3);
+    expect(screen.queryByText(/watchlist_removal/)).not.toBeInTheDocument();
   });
 
   it('links AI-driven runs to their detail page and leaves non-AI runs plain', async () => {

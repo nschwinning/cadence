@@ -51,6 +51,7 @@ SHARED_ASSET_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("DELETE", "/assets/{asset_id}"),
         ("POST", "/assets/universe-evaluation/refresh"),
         ("POST", "/recommendations"),
+        ("PUT", "/watchlist/target"),
     }
 )
 ADMIN_PREFIX = "/admin"

@@ -57,6 +57,7 @@ from cadence.savings_plans import models as _savings_plans_models  # noqa: F401
 from cadence.strategy_bots import models as _strategy_bots_models  # noqa: F401
 from cadence.strategy_bots.market_data import StubMarketData
 from cadence.technical_indicators import models as _technical_indicator_models  # noqa: F401
+from cadence.watchlist import models as _watchlist_models  # noqa: F401
 
 
 def _ensure_database_exists(url: str) -> None:

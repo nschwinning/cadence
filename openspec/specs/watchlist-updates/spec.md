@@ -1,0 +1,259 @@
+# watchlist-updates Specification
+
+## Purpose
+
+Keep the shared watchlist current at a size an administrator chooses, and make sure portfolios do not
+keep stocks that were removed from it.
+
+## Requirements
+
+### Requirement: Target size of the watchlist
+
+An administrator SHALL be able to set the target size of the watchlist as a whole percentage from 1 to 50
+of the number of universe assets, and to turn it off. The target number of stocks SHALL be that
+percentage of the current universe, rounded to the nearest whole number and at least 1. While no target
+is set, the system SHALL NOT update the watchlist by itself. Every signed-in user SHALL be able to read
+the target.
+
+#### Scenario: Target follows the universe
+
+- **WHEN** the target is 10% and the universe has 135 assets
+- **THEN** the target size SHALL be 14 stocks
+
+#### Scenario: No target
+
+- **WHEN** no target was ever set and the scheduled job runs
+- **THEN** the watchlist SHALL stay unchanged and no AI call SHALL be made
+
+#### Scenario: Outside the range
+
+- **WHEN** an administrator submits 0 or 60
+- **THEN** the system SHALL answer 422 and keep the previous target
+
+#### Scenario: Not an administrator
+
+- **WHEN** a user without the admin role submits a target
+- **THEN** the system SHALL answer 403 and keep the previous target
+
+### Requirement: Weekly schedule
+
+With a target set, the system SHALL update the watchlist once per calendar week (Monday to Sunday, New
+York time), at the first scheduled job run of the week while the US stock market is open. A failed update
+SHALL be tried again on the next trading day, at most once per day, until one succeeds in that week. The
+job endpoint SHALL require the cron token.
+
+#### Scenario: Monday is a holiday
+
+- **WHEN** the market is closed on Monday and open on Tuesday
+- **THEN** the update SHALL run on Tuesday
+
+#### Scenario: Already updated
+
+- **WHEN** the job runs again after a successful update in the same week
+- **THEN** no second update SHALL run
+
+#### Scenario: Failed update
+
+- **WHEN** the update fails on Monday
+- **THEN** it SHALL NOT be repeated on Monday and SHALL be tried again on Tuesday
+
+#### Scenario: Target set in the middle of a week
+
+- **WHEN** an administrator sets the first target on a Wednesday before a job run with an open market
+- **THEN** the first update SHALL run on that Wednesday
+
+#### Scenario: Missing or wrong token
+
+- **WHEN** the job endpoint is called without the valid cron token
+- **THEN** the system SHALL refuse the call and change nothing
+
+### Requirement: Stocks that no longer qualify
+
+Each update SHALL evaluate the criteria of every watchlist stock again on current data and store the
+results. It SHALL remove a stock that the brokerage no longer trades or that fails the price or the daily
+turnover criterion. Failing the market cap or the history criterion SHALL NOT remove a stock. When current
+data for a stock is missing, the system SHALL keep the stock and its stored results.
+
+#### Scenario: Turnover dropped
+
+- **WHEN** a watchlist stock no longer reaches the minimum daily turnover
+- **THEN** the update SHALL remove it and name the criterion as the reason
+
+#### Scenario: Young company
+
+- **WHEN** a watchlist stock fails only the history criterion
+- **THEN** it SHALL NOT be removed for that reason
+
+#### Scenario: Data not available
+
+- **WHEN** the market data provider returns nothing for a stock
+- **THEN** the stock SHALL NOT be removed for failing a criterion
+
+### Requirement: Reaching the target size
+
+After removing the stocks that no longer qualify, an update SHALL compare the rest with the target size.
+Above it, the system SHALL remove as many stocks as there are too many, weakest first as rated by the AI;
+stocks the AI did not rate SHALL stay until the next update. Below it, the system SHALL add up to as many
+stocks as are missing. Stocks already being removed SHALL NOT count.
+
+#### Scenario: Too many stocks
+
+- **WHEN** 18 stocks qualify and the target size is 14
+- **THEN** the update SHALL remove the 4 stocks the AI rated weakest
+
+#### Scenario: Too few stocks
+
+- **WHEN** 10 stocks qualify and the target size is 14
+- **THEN** the update SHALL add up to 4 new stocks
+
+#### Scenario: Not enough valid candidates
+
+- **WHEN** 4 stocks are missing and only 2 candidates are valid
+- **THEN** the update SHALL add 2 stocks and succeed
+
+### Requirement: Replacing weaker stocks
+
+When the watchlist is not above its target size, an update SHALL also replace existing stocks for which
+the AI found a better new one, up to 20% of the target size (rounded up). A stock SHALL only be replaced
+after its replacement was validated and added. When the AI finds nothing better, the watchlist SHALL stay
+as it is.
+
+#### Scenario: Better candidate
+
+- **WHEN** the watchlist is at its target of 14 and the AI names 5 stocks to replace with 5 valid candidates
+- **THEN** the update SHALL replace 3 stocks
+
+#### Scenario: Candidate is not valid
+
+- **WHEN** the AI names a stock to replace and no candidate passes the validation
+- **THEN** the stock SHALL stay on the watchlist
+
+#### Scenario: Nothing better
+
+- **WHEN** the watchlist is at its target size and the AI names no stock to replace
+- **THEN** the update SHALL succeed without a change
+
+### Requirement: New stocks of an update
+
+An update SHALL add only stocks that the brokerage trades, that pass the price and the daily turnover
+criterion, that are neither in the universe nor on the watchlist, and that no update removed in the last
+90 days. A stock added this way SHALL be a normal watchlist stock with its evaluation and fundamentals.
+The 90 days SHALL NOT apply to a recommendation run started by a user.
+
+#### Scenario: Removed three weeks ago
+
+- **WHEN** the AI proposes a stock that an update removed three weeks ago
+- **THEN** the update SHALL NOT add it
+
+#### Scenario: Too little turnover
+
+- **WHEN** a proposed stock fails the daily turnover criterion
+- **THEN** the update SHALL NOT keep it
+
+### Requirement: Failed updates change nothing further
+
+When the AI call fails, the platform keys are missing or the brokerage cannot be reached, the update SHALL
+be recorded as failed with a readable reason and SHALL NOT remove any stock.
+
+#### Scenario: AI not available
+
+- **WHEN** the AI call times out during an update
+- **THEN** no stock SHALL be removed, no portfolio SHALL sell, and the update SHALL be shown as failed
+
+### Requirement: Stocks being removed are not bought
+
+From the moment an update removes a stock, no portfolio SHALL buy it. A rebalance that runs while a
+portfolio still holds such a stock SHALL give it a target weight of zero, whatever the AI answered.
+
+#### Scenario: Rebalance before the sale
+
+- **WHEN** a portfolio holds a stock being removed and its AI rebalance runs before the stock was sold
+- **THEN** the rebalance SHALL NOT buy more of it
+
+#### Scenario: Another portfolio
+
+- **WHEN** a portfolio that includes the watchlist is rebalanced while a stock is being removed
+- **THEN** the stock SHALL NOT be among its candidates
+
+### Requirement: Selling removed stocks
+
+Directly after an update removed stocks, every active AI or rules-based portfolio that holds one SHALL
+sell all of it, on its owner's account and whatever its rebalance schedule, minimum holding period or
+churn control say. Sales SHALL happen only while the market is open. When a portfolio cannot sell, because
+it is being rebalanced, has an unfinished order for the stock or its owner has no Alpaca keys, the job
+SHALL try again at each later run. One portfolio's failure SHALL NOT stop the others.
+
+#### Scenario: Monthly portfolio
+
+- **WHEN** a stock held by a monthly portfolio is removed in the middle of the month
+- **THEN** the portfolio SHALL sell it in the same job run
+
+#### Scenario: Rebalance in progress
+
+- **WHEN** a portfolio holding the stock is being rebalanced
+- **THEN** it SHALL be skipped and SHALL sell the stock at a later job run
+
+#### Scenario: Order not filled yet
+
+- **WHEN** the sell order was sent and is not filled yet
+- **THEN** no second sell order SHALL be sent for the same shares
+
+#### Scenario: Recorded sale
+
+- **WHEN** a portfolio sold a removed stock
+- **THEN** the trade and the run SHALL name the watchlist removal as their cause and SHALL NOT refer to an AI run
+
+#### Scenario: Target turned off
+
+- **WHEN** an administrator turns the target off while stocks are still being removed
+- **THEN** those stocks SHALL still be sold and deleted
+
+### Requirement: Deleting removed stocks
+
+A removed stock SHALL be deleted once no active portfolio holds it, no order for it is unfinished and no
+rebalance is running that could still buy it. Until then it SHALL stay visible and be marked as being
+removed. Past trades of the stock SHALL stay unchanged.
+
+#### Scenario: Nobody holds it
+
+- **WHEN** an update removes a stock no portfolio holds
+- **THEN** it SHALL be deleted in the same job run
+
+#### Scenario: Still held
+
+- **WHEN** one portfolio could not sell the stock yet
+- **THEN** the stock SHALL stay on the watchlist, marked as being removed
+
+### Requirement: Notifications about watchlist updates
+
+When an update added or removed stocks, the system SHALL send one Pushover notification with the added and
+the removed stocks to the administrator who last set the target. When a portfolio sells removed stocks, it
+SHALL send one notification to the portfolio's owner with the portfolio, the stocks and the realized
+result, or that a sale is not filled yet. Without Pushover keys, nothing SHALL be sent and the work SHALL
+continue.
+
+#### Scenario: Stocks changed
+
+- **WHEN** an update adds 2 stocks and removes 1
+- **THEN** one notification SHALL name all three
+
+#### Scenario: No change
+
+- **WHEN** an update ends without a change
+- **THEN** no notification SHALL be sent
+
+#### Scenario: Portfolio sells two stocks
+
+- **WHEN** a portfolio sells two removed stocks in one job run
+- **THEN** its owner SHALL get one notification that names both
+
+### Requirement: Record of watchlist updates
+
+The system SHALL store every update with its time, status, target size, the added and removed stocks with a
+reason each, and the error of a failed one. Every signed-in user SHALL be able to read the target, the
+current size and the last update.
+
+#### Scenario: Reasons are readable
+
+- **WHEN** a user reads the last update after it removed a stock
+- **THEN** the answer SHALL contain the stock and why it was removed

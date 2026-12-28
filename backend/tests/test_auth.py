@@ -109,6 +109,8 @@ def test_role_hierarchy(raw: Any, expected: set[str]) -> None:
         ("POST", "/api/v1/assets/universe-evaluation/refresh", "admin"),
         ("POST", "/api/v1/recommendations", "admin"),
         ("GET", "/api/v1/recommendations", "viewer"),
+        ("PUT", "/api/v1/watchlist/target", "admin"),
+        ("GET", "/api/v1/watchlist/update", "viewer"),
         ("GET", "/api/v1/assets", "viewer"),
         # Router-relative templates (how FastAPI 0.141 reports included routes).
         ("POST", "/account/reconcile-orders", "trader"),

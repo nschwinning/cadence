@@ -58,6 +58,7 @@ def test_a_run_is_queued_with_one_combination_per_preset_and_bar_size(db_session
 
 
 def test_the_whole_universe_means_the_stocks_eligible_now(db_session: Session) -> None:
+    add_stock(db_session, "WATCHED", membership="watchlist")
     run = create_run(db_session, tickers=None)
     add_stock(db_session, "NVDA")
     stored = BacktestSettings.model_validate(run.settings)

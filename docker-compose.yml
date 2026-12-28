@@ -271,6 +271,10 @@ services:
       # capital contributions. Runs BEFORE the 09:35 rebalances so the cash is invested
       # the same morning; places no orders.
       SAVINGS_PLAN_SCHEDULE: ${SAVINGS_PLAN_SCHEDULE:-0 9 * * *}
+      # Cron expression; default hourly from 10:30 to 15:30 on weekdays — update the
+      # watchlist once a week if a target size is set, and sell removed stocks. The other
+      # runs only retry sales that were not possible before.
+      WATCHLIST_UPDATE_SCHEDULE: ${WATCHLIST_UPDATE_SCHEDULE:-30 10-15 * * 1-5}
       # Must match the backend's REBALANCE_CRON_TOKEN.
       REBALANCE_CRON_TOKEN: ${REBALANCE_CRON_TOKEN:-}
     depends_on:

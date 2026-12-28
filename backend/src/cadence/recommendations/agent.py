@@ -14,18 +14,27 @@ from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 from agents.items import ToolCallItem
+from agents.result import RunResult
 from agents.run import Runner
 from pydantic import BaseModel, Field
 
 from cadence.agents import build_agent, log_agent_run, run_config_for
-from cadence.agents.tools import web_search
+from cadence.agents.tools import web_search, web_search_budget
 from cadence.assets import constants as asset_constants
 from cadence.config import settings
 from cadence.recommendations.composition import UniverseComposition
 from cadence.recommendations.constants import RunTarget
 from cadence.recommendations.errors import RecommendationAgentError
+from cadence.recommendations.watchlist_review import (
+    REVIEW_INSTRUCTIONS,
+    REVIEW_SEARCH_BUDGET,
+    WatchlistReview,
+    WatchlistReviewRequest,
+    build_watchlist_review_prompt,
+)
 
 _AGENT_NAME = "AssetRecommenderAgent"
+_REVIEW_AGENT_NAME = "WatchlistReviewAgent"
 
 _AGENT_INSTRUCTIONS = """
 You are an investment universe researcher for a European (EUR) investor.
@@ -156,6 +165,12 @@ class RecommenderAgent(Protocol):
         target: RunTarget = RunTarget.UNIVERSE,
     ) -> str:
         """Return the exact prompt text that would be sent for this request."""
+        ...
+
+    def review_watchlist(
+        self, request: WatchlistReviewRequest, model: str | None = None
+    ) -> WatchlistReview:
+        """Rate the watchlist's stocks and propose new ones."""
         ...
 
 
@@ -343,22 +358,57 @@ class OpenAIRecommenderAgent:
         prompt = self.build_prompt(
             categories, count, criteria, composition, exclude_tickers, target
         )
-        return asyncio.run(self._run(prompt, target, model))
+        result = asyncio.run(
+            self._run(
+                _AGENT_NAME,
+                _agent_instructions(target),
+                prompt,
+                RecommendationOutput,
+                model,
+            )
+        )
+        tool_call_count = sum(
+            1 for item in result.new_items if isinstance(item, ToolCallItem)
+        )
+        return RecommendationResult(
+            output=result.final_output_as(RecommendationOutput, raise_if_incorrect_type=True),
+            tool_call_count=tool_call_count,
+        )
+
+    def review_watchlist(
+        self, request: WatchlistReviewRequest, model: str | None = None
+    ) -> WatchlistReview:
+        with web_search_budget(REVIEW_SEARCH_BUDGET):
+            result = asyncio.run(
+                self._run(
+                    _REVIEW_AGENT_NAME,
+                    REVIEW_INSTRUCTIONS,
+                    build_watchlist_review_prompt(request),
+                    WatchlistReview,
+                    model,
+                )
+            )
+        return result.final_output_as(WatchlistReview, raise_if_incorrect_type=True)
 
     async def _run(
-        self, prompt: str, target: RunTarget, model: str | None = None
-    ) -> RecommendationResult:
+        self,
+        name: str,
+        instructions: str,
+        prompt: str,
+        output_type: type[BaseModel],
+        model: str | None,
+    ) -> RunResult:
         agent = build_agent(
-            name=_AGENT_NAME,
-            instructions=_agent_instructions(target),
-            output_type=RecommendationOutput,
+            name=name,
+            instructions=instructions,
+            output_type=output_type,
             tools=[web_search],
             model=model,
         )
         timeout = settings.RECOMMENDER_AGENT_TIMEOUT_SECONDS
         try:
-            with log_agent_run(_AGENT_NAME, str(agent.model)):
-                result = await asyncio.wait_for(
+            with log_agent_run(name, str(agent.model)):
+                return await asyncio.wait_for(
                     Runner.run(
                         agent,
                         prompt,
@@ -373,8 +423,3 @@ class OpenAIRecommenderAgent:
                 "candidates. Try requesting fewer assets, or raise "
                 "RECOMMENDER_AGENT_TIMEOUT_SECONDS."
             ) from exc
-        output: RecommendationOutput = result.final_output
-        tool_call_count = sum(
-            1 for item in result.new_items if isinstance(item, ToolCallItem)
-        )
-        return RecommendationResult(output=output, tool_call_count=tool_call_count)

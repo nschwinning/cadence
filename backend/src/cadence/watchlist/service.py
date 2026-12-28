@@ -1,0 +1,107 @@
+"""The watchlist's target size, its state, and when the next update is due."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime, time, timedelta
+
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from cadence.ai_portfolio.scheduling import MARKET_TIMEZONE
+from cadence.assets.category import AssetMembership
+from cadence.assets.models import Asset
+from cadence.assets.service import count_assets
+from cadence.platform_settings.service import get_watchlist_target
+from cadence.watchlist.constants import UPDATE_TIMEOUT, UpdateStatus
+from cadence.watchlist.models import WatchlistUpdate
+
+
+@dataclass(frozen=True)
+class WatchlistState:
+    """The target, the current size and the last update; no target means updates are off."""
+
+    target_percent: int | None
+    target_size: int | None
+    current_size: int
+    universe_size: int
+    last_update: WatchlistUpdate | None
+
+
+def target_size(percent: int, universe_size: int) -> int:
+    """``percent`` of the universe, rounded half up and at least 1."""
+    return max(1, (percent * universe_size + 50) // 100)
+
+
+def list_stocks(session: Session, *, marked: bool) -> list[Asset]:
+    """Watchlist stocks by ticker: those being removed (``marked``) or all others."""
+    is_marked = Asset.removal_requested_at.is_not(None)
+    return list(
+        session.scalars(
+            select(Asset)
+            .where(
+                Asset.membership == AssetMembership.WATCHLIST.value,
+                is_marked if marked else ~is_marked,
+            )
+            .order_by(Asset.ticker)
+        )
+    )
+
+
+def get_state(session: Session, *, now: datetime | None = None) -> WatchlistState:
+    fail_stuck_updates(session, now=now or datetime.now(UTC))
+    target = get_watchlist_target(session)
+    universe_size = count_assets(session)
+    return WatchlistState(
+        target_percent=target.percent if target else None,
+        target_size=target_size(target.percent, universe_size) if target else None,
+        current_size=len(list_stocks(session, marked=False)),
+        universe_size=universe_size,
+        last_update=session.scalars(
+            select(WatchlistUpdate)
+            .order_by(WatchlistUpdate.started_at.desc(), WatchlistUpdate.id.desc())
+            .limit(1)
+        ).first(),
+    )
+
+
+def fail_stuck_updates(session: Session, *, now: datetime) -> None:
+    """Mark updates as failed whose process died before it could record a result."""
+    session.execute(
+        update(WatchlistUpdate)
+        .where(
+            WatchlistUpdate.status == UpdateStatus.RUNNING.value,
+            WatchlistUpdate.started_at < now - UPDATE_TIMEOUT,
+        )
+        .values(
+            status=UpdateStatus.FAILED.value,
+            finished_at=now,
+            error="The update was interrupted before it finished.",
+        )
+    )
+    session.commit()
+
+
+def is_update_due(session: Session, *, now: datetime) -> bool:
+    """Whether a target is set, no update succeeded this week and none was tried today."""
+    if get_watchlist_target(session) is None:
+        return False
+    fail_stuck_updates(session, now=now)
+    today = now.astimezone(MARKET_TIMEZONE).date()
+    day_start = datetime.combine(today, time(0), MARKET_TIMEZONE)
+    monday = datetime.combine(
+        today - timedelta(days=today.weekday()), time(0), MARKET_TIMEZONE
+    )
+    blocking = session.scalars(
+        select(WatchlistUpdate.id)
+        .where(
+            (WatchlistUpdate.started_at >= day_start)
+            | (WatchlistUpdate.status == UpdateStatus.RUNNING.value)
+            | (
+                (WatchlistUpdate.started_at >= monday)
+                & (WatchlistUpdate.status == UpdateStatus.SUCCEEDED.value)
+            )
+        )
+        .limit(1)
+    ).first()
+    return blocking is None

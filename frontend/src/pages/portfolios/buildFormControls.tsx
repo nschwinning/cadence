@@ -154,7 +154,7 @@ export interface SharedBuildSettings {
   readonly isValid: boolean;
   readonly request: Omit<
     RulesPortfolioBuildRequest,
-    'rule_version' | 'rebalance_cadence' | 'allocated_capital'
+    'rule_version' | 'rebalance_cadence' | 'allocated_capital' | 'include_watchlist'
   >;
 }
 

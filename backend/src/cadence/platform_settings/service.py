@@ -1,5 +1,8 @@
 """Read and change platform settings.
 
+The **watchlist target** is the size of the watchlist as a percentage of the universe;
+without a stored value the watchlist is not updated automatically.
+
 The **recommender model** is the model every platform AI feature without a
 caller-chosen model runs on. The effective value is the stored setting when present
 (and still a catalog member), otherwise the environment's ``RECOMMENDER_MODEL``. It is
@@ -29,6 +32,7 @@ class SettingKey(StrEnum):
     """Keys that may be stored in ``app_settings``."""
 
     RECOMMENDER_MODEL = "recommender_model"
+    WATCHLIST_TARGET_PERCENT = "watchlist_target_percent"
 
 
 class SettingSource(StrEnum):
@@ -98,13 +102,46 @@ def set_recommender_model(
         raise InvalidModelError(f"model must be one of: {allowed}") from exc
     if resolved in RETIRED_AI_MODELS:
         raise InvalidModelError(f"model {resolved.value!r} is retired; choose another model")
-    row = db.get(AppSetting, SettingKey.RECOMMENDER_MODEL.value)
+    _store(db, SettingKey.RECOMMENDER_MODEL, resolved.value, updated_by=updated_by)
+    return ResolvedModel(resolved.value, SettingSource.SETTING)
+
+
+def _store(db: Session, key: SettingKey, value: str, *, updated_by: uuid.UUID | None) -> None:
+    row = db.get(AppSetting, key.value)
     if row is None:
-        row = AppSetting(key=SettingKey.RECOMMENDER_MODEL.value, value=resolved.value)
+        row = AppSetting(key=key.value, value=value)
         db.add(row)
     else:
-        row.value = resolved.value
+        row.value = value
     row.updated_at = datetime.now(UTC)
     row.updated_by = updated_by
     db.commit()
-    return ResolvedModel(resolved.value, SettingSource.SETTING)
+
+
+@dataclass(frozen=True)
+class WatchlistTarget:
+    """The target size in percent of the universe, and the administrator who set it."""
+
+    percent: int
+    set_by: uuid.UUID | None
+
+
+def get_watchlist_target(db: Session) -> WatchlistTarget | None:
+    """The stored target, or ``None`` while automatic updates are off."""
+    row = db.get(AppSetting, SettingKey.WATCHLIST_TARGET_PERCENT.value)
+    return None if row is None else WatchlistTarget(int(row.value), row.updated_by)
+
+
+def set_watchlist_target(
+    db: Session, percent: int | None, *, updated_by: uuid.UUID | None
+) -> None:
+    """Store the target, or turn automatic updates off with ``None``."""
+    if percent is not None:
+        _store(
+            db, SettingKey.WATCHLIST_TARGET_PERCENT, str(percent), updated_by=updated_by
+        )
+        return
+    row = db.get(AppSetting, SettingKey.WATCHLIST_TARGET_PERCENT.value)
+    if row is not None:
+        db.delete(row)
+        db.commit()

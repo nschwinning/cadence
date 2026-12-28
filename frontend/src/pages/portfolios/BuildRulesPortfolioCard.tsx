@@ -74,9 +74,11 @@ const CASH_RULES = {
 function RulesDescription({
   ruleVersion,
   schedule,
+  includesWatchlist,
 }: {
   ruleVersion: RuleVersion;
   schedule: RebalanceCadence;
+  includesWatchlist: boolean;
 }) {
   return (
     <div className="rounded border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
@@ -86,8 +88,9 @@ function RulesDescription({
       </p>
       <ul className="mt-2 list-disc space-y-1 pl-5">
         <li>
-          <strong>Ranking:</strong> all eligible stocks are ordered by their return over the past
-          year, without the latest month. There are places for 10% of the ranked stocks, at least 5.
+          <strong>Ranking:</strong> all eligible stocks
+          {includesWatchlist && ' and the watchlist stocks that count'} are ordered by their return
+          over the past year, without the latest month. There are places for 10% of the ranked stocks, at least 5.
         </li>
         <li>
           <strong>Buy:</strong> {BUY_RULES[ruleVersion]}
@@ -163,6 +166,7 @@ export function BuildRulesPortfolioCard({
   const [ruleVersion, setRuleVersion] = useState<RuleVersion>('with_indicators');
   const [schedule, setSchedule] = useState<RebalanceCadence>('monthly');
   const [capital, setCapital] = useState('10000');
+  const [includesWatchlist, setIncludesWatchlist] = useState(false);
   const shared = useSharedBuildSettings(INITIAL_CHURN);
   const [eventId, setEventId] = useState<string | null>(null);
 
@@ -178,6 +182,7 @@ export function BuildRulesPortfolioCard({
         rule_version: ruleVersion,
         rebalance_cadence: schedule,
         allocated_capital: capitalValue,
+        include_watchlist: includesWatchlist,
         ...shared.request,
       },
       { onSuccess: (response) => setEventId(response.event_id) },
@@ -214,7 +219,11 @@ export function BuildRulesPortfolioCard({
             value={schedule}
             onChange={setSchedule}
           />
-          <RulesDescription ruleVersion={ruleVersion} schedule={schedule} />
+          <RulesDescription
+            ruleVersion={ruleVersion}
+            schedule={schedule}
+            includesWatchlist={includesWatchlist}
+          />
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <NumberField
@@ -236,6 +245,23 @@ export function BuildRulesPortfolioCard({
             />
           </div>
           <div className="grid grid-cols-1 items-start gap-3 lg:grid-cols-2">
+            <div className={CONTROL_CARD_CLASS}>
+              <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={includesWatchlist}
+                  onChange={(event) => setIncludesWatchlist(event.target.checked)}
+                  aria-describedby="rules-watchlist-hint"
+                  className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                />
+                Include watchlist assets
+              </label>
+              <p id="rules-watchlist-hint" className="text-xs text-slate-500">
+                Also ranks the watchlist stocks that pass the price, turnover and market cap
+                criteria. They may have a shorter history, but need about a year of prices. This
+                choice cannot be changed later.
+              </p>
+            </div>
             <ChurnControlCard idPrefix="rules" churn={shared.churn} />
             <StopLossCard
               idPrefix="rules"

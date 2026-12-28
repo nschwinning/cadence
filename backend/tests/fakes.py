@@ -43,6 +43,10 @@ from cadence.recommendations.agent import (
 )
 from cadence.recommendations.composition import UniverseComposition
 from cadence.recommendations.constants import RunTarget
+from cadence.recommendations.watchlist_review import (
+    WatchlistReview,
+    WatchlistReviewRequest,
+)
 from cadence.strategy_bots.errors import BotSummaryUnavailableError
 from cadence.strategy_bots.summary_agent import (
     BotSummaryOutput,
@@ -203,10 +207,13 @@ class FakeRecommenderAgent:
         candidates: list[RecommendationCandidate] | None = None,
         tool_call_count: int = 0,
         error: Exception | None = None,
+        review: WatchlistReview | None = None,
     ) -> None:
         self._candidates = candidates or []
         self._tool_call_count = tool_call_count
         self._error = error
+        self.review = review or WatchlistReview()
+        self.review_requests: list[WatchlistReviewRequest] = []
         self.recommend_calls: list[tuple[list[str], int]] = []
         self.exclude_calls: list[list[str]] = []
         self.target_calls: list[RunTarget] = []
@@ -245,6 +252,14 @@ class FakeRecommenderAgent:
             output=RecommendationOutput(candidates=list(self._candidates)),
             tool_call_count=self._tool_call_count,
         )
+
+    def review_watchlist(
+        self, request: WatchlistReviewRequest, model: str | None = None
+    ) -> WatchlistReview:
+        self.review_requests.append(request)
+        if self._error is not None:
+            raise self._error
+        return self.review
 
 
 class FakeFundamentalsProvider:

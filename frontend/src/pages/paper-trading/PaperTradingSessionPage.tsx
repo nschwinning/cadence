@@ -115,6 +115,12 @@ function heldAssetClasses(
  */
 const STOP_LOSS_MARKER = 'stop_loss';
 
+/**
+ * Start of the values the backend records when a portfolio sells a stock removed from the
+ * watchlist; a sale booked after its run has a suffix.
+ */
+const WATCHLIST_REMOVAL_PREFIX = 'watchlist_removal';
+
 // Fixed page sizes for the session-detail tables (not user-adjustable): AI events
 // and runs are lower-volume, so they page 5 at a time; trades and closed positions
 // page 10. Page 1 shows the most-recent rows (the reads are newest-first).
@@ -155,14 +161,21 @@ function cadenceLabel(value: string | null | undefined): string {
 }
 
 /**
- * Render a value that may be a stop-loss marker. Stop-loss activity gets a
- * distinct amber "Stop-loss" badge; anything else renders as plain text.
+ * Render the cause of a trade or run. Stop-losses and watchlist removals get a
+ * distinct badge; anything else renders as plain text.
  */
 function SignalCell({ value }: { value: string }) {
   if (value === STOP_LOSS_MARKER) {
     return (
       <span className="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">
         Stop-loss
+      </span>
+    );
+  }
+  if (value.startsWith(WATCHLIST_REMOVAL_PREFIX)) {
+    return (
+      <span className="inline-flex items-center rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-medium text-sky-800">
+        Watchlist removal
       </span>
     );
   }
@@ -841,14 +854,6 @@ function SessionHeader({
             </div>
             <div>
               <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Watchlist assets
-              </dt>
-              <dd className="text-sm text-slate-900">
-                {session.include_watchlist ? 'On' : 'Off'}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                 Technical indicators
               </dt>
               <dd className="text-sm text-slate-900">
@@ -857,6 +862,14 @@ function SessionHeader({
             </div>
           </>
         )}
+        <div>
+          <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+            Watchlist assets
+          </dt>
+          <dd className="text-sm text-slate-900">
+            {session.include_watchlist ? 'On' : 'Off'}
+          </dd>
+        </div>
         {!isRules && session.model !== null && (
           <div>
             <ModelSwitcher

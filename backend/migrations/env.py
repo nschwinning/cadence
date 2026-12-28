@@ -23,6 +23,7 @@ from cadence.recommendations import models as _recommendations_models  # noqa: F
 from cadence.savings_plans import models as _savings_plans_models  # noqa: F401
 from cadence.strategy_bots import models as _strategy_bots_models  # noqa: F401
 from cadence.technical_indicators import models as _technical_indicator_models  # noqa: F401
+from cadence.watchlist import models as _watchlist_models  # noqa: F401
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

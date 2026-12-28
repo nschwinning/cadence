@@ -74,6 +74,7 @@ from cadence.assets.category import (
 from cadence.assets.market_data import MarketDataProvider
 from cadence.broker.base import Broker
 from cadence.broker.models import AssetClass, Position
+from cadence.broker.symbols import symbol_key
 from cadence.config import settings
 from cadence.news_sentiment import news as news_headlines
 from cadence.news_sentiment import service as news_sentiment_service
@@ -417,7 +418,9 @@ def run_rebalance_event(
         scoped_universe = [
             asset
             for asset in universe
-            if asset.category in allowed_categories and not _is_quarantined(asset.ticker)
+            if asset.category in allowed_categories
+            and asset.removal_requested_at is None
+            and not _is_quarantined(asset.ticker)
         ]
         # Drop tickers the brokerage cannot trade (e.g. a legacy dot-suffixed
         # foreign listing like ``ASML.AS``) so the agent stops re-targeting a name
@@ -652,6 +655,11 @@ def run_rebalance_event(
         targets, cash_fraction = _split_cash_targets(
             result.target_allocations, result.cash_pct
         )
+        # The holdings shown to the agent can include stocks being removed.
+        being_removed = {
+            symbol_key(ticker) for ticker in assets_service.list_tickers_being_removed(session)
+        }
+        targets = [t for t in targets if symbol_key(t.ticker) not in being_removed]
 
         # Best-effort add of any discovered target ticker not yet in the universe;
         # out-of-scope discoveries are rejected inside ``_add_discovered_assets``.
