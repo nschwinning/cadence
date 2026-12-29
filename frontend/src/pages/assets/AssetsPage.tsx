@@ -12,11 +12,13 @@ import {
   useDeleteAsset,
   type AssetPageSize,
 } from '../../api/assets';
+import { BeingRemovedBadge, PinnedBadge } from '../../components/AssetMarks';
 import { CategoryBadge, CATEGORY_STYLES } from '../../components/CategoryBadge';
 import { SectorBadge, SECTOR_STYLES } from '../../components/SectorBadge';
 import { BreakdownTile } from '../../components/dashboard/BreakdownTile';
 import { useDashboardMetrics } from '../../api/dashboard';
 import { RecommendAssetsCard } from './RecommendAssetsCard';
+import { MonthlyUpdateCard } from './MonthlyUpdateCard';
 import { UniverseEvaluationPanel } from './UniverseEvaluationPanel';
 import type {
   Asset,
@@ -174,6 +176,8 @@ function AssetRow({ asset }: { asset: Asset }) {
         <div className="flex flex-wrap items-center gap-1.5">
           <EligibilityBadge asset={asset} />
           <NotTradableBadge asset={asset} />
+          {asset.is_pinned && <PinnedBadge />}
+          {asset.removal_requested_at !== null && <BeingRemovedBadge />}
         </div>
       </td>
       <td className="px-4 py-3 text-right">
@@ -497,6 +501,8 @@ export function AssetsPage() {
 
       {/* AI assessment of the whole universe, directly below the donuts. */}
       <UniverseEvaluationPanel />
+
+      <MonthlyUpdateCard />
 
       {/* Add / Recommend — two-column grid (stacks on mobile, equal height ≥ md).
           Both change the shared universe, so they are admin-only. */}

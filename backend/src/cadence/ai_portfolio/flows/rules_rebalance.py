@@ -30,7 +30,7 @@ from cadence.ai_portfolio.executor import AIPortfolioExecutor
 from cadence.ai_portfolio.models import AIPortfolioEvent
 from cadence.ai_portfolio.notifications import _notify_safely, _rebalance_success_message
 from cadence.ai_portfolio.rules_decision import decide_live
-from cadence.assets.category import AssetCategory, AssetMembership
+from cadence.assets.category import AssetCategory
 from cadence.assets.evaluation import CRITERION_HISTORY
 from cadence.assets.models import Asset
 from cadence.backtests.bars import HistoricalBars
@@ -55,12 +55,12 @@ def _bar_source(session: Session, owner: uuid.UUID) -> HistoricalBars:
     return historical_bars_for(KeyResolver(session).keys(owner))
 
 
-def _is_rankable_watchlist_stock(asset: Asset) -> bool:
+def _is_rankable_young_company(asset: Asset) -> bool:
     """Emerging companies often lack the history; the rules need only about a year of prices."""
     return (
-        asset.membership == AssetMembership.WATCHLIST
-        and asset.removal_requested_at is None
+        asset.removal_requested_at is None
         and asset.category == AssetCategory.STOCK
+        and bool(asset.criteria_results)
         and all(
             result["passed"] or result["name"] == CRITERION_HISTORY
             for result in asset.criteria_results
@@ -86,9 +86,15 @@ def run_rules_rebalance(
     owner = session_owner_id(session, session_row.id)
     asset_classes = _asset_class_map(universe)
     stocks = eligible_stocks(session)
-    # ``universe`` contains watchlist assets only if the portfolio includes them.
-    watchlist = [as_stock(asset) for asset in universe if _is_rankable_watchlist_stock(asset)]
-    tickers = {stock.ticker for stock in [*stocks, *watchlist]}
+    eligible = {stock.ticker for stock in stocks}
+    young_companies = [
+        as_stock(asset)
+        for asset in universe
+        if session_row.include_watchlist
+        and asset.ticker not in eligible
+        and _is_rankable_young_company(asset)
+    ]
+    tickers = eligible | {stock.ticker for stock in young_companies}
     _, untradable = _exclude_unexecutable_candidates(
         [asset for asset in universe if asset.ticker in tickers], asset_classes, broker
     )
@@ -96,7 +102,7 @@ def run_rules_rebalance(
         _bar_source(session, owner),
         session_row.strategy_key,
         stocks=stocks,
-        watchlist=watchlist,
+        young_companies=young_companies,
         held={entry.ticker for entry in ledger if entry.quantity},
         must_not_buy=paper_service.list_active_quarantined_tickers(session, session_row.id)
         | {entry["ticker"] for entry in untradable},

@@ -20,6 +20,7 @@ from tests.fakes import FakeBroker, FakeMarketDataProvider
 from cadence.ai_portfolio.constants import EventStatus, EventType
 from cadence.ai_portfolio.models import AIPortfolioEvent
 from cadence.assets import service as assets_service
+from cadence.assets.category import AssetMembership
 from cadence.assets.market_data import AssetInfo, HistoryBar
 from cadence.broker.base import ConnectionError as BrokerConnectionError
 from cadence.broker.stub import StubBroker
@@ -521,6 +522,23 @@ def test_universe_balance_reflects_current_composition(db_session: Session) -> N
     # technology, financial-services, and the "no sector" bucket for crypto.
     assert balance.sectors_count == 3
     assert balance.top_category_key == "stock"
+    assert balance.top_category_share == 2 / 3
+
+
+def test_universe_balance_leaves_out_watchlist_assets(db_session: Session) -> None:
+    _seed_assets(db_session)
+    assets_service.add_asset(
+        db_session,
+        "WATCH",
+        _provider(sector_key="energy"),
+        _broker(),
+        membership=AssetMembership.WATCHLIST,
+    )
+
+    balance = _overview(db_session).universe_balance
+
+    assert (balance.total, balance.eligible, balance.ineligible) == (3, 3, 0)
+    assert balance.sectors_count == 3
     assert balance.top_category_share == 2 / 3
 
 

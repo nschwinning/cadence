@@ -11,8 +11,8 @@ class RecommendationValidationError(RecommendationError):
     """The requested run parameters are invalid (bad count or categories)."""
 
 
-class WatchlistRunBlockedError(RecommendationError):
-    """A watchlist run was requested while the weekly update fills the watchlist."""
+class RunBlockedError(RecommendationError):
+    """The requested run would do the work of a scheduled update that is on."""
 
 
 class RunNotFoundError(RecommendationError):

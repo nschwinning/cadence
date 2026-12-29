@@ -39,6 +39,14 @@ class AssetNotFoundError(AssetError):
     """No asset with the requested ticker exists in the stored universe."""
 
 
+class PinNotAllowedError(AssetError):
+    """Only universe stocks can be pinned."""
+
+
+class AssetBeingRemovedError(AssetError):
+    """The stock is being removed, so it can no longer be pinned."""
+
+
 class AssetEvaluationUnavailableError(AssetError):
     """The AI universe evaluation could not be generated.
 

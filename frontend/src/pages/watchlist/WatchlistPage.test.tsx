@@ -48,6 +48,7 @@ function makeAsset(overrides: Partial<Asset> = {}): Asset {
     criteria_results: [],
     created_at: '2026-10-05T00:00:00Z',
     removal_requested_at: null,
+    is_pinned: false,
     fundamentals: null,
     ...overrides,
   };

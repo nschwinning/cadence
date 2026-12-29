@@ -590,6 +590,7 @@ function routeCatalogs({ presetsFail = false }: { presetsFail?: boolean } = {}) 
             {
               id: 1,
               ticker: 'AAPL',
+              removal_requested_at: null,
               name: 'Apple',
               alpaca_symbol: 'AAPL',
               category: 'stock',

@@ -10,7 +10,6 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from tests.backtest_fixtures import add_stock
 from tests.fakes import FakeClients
 from tests.portfolio_backtest_fixtures import simulate_rules
 from tests.rules_portfolio_fixtures import (
@@ -449,13 +448,36 @@ def test_watchlist_stock_failing_another_criterion_is_not_ranked(
     assert "WEAK" not in stocks_by_ticker(run)
 
 
-def test_universe_stock_without_enough_history_is_not_ranked(rules: RulesPortfolios) -> None:  # noqa: F811
-    add_stock(rules.db, "YOUNG", eligible=False)
-    rules.bars.closes["YOUNG"] = rising(20)
+def test_young_universe_stock_is_ranked_only_with_the_option(rules: RulesPortfolios) -> None:  # noqa: F811
+    add_watchlist_stock(rules, "YOUNG", failed="history", membership="universe")
+
+    run = rules.rebalance(rules.build(include_watchlist=True))
+    other_run = rules.rebalance(rules.build())
+
+    assert stocks_by_ticker(run)["YOUNG"]["rank"] == 1
+    assert "YOUNG" not in stocks_by_ticker(other_run)
+
+
+def test_universe_stock_failing_another_criterion_is_not_ranked(rules: RulesPortfolios) -> None:  # noqa: F811
+    add_watchlist_stock(rules, "WEAK", failed="market_cap", membership="universe")
 
     run = rules.rebalance(rules.build(include_watchlist=True))
 
-    assert "YOUNG" not in stocks_by_ticker(run)
+    assert "WEAK" not in stocks_by_ticker(run)
+
+
+def test_young_stock_that_moved_to_the_universe_is_kept(rules: RulesPortfolios) -> None:  # noqa: F811
+    asset = add_watchlist_stock(rules, "NEW", failed="history")
+    session_id = rules.build(include_watchlist=True)
+    rules.rebalance(session_id)
+    assert "NEW" in rules.held(session_id)
+    asset.membership = "universe"
+    rules.db.flush()
+
+    run = rules.rebalance(session_id)
+
+    assert stocks_by_ticker(run)["NEW"]["rank"] == 1
+    assert "NEW" in rules.held(session_id)
 
 
 def test_stock_removed_from_the_watchlist_is_sold(rules: RulesPortfolios) -> None:  # noqa: F811

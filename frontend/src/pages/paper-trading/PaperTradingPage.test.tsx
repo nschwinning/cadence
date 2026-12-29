@@ -7,7 +7,7 @@ import type { ReactNode } from 'react';
 import { PaperTradingPage } from './PaperTradingPage';
 import { apiClient } from '../../api/client';
 import { formatAge } from '../../lib/format';
-import type { PaperTradingSession, Portfolio } from '../../types/api';
+import type { PaperTradingSession } from '../../types/api';
 
 vi.mock('../../api/client', () => ({
   apiClient: { get: vi.fn(), post: vi.fn() },
@@ -57,29 +57,11 @@ const session: PaperTradingSession = {
   current_value: 101500,
   realised_pnl: 1500,
   unrealised_pnl: 300,
+  holdings: ['AAPL', 'MSFT', 'NVDA'],
 };
 
-const portfolio: Portfolio = {
-  id: 'p1',
-  name: 'Aggressive Jolly Wozniak',
-  description: null,
-  stocks: ['AAPL', 'MSFT', 'NVDA'],
-  max_allocation_pct: 0.25,
-  source: 'ai_generated',
-  risk_profile: 'balanced',
-  source_run_id: null,
-  created_at: '2026-09-10T00:00:00Z',
-  archived_at: null,
-};
-
-/** Route a mocked GET by URL: portfolios list vs. the sessions list (default). */
 function routeGet(sessions: PaperTradingSession[]) {
-  return (url: string) => {
-    if (url.endsWith('/api/v1/portfolios')) {
-      return Promise.resolve({ data: { items: [portfolio], total: 1 } });
-    }
-    return Promise.resolve({ data: { items: sessions, total: sessions.length } });
-  };
+  return () => Promise.resolve({ data: { items: sessions, total: sessions.length } });
 }
 
 function renderWithClient(ui: ReactNode) {
@@ -123,7 +105,7 @@ describe('PaperTradingPage', () => {
     expect(await screen.findByText(label)).toBeInTheDocument();
   });
 
-  it('folds the holdings count into the row', async () => {
+  it('counts the open positions of a portfolio', async () => {
     mockedGet.mockImplementation(routeGet([session]));
 
     renderWithClient(<PaperTradingPage />);
@@ -132,7 +114,6 @@ describe('PaperTradingPage', () => {
       name: 'Aggressive Jolly Wozniak',
     });
     const row = link.closest('tr') as HTMLElement;
-    // Holdings count comes from the portfolio.
     expect(within(row).getByText('3')).toBeInTheDocument();
   });
 

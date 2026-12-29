@@ -275,6 +275,10 @@ services:
       # watchlist once a week if a target size is set, and sell removed stocks. The other
       # runs only retry sales that were not possible before.
       WATCHLIST_UPDATE_SCHEDULE: ${WATCHLIST_UPDATE_SCHEDULE:-30 10-15 * * 1-5}
+      # Cron expression; default hourly from 10:15 to 15:15 on weekdays — update the
+      # universe once a month if a target is set, and sell removed stocks. The other runs
+      # only retry sales that were not possible before, and a failed update on the next day.
+      UNIVERSE_UPDATE_SCHEDULE: ${UNIVERSE_UPDATE_SCHEDULE:-15 10-15 * * 1-5}
       # Must match the backend's REBALANCE_CRON_TOKEN.
       REBALANCE_CRON_TOKEN: ${REBALANCE_CRON_TOKEN:-}
     depends_on:

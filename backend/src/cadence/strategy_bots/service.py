@@ -347,6 +347,7 @@ def _resolve_equity_asset(session: Session, ticker: str) -> Asset:
     if (
         asset is None
         or not asset.is_eligible
+        or asset.removal_requested_at is not None
         or asset.category != AssetCategory.STOCK.value
     ):
         raise IneligibleAssetError(
@@ -356,14 +357,16 @@ def _resolve_equity_asset(session: Session, ticker: str) -> Asset:
 
 
 def resolve_universe_equities(session: Session) -> list[Asset]:
-    """Every currently eligible universe equity (the whole-universe traded set)."""
+    """Every eligible universe equity that is not being removed (the whole-universe traded set)."""
     assets = assets_service.list_assets(
         session,
         membership=AssetMembership.UNIVERSE,
         categories=[AssetCategory.STOCK.value],
         limit=None,
     )
-    return [asset for asset in assets if asset.is_eligible]
+    return [
+        asset for asset in assets if asset.is_eligible and asset.removal_requested_at is None
+    ]
 
 
 def create_bot_session(

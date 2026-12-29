@@ -1,7 +1,11 @@
 import { Link, useLocation, useParams } from 'react-router-dom';
 import axios from 'axios';
-import { useAssetDetail } from '../../api/assets';
+import { useAssetDetail, useSetAssetPinned } from '../../api/assets';
+import { describeRequestError } from '../../api/errors';
 import { useAssetIndicators } from '../../api/technicalIndicators';
+import { RequireRole } from '../../auth/RequireRole';
+import { BeingRemovedBadge, PinnedBadge } from '../../components/AssetMarks';
+import { BUTTON_CLASS } from '../../components/Card';
 import { CategoryBadge } from '../../components/CategoryBadge';
 import { SectorBadge } from '../../components/SectorBadge';
 import { FundamentalsPanel } from '../../components/FundamentalsPanel';
@@ -203,6 +207,39 @@ function TechnicalSection({ ticker }: { ticker: string }) {
   );
 }
 
+/** Pins a universe stock, so that the monthly update keeps it, or unpins it. */
+function PinControl({
+  assetId,
+  isPinned,
+}: {
+  readonly assetId: number;
+  readonly isPinned: boolean;
+}) {
+  const pin = useSetAssetPinned();
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm">
+      <button
+        type="button"
+        className={BUTTON_CLASS}
+        disabled={pin.isPending}
+        onClick={() => pin.mutate({ id: assetId, isPinned: !isPinned })}
+      >
+        {isPinned ? 'Unpin' : 'Pin'}
+      </button>
+      <span className="text-slate-500">
+        {isPinned
+          ? 'The monthly update keeps this stock.'
+          : 'The monthly update can remove this stock.'}
+      </span>
+      {pin.isError && (
+        <p role="alert" className="w-full text-red-700">
+          Could not change the pin. {describeRequestError(pin.error).message}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function DetailView({
   detail,
   from,
@@ -225,6 +262,8 @@ function DetailView({
           </h1>
           <CategoryBadge category={detail.category} />
           <SectorBadge sector={detail.sector} />
+          {detail.is_pinned && <PinnedBadge />}
+          {detail.removal_requested_at !== null && <BeingRemovedBadge />}
         </div>
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-500">
           <span className="font-semibold text-slate-700">{detail.ticker}</span>
@@ -237,6 +276,13 @@ function DetailView({
           <span aria-hidden="true">·</span>
           <span>{detail.currency}</span>
         </p>
+        {detail.category === 'stock' &&
+          detail.membership === 'universe' &&
+          detail.removal_requested_at === null && (
+            <RequireRole role="admin">
+              <PinControl assetId={detail.id} isPinned={detail.is_pinned} />
+            </RequireRole>
+          )}
       </header>
 
       {/* Price + change */}

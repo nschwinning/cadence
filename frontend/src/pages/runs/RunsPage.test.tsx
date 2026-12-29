@@ -6,7 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { RunsPage } from './RunsPage';
 import { apiClient } from '../../api/client';
-import type { AIPortfolioEvent, WatchlistUpdate } from '../../types/api';
+import type { AIPortfolioEvent, UniverseUpdate, WatchlistUpdate } from '../../types/api';
 
 vi.mock('../../api/client', () => ({
   apiClient: { get: vi.fn(), post: vi.fn() },
@@ -52,18 +52,40 @@ function makeUpdate(overrides: Partial<WatchlistUpdate> = {}): WatchlistUpdate {
   };
 }
 
+function makeUniverseUpdate(overrides: Partial<UniverseUpdate> = {}): UniverseUpdate {
+  return {
+    id: 8,
+    started_at: '2026-09-17T14:10:00Z',
+    finished_at: '2026-09-17T14:10:03Z',
+    status: 'succeeded',
+    target_stocks: 130,
+    added: [
+      { ticker: 'LIN', name: 'Linde', reason: 'Fills the sector.' },
+      { ticker: 'SHW', name: 'Sherwin-Williams', reason: 'Fills the sector.' },
+    ],
+    removed: [{ ticker: 'AES', name: 'AES Corp', reason: 'Not in the S&P 500.' }],
+    moved: [{ ticker: 'HOOD', name: 'Robinhood', reason: 'Joined the S&P 500.' }],
+    error: null,
+    ...overrides,
+  };
+}
+
 const RUNS_URL = '/api/v1/ai-portfolio/runs';
 const UPDATES_URL = '/api/v1/watchlist/updates';
+const UNIVERSE_URL = '/api/v1/universe/updates';
 
 function routeGet({
   runs = [],
   updates = [],
+  universeUpdates = [],
 }: {
   runs?: AIPortfolioEvent[];
   updates?: WatchlistUpdate[];
+  universeUpdates?: UniverseUpdate[];
 }) {
   mockedGet.mockImplementation((url: string) => {
-    const items = url === UPDATES_URL ? updates : runs;
+    const items =
+      url === UPDATES_URL ? updates : url === UNIVERSE_URL ? universeUpdates : runs;
     return Promise.resolve({ data: { items, total: items.length } });
   });
 }
@@ -216,7 +238,70 @@ describe('RunsPage', () => {
     expect(await screen.findByText('The watchlist has not been updated yet.')).toBeInTheDocument();
   });
 
-  it.each([RUNS_URL, UPDATES_URL])('shows an error when %s fails', async (failingUrl) => {
+  it('lists universe updates with the other entries, newest first', async () => {
+    routeGet({
+      runs: [makeRun({ id: 'middle', created_at: '2026-09-16T00:00:00Z' })],
+      updates: [makeUpdate()],
+      universeUpdates: [makeUniverseUpdate()],
+    });
+
+    renderPage(<RunsPage />);
+    await screen.findByText('3 total');
+
+    const targets = screen
+      .getAllByRole('link')
+      .map((link) => link.getAttribute('href'))
+      .filter((href) => href?.startsWith('/runs/'));
+    expect(targets).toEqual(['/runs/universe/8', '/runs/middle', '/runs/watchlist/5']);
+  });
+
+  it('shows the values of a universe update', async () => {
+    routeGet({ universeUpdates: [makeUniverseUpdate()] });
+
+    renderPage(<RunsPage />);
+
+    const link = await screen.findByRole('link', { name: time('2026-09-17T14:10:00Z') });
+    const cells = within(link.closest('tr') as HTMLElement).getAllByRole('cell');
+    expect(cells.map((cell) => cell.textContent)).toEqual([
+      time('2026-09-17T14:10:00Z'),
+      'Universe update',
+      'succeeded',
+      '2 added, 1 removed, 1 moved',
+      '—',
+      '3000 ms',
+      '—',
+    ]);
+  });
+
+  it('shows only universe updates with the universe filter', async () => {
+    routeGet({
+      runs: [makeRun()],
+      updates: [makeUpdate()],
+      universeUpdates: [makeUniverseUpdate()],
+    });
+
+    renderPage(<RunsPage />);
+    await screen.findByText('3 total');
+    mockedGet.mockClear();
+    await userEvent.click(screen.getByRole('button', { name: 'Universe' }));
+
+    expect(await screen.findByText('1 total')).toBeInTheDocument();
+    expect(screen.getByText('Universe update')).toBeInTheDocument();
+    expect(screen.queryByText('Watchlist update')).not.toBeInTheDocument();
+    expect(requestedUrls()).not.toContain(RUNS_URL);
+    expect(requestedUrls()).not.toContain(UPDATES_URL);
+  });
+
+  it('says when the universe has not been updated yet', async () => {
+    routeGet({ runs: [makeRun()] });
+
+    renderPage(<RunsPage />);
+    await userEvent.click(screen.getByRole('button', { name: 'Universe' }));
+
+    expect(await screen.findByText('The universe has not been updated yet.')).toBeInTheDocument();
+  });
+
+  it.each([RUNS_URL, UPDATES_URL, UNIVERSE_URL])('shows an error when %s fails', async (failingUrl) => {
     mockedGet.mockImplementation((url: string) =>
       url === failingUrl
         ? Promise.reject(new Error('boom'))

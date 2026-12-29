@@ -33,7 +33,11 @@ from cadence.broker.base import Broker
 from cadence.broker.symbols import symbol_key
 from cadence.credentials.context import run_keys
 from cadence.credentials.service import PLATFORM, key_set
-from cadence.platform_settings.service import get_recommender_model, get_watchlist_target
+from cadence.platform_settings.service import (
+    get_recommender_model,
+    get_universe_target,
+    get_watchlist_target,
+)
 from cadence.recommendations.agent import RecommenderAgent
 from cadence.recommendations.constants import (
     CANDIDATE_OVERFETCH_FACTOR,
@@ -45,6 +49,8 @@ from cadence.recommendations.watchlist_review import (
     WatchlistReview,
     WatchlistReviewRequest,
 )
+from cadence.universe.models import UniverseUpdate
+from cadence.universe.service import latest_index_symbols
 from cadence.watchlist.constants import (
     READD_BLOCK,
     REPLACEMENT_LIMIT_PERCENT,
@@ -211,14 +217,20 @@ def _rated_assets(
 
 def _excluded_tickers(session: Session, now: datetime) -> list[str]:
     tracked = {asset.ticker for asset in list_assets(session, membership=None)}
-    return sorted(tracked | _recently_removed(session, now))
+    excluded = tracked | _recently_removed(session, WatchlistUpdate, now)
+    if get_universe_target(session) is not None:
+        excluded |= _recently_removed(session, UniverseUpdate, now)
+        excluded.update(latest_index_symbols(session))
+    return sorted(excluded)
 
 
-def _recently_removed(session: Session, now: datetime) -> set[str]:
-    updates = session.scalars(
-        select(WatchlistUpdate).where(WatchlistUpdate.started_at > now - READD_BLOCK)
+def _recently_removed(
+    session: Session, updates: type[WatchlistUpdate | UniverseUpdate], now: datetime
+) -> set[str]:
+    removed = session.scalars(
+        select(updates.removed).where(updates.started_at > now - READD_BLOCK)
     )
-    return {stock["ticker"] for update in updates for stock in update.removed}
+    return {stock["ticker"] for stocks in removed for stock in stocks}
 
 
 def _add_candidates(

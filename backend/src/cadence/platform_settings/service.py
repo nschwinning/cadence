@@ -3,6 +3,9 @@
 The **watchlist target** is the size of the watchlist as a percentage of the universe;
 without a stored value the watchlist is not updated automatically.
 
+The **universe target** is the number of universe stocks; without a stored value the
+universe is not updated automatically.
+
 The **recommender model** is the model every platform AI feature without a
 caller-chosen model runs on. The effective value is the stored setting when present
 (and still a catalog member), otherwise the environment's ``RECOMMENDER_MODEL``. It is
@@ -33,6 +36,7 @@ class SettingKey(StrEnum):
 
     RECOMMENDER_MODEL = "recommender_model"
     WATCHLIST_TARGET_PERCENT = "watchlist_target_percent"
+    UNIVERSE_TARGET_STOCKS = "universe_target_stocks"
 
 
 class SettingSource(StrEnum):
@@ -106,6 +110,18 @@ def set_recommender_model(
     return ResolvedModel(resolved.value, SettingSource.SETTING)
 
 
+def _store_or_clear(
+    db: Session, key: SettingKey, value: int | None, *, updated_by: uuid.UUID | None
+) -> None:
+    if value is not None:
+        _store(db, key, str(value), updated_by=updated_by)
+        return
+    row = db.get(AppSetting, key.value)
+    if row is not None:
+        db.delete(row)
+        db.commit()
+
+
 def _store(db: Session, key: SettingKey, value: str, *, updated_by: uuid.UUID | None) -> None:
     row = db.get(AppSetting, key.value)
     if row is None:
@@ -136,12 +152,23 @@ def set_watchlist_target(
     db: Session, percent: int | None, *, updated_by: uuid.UUID | None
 ) -> None:
     """Store the target, or turn automatic updates off with ``None``."""
-    if percent is not None:
-        _store(
-            db, SettingKey.WATCHLIST_TARGET_PERCENT, str(percent), updated_by=updated_by
-        )
-        return
-    row = db.get(AppSetting, SettingKey.WATCHLIST_TARGET_PERCENT.value)
-    if row is not None:
-        db.delete(row)
-        db.commit()
+    _store_or_clear(db, SettingKey.WATCHLIST_TARGET_PERCENT, percent, updated_by=updated_by)
+
+
+@dataclass(frozen=True)
+class UniverseTarget:
+    """The target number of universe stocks, and the administrator who set it."""
+
+    stocks: int
+    set_by: uuid.UUID | None
+
+
+def get_universe_target(db: Session) -> UniverseTarget | None:
+    """The stored target, or ``None`` while automatic updates are off."""
+    row = db.get(AppSetting, SettingKey.UNIVERSE_TARGET_STOCKS.value)
+    return None if row is None else UniverseTarget(int(row.value), row.updated_by)
+
+
+def set_universe_target(db: Session, stocks: int | None, *, updated_by: uuid.UUID | None) -> None:
+    """Store the target, or turn automatic updates off with ``None``."""
+    _store_or_clear(db, SettingKey.UNIVERSE_TARGET_STOCKS, stocks, updated_by=updated_by)

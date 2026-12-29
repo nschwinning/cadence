@@ -26,9 +26,11 @@ from cadence.assets.category import (
     AssetMembership,
 )
 from cadence.assets.errors import (
+    AssetBeingRemovedError,
     AssetNotFoundError,
     DuplicateAssetError,
     MarketDataUnavailableError,
+    PinNotAllowedError,
     UnknownTickerError,
     UnsupportedCategoryError,
     UntradeableTickerError,
@@ -617,8 +619,31 @@ def count_assets(
 
 
 def list_tickers_being_removed(session: Session) -> list[str]:
-    """Return the tickers of watchlist stocks that are sold and then deleted."""
+    """Return the tickers of stocks that are sold and then deleted."""
     return list(session.scalars(select(Asset.ticker).where(Asset.removal_requested_at.is_not(None))))
+
+
+def set_pinned(session: Session, asset_id: int, is_pinned: bool) -> Asset:
+    """Pin a universe stock so that no universe update removes it, or unpin it.
+
+    Raises:
+        AssetNotFoundError: if there is no such asset.
+        PinNotAllowedError: if it is not a universe stock.
+        AssetBeingRemovedError: if it is already being removed.
+    """
+    asset = session.get(Asset, asset_id)
+    if asset is None:
+        raise AssetNotFoundError(f"Asset {asset_id} not found")
+    if (
+        asset.membership != AssetMembership.UNIVERSE.value
+        or asset.category != AssetCategory.STOCK.value
+    ):
+        raise PinNotAllowedError("Only stocks of the universe can be pinned.")
+    if asset.removal_requested_at is not None:
+        raise AssetBeingRemovedError(f"{asset.ticker} is already being removed.")
+    asset.is_pinned = is_pinned
+    session.commit()
+    return asset
 
 
 def delete_asset(session: Session, asset_id: int) -> bool:

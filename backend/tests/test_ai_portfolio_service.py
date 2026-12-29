@@ -77,6 +77,7 @@ from cadence.paper_trading.models import (
     SessionValueSnapshot,
     StopLossQuarantine,
 )
+from cadence.platform_settings.service import set_universe_target
 from cadence.portfolios import service as portfolios_service
 from cadence.technical_indicators.models import TechnicalIndicator
 
@@ -906,6 +907,40 @@ def test_opening_rebalance_discovers_and_adds_new_asset(db_session: Session) -> 
     build_event = service.get_event(db_session, event.id)
     portfolio = portfolios_service.get_portfolio(db_session, build_event.portfolio_id)
     assert set(portfolio.stocks) == {"AAPL", "MSFT", "NVDA"}
+
+
+def test_new_stock_is_neither_added_nor_bought_while_the_universe_has_a_target(
+    db_session: Session,
+) -> None:
+    provider = _seed_universe(db_session, "AAPL", "MSFT")
+    set_universe_target(db_session, 130, updated_by=None)
+    agent = FakeAIPortfolioAgent(build_result=_build_result("AAPL", "MSFT", "NVDA"))
+    event = service.create_build_event(db_session, _params())
+    broker = _RecordingBroker()
+
+    opening = _run_build_and_opening_rebalance(db_session, event.id, agent, broker, provider)
+
+    assert opening.status == EventStatus.SUCCEEDED.value
+    assert set(broker.buy_classes) == {"AAPL", "MSFT"}
+    assert {a.ticker for a in assets_service.list_assets(db_session)} == {"AAPL", "MSFT"}
+
+
+def test_new_crypto_is_added_and_bought_while_the_universe_has_a_target(
+    db_session: Session,
+) -> None:
+    provider = _seed_universe(db_session, "AAPL", "MSFT")
+    set_universe_target(db_session, 130, updated_by=None)
+    agent = FakeAIPortfolioAgent(build_result=_build_result("AAPL", "ETH-USD"))
+    event = service.create_build_event(db_session, _params())
+    broker = _RecordingBroker()
+    service.run_build_event(db_session, event.id, agent, broker, provider)
+    session_id = service.get_event(db_session, event.id).session_id
+    opening = service.create_rebalance_event(db_session, session_id)
+
+    service.run_rebalance_event(db_session, opening.id, agent, broker, _crypto_provider())
+
+    assert "ETH-USD" in {a.ticker for a in assets_service.list_assets(db_session)}
+    assert AssetClass.CRYPTO in broker.buy_classes.values()
 
 
 def _seed_mixed_universe(db_session: Session) -> None:

@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from tests.fakes import FakeBroker, FakeMarketDataProvider
 
 from cadence.assets import service as assets_service
+from cadence.assets.category import AssetMembership
 from cadence.assets.market_data import AssetInfo, HistoryBar
 from cadence.broker.models import AssetClass, OrderSide
 from cadence.dashboard import service
@@ -177,3 +178,18 @@ def test_metrics_endpoint_reflects_seeded_data(
     assert body["paper_trading"] == {"active_sessions": 1, "recent_trades": 2}
     # Breakdowns are ordered by descending count, then key.
     assert body["assets"]["by_category"][0] == {"key": "stock", "count": 3}
+
+
+def test_metrics_leave_out_watchlist_assets(db_session: Session) -> None:
+    _seed_universe(db_session)
+    before = service.get_dashboard_metrics(db_session).assets
+    assets_service.add_asset(
+        db_session,
+        "WATCH",
+        _provider(sector_key="energy"),
+        _broker(),
+        membership=AssetMembership.WATCHLIST,
+    )
+
+    assert service.get_dashboard_metrics(db_session).assets == before
+    assert service.get_universe_composition(db_session).total == 4

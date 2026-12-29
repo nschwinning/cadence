@@ -30,6 +30,7 @@ function asset(id: number, ticker: string, name: string): Asset {
     is_eligible: true,
     criteria_results: [],
     created_at: '2026-01-01T00:00:00Z',
+    is_pinned: false,
     removal_requested_at: null,
     fundamentals: null,
   };
@@ -119,6 +120,28 @@ describe('AssetPicker', () => {
     await user.type(box, 'M');
     await user.click(await screen.findByRole('button', { name: /MSFT/ }));
     expect(screen.getByTestId('selected')).toHaveTextContent('AAPL,MSFT');
+  });
+
+  it('does not offer a stock that is being removed from the universe', async () => {
+    const user = userEvent.setup();
+    mockedGet.mockResolvedValue({
+      data: {
+        items: [
+          asset(1, 'AAPL', 'Apple'),
+          { ...asset(2, 'AAL', 'American Airlines'), removal_requested_at: '2026-12-01T15:15:00Z' },
+        ],
+        total: 2,
+      },
+    });
+    renderPicker();
+
+    await user.type(
+      screen.getByRole('combobox', { name: 'Search universe equities' }),
+      'AA',
+    );
+
+    expect(await screen.findByRole('button', { name: /AAPL/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /AAL\b/ })).not.toBeInTheDocument();
   });
 
   it('selects the whole universe and hides the individual picker', async () => {

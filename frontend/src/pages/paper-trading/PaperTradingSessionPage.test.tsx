@@ -66,6 +66,7 @@ const session: PaperTradingSession = {
   current_value: 100500,
   realised_pnl: 500,
   unrealised_pnl: 0,
+  holdings: [],
 };
 
 function makeEvent(
@@ -667,12 +668,16 @@ describe('PaperTradingSessionPage', () => {
       if (url.endsWith('/sessions/s1/events')) {
         return Promise.resolve({ data: { items: [makeEvent(status)], total: 1 } });
       }
+      if (url.endsWith('/paper-trading/sessions')) {
+        const current = { ...session, holdings: hasEnded ? ['NVDA'] : [] };
+        return Promise.resolve({ data: { items: [current], total: 1 } });
+      }
       if (url.endsWith('/portfolios/p1')) {
         const portfolio: Portfolio = {
           id: 'p1',
           name: 'Aggressive Jolly Wozniak',
           description: null,
-          stocks: hasEnded ? ['NVDA'] : [],
+          stocks: [],
           max_allocation_pct: 0.25,
           source: 'ai_generated',
           risk_profile: 'balanced',
@@ -1267,7 +1272,10 @@ describe('PaperTradingSessionPage', () => {
     expect(badges).toHaveLength(2);
   });
 
-  it('labels the sale and the run of a removed watchlist stock', async () => {
+  it.each([
+    { cause: 'watchlist_removal', label: 'Watchlist removal' },
+    { cause: 'universe_removal', label: 'Universe removal' },
+  ])('labels the sale and the run of a stock with the cause $cause', async ({ cause, label }) => {
     const removalTrade: PaperTrade = {
       id: 'trade-wl',
       session_id: 's1',
@@ -1277,7 +1285,7 @@ describe('PaperTradingSessionPage', () => {
       quantity: 10,
       price: 100,
       notional: 1000,
-      signal_type: 'watchlist_removal',
+      signal_type: cause,
       executed_at: '2026-09-12T09:30:00Z',
       order_id: 'ord-wl',
       order_status: 'filled',
@@ -1288,14 +1296,14 @@ describe('PaperTradingSessionPage', () => {
       ...removalTrade,
       id: 'trade-wl-2',
       ticker: 'MSFT',
-      signal_type: 'watchlist_removal_reconciled',
+      signal_type: `${cause}_reconciled`,
     };
     const removalRun = {
       id: 'run-wl',
       session_id: 's1',
       ai_portfolio_event_id: null,
       run_at: '2026-09-12T09:30:00Z',
-      run_trigger: 'watchlist_removal',
+      run_trigger: cause,
       status: 'completed',
       signals_scanned: 1,
       signals_actionable: 1,
@@ -1328,8 +1336,8 @@ describe('PaperTradingSessionPage', () => {
     renderPage(<PaperTradingSessionPage />);
     await screen.findByRole('heading', { name: 'Aggressive Jolly Wozniak' });
 
-    expect(await screen.findAllByText('Watchlist removal')).toHaveLength(3);
-    expect(screen.queryByText(/watchlist_removal/)).not.toBeInTheDocument();
+    expect(await screen.findAllByText(label)).toHaveLength(3);
+    expect(screen.queryByText(new RegExp(cause))).not.toBeInTheDocument();
   });
 
   it('links AI-driven runs to their detail page and leaves non-AI runs plain', async () => {
@@ -1681,7 +1689,8 @@ describe('PaperTradingSessionPage', () => {
         return Promise.resolve({ data: portfolio });
       }
       if (url.endsWith('/paper-trading/sessions')) {
-        return Promise.resolve({ data: { items: [session], total: 1 } });
+        const holding = { ...session, holdings: ['AAPL', 'NVDA'] };
+        return Promise.resolve({ data: { items: [holding], total: 1 } });
       }
       if (url.endsWith('/kpis')) {
         return Promise.resolve({ data: KPIS });
@@ -1710,6 +1719,9 @@ describe('PaperTradingSessionPage', () => {
       'href',
       '/assets/NVDA',
     );
+    // MSFT was sold after the last rebalance.
+    expect(screen.queryByRole('link', { name: 'MSFT' })).not.toBeInTheDocument();
+    expect(screen.getByText('Holdings', { selector: 'dt' }).nextSibling).toHaveTextContent('2');
   });
 
   it('omits the portfolio-definition block when no portfolio resolves', async () => {

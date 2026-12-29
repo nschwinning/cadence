@@ -19,6 +19,7 @@ import { StrategiesPage } from './pages/bots/StrategiesPage';
 import { StrategyDetailPage } from './pages/bots/StrategyDetailPage';
 import { RunsPage } from './pages/runs/RunsPage';
 import { RunDetailPage } from './pages/runs/RunDetailPage';
+import { UniverseUpdatePage } from './pages/runs/UniverseUpdatePage';
 import { WatchlistUpdatePage } from './pages/runs/WatchlistUpdatePage';
 import { TechnicalIndicatorsPage } from './pages/technical-indicators/TechnicalIndicatorsPage';
 import { SystemStatusPage } from './pages/system/SystemStatusPage';
@@ -75,6 +76,7 @@ export function App() {
         <Route path="runs" element={<RunsPage />} />
         <Route path="runs/:id" element={<RunDetailPage />} />
         <Route path="runs/watchlist/:updateId" element={<WatchlistUpdatePage />} />
+        <Route path="runs/universe/:updateId" element={<UniverseUpdatePage />} />
         <Route
           path="technical-indicators"
           element={<TechnicalIndicatorsPage />}

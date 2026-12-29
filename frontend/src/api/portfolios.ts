@@ -1,47 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from './client';
-import type {
-  Portfolio,
-  PortfolioCreate,
-  PortfolioListResponse,
-} from '../types/api';
-
-/** Parameters that identify a portfolios list query. */
-export interface PortfoliosListParams {
-  includeLegacy: boolean;
-  includeArchived?: boolean;
-  limit: number;
-}
-
-/** Default portfolios list parameters (matches the backend defaults). */
-export const DEFAULT_PORTFOLIOS_PARAMS: PortfoliosListParams = {
-  includeLegacy: true,
-  limit: 50,
-};
+import type { Portfolio, PortfolioCreate } from '../types/api';
 
 /** Typed query keys for portfolio queries. */
 export const portfolioKeys = {
   all: ['portfolios'] as const,
-  list: (params: PortfoliosListParams) =>
-    ['portfolios', 'list', params] as const,
   detail: (id: string) => ['portfolios', 'detail', id] as const,
 };
-
-/** Fetch stored portfolios (newest first) plus the matching total. */
-export async function listPortfolios(
-  params: PortfoliosListParams = DEFAULT_PORTFOLIOS_PARAMS,
-): Promise<PortfolioListResponse> {
-  const query: Record<string, string | number | boolean> = {
-    include_legacy: params.includeLegacy,
-    limit: params.limit,
-  };
-  if (params.includeArchived) query.include_archived = true;
-  const { data } = await apiClient.get<PortfolioListResponse>(
-    '/api/v1/portfolios',
-    { params: query },
-  );
-  return data;
-}
 
 /** Archive a portfolio. Rejects with the axios error (404/409). */
 export async function archivePortfolio(id: string): Promise<Portfolio> {
@@ -81,16 +46,6 @@ export async function createPortfolio(
 ): Promise<Portfolio> {
   const { data } = await apiClient.post<Portfolio>('/api/v1/portfolios', body);
   return data;
-}
-
-/** React Query hook listing stored portfolios. */
-export function usePortfolios(
-  params: PortfoliosListParams = DEFAULT_PORTFOLIOS_PARAMS,
-) {
-  return useQuery<PortfolioListResponse>({
-    queryKey: portfolioKeys.list(params),
-    queryFn: () => listPortfolios(params),
-  });
 }
 
 /** React Query hook fetching a single portfolio by id. */

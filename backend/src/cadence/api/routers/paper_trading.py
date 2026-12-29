@@ -171,6 +171,9 @@ def _session_read(
     read.current_value = triple.current_value
     read.realised_pnl = triple.realised_pnl
     read.unrealised_pnl = triple.unrealised_pnl
+    read.holdings = [
+        position.ticker for position in service.list_open_positions(db, row.id)
+    ]
     return read
 
 

@@ -9,6 +9,11 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from cadence.ai_portfolio.background import AIPortfolioJobRunner
+from cadence.ai_portfolio.stock_removal import (
+    FROM_WATCHLIST,
+    delete_unused_stocks,
+    sell_marked_stocks,
+)
 from cadence.assets.fundamentals import FundamentalsProvider
 from cadence.assets.market_data import MarketDataProvider
 from cadence.broker.base import BrokerError
@@ -20,7 +25,6 @@ from cadence.platform_settings.service import get_watchlist_target
 from cadence.recommendations.agent import RecommenderAgent
 from cadence.watchlist.models import WatchlistUpdate
 from cadence.watchlist.notifications import notify_update
-from cadence.watchlist.removal import delete_unused_stocks, sell_marked_stocks
 from cadence.watchlist.service import is_update_due
 from cadence.watchlist.update import UpdateSources, fail_update, run_update, start_update
 
@@ -52,11 +56,11 @@ def run_job(
     if is_update_due(session, now=now):
         update = _update(session, now, resolver, agent, market_data, fundamentals)
     jobs = OwnerJobs(resolver)
-    orders_sent = sell_marked_stocks(session, jobs, job_runner)
+    orders_sent = sell_marked_stocks(session, FROM_WATCHLIST, jobs, job_runner)
     return JobResult(
         update=update,
         orders_sent=orders_sent,
-        deleted=delete_unused_stocks(session, job_runner),
+        deleted=delete_unused_stocks(session, FROM_WATCHLIST, job_runner),
         skipped_owners=jobs.skipped,
     )
 

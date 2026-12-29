@@ -42,6 +42,7 @@ from cadence.savings_plans.constants import PaymentOutcome, SavingsPlanFrequency
 from cadence.savings_plans.errors import InvalidSavingsPlanError
 from cadence.savings_plans.schedule import SavingsPlanTerms, validate_terms
 from cadence.strategy_bots.constants import BotValueResolution, MarketDataFeed
+from cadence.universe.constants import MAX_TARGET_STOCKS, MIN_TARGET_STOCKS
 from cadence.watchlist.constants import (
     MAX_TARGET_PERCENT,
     MIN_TARGET_PERCENT,
@@ -168,16 +169,24 @@ class AssetRead(BaseModel):
     is_eligible: bool
     criteria_results: list[CriterionResult]
     created_at: datetime
-    # Set while the stock is being removed from the watchlist by an update.
+    # Set while an update is removing the stock from the universe or the watchlist.
     removal_requested_at: datetime | None = None
+    # A pinned universe stock is never removed by the monthly update.
+    is_pinned: bool = False
     # Company fundamentals (SEC EDGAR), fetched on creation for every stock asset
     # and refreshed quarterly. ``None`` for assets that have no fundamentals row
     # (e.g. crypto, or a stock not yet reached by a refresh).
     fundamentals: AssetFundamentalsRead | None = None
 
 
-class ChangedWatchlistStockRead(BaseModel):
-    """A stock an update added to or removed from the watchlist, and why."""
+class AssetPinUpdate(BaseModel):
+    """Whether a universe stock is pinned."""
+
+    is_pinned: bool
+
+
+class ChangedStockRead(BaseModel):
+    """A stock an update of the universe or the watchlist changed, and why."""
 
     ticker: str
     name: str
@@ -194,8 +203,8 @@ class WatchlistUpdateRead(BaseModel):
     finished_at: datetime | None
     status: UpdateStatus
     target_size: int
-    added: list[ChangedWatchlistStockRead]
-    removed: list[ChangedWatchlistStockRead]
+    added: list[ChangedStockRead]
+    removed: list[ChangedStockRead]
     error: str | None
 
 
@@ -226,6 +235,84 @@ class WatchlistTargetUpdate(BaseModel):
     """The target size in percent of the universe; ``None`` turns updates off."""
 
     percent: int | None = Field(ge=MIN_TARGET_PERCENT, le=MAX_TARGET_PERCENT)
+
+
+class UniverseUpdateRead(BaseModel):
+    """One automatic update of the universe's stocks."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    started_at: datetime
+    finished_at: datetime | None
+    status: UpdateStatus
+    target_stocks: int
+    added: list[ChangedStockRead]
+    removed: list[ChangedStockRead]
+    moved: list[ChangedStockRead]
+    error: str | None
+
+
+class UniverseUpdateListResponse(BaseModel):
+    """A page of universe updates (newest first) plus the number of all updates."""
+
+    items: list[UniverseUpdateRead]
+    total: int
+
+
+class UniverseStateRead(BaseModel):
+    """The baseline index, the target number of stocks and the last automatic update.
+
+    ``target_stocks`` is ``None`` while automatic updates are off. ``current_stocks``
+    leaves out crypto and stocks that are being removed.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    baseline_index: str
+    target_stocks: int | None
+    current_stocks: int
+    last_update: UniverseUpdateRead | None
+
+
+class UniverseTargetUpdate(BaseModel):
+    """The target number of universe stocks; ``None`` turns updates off."""
+
+    stocks: int | None = Field(ge=MIN_TARGET_STOCKS, le=MAX_TARGET_STOCKS)
+
+
+class UniverseRemovalPreview(ChangedStockRead):
+    """A stock an update would remove, and how many active portfolios hold it."""
+
+    asset_id: int
+    portfolios: int
+
+
+class UniverseSectorPreview(BaseModel):
+    """The stocks of one index sector now and after an update; ``share`` is the goal."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    sector: str
+    share: int
+    current: int
+    planned: int
+
+
+class UniversePreviewRead(BaseModel):
+    """What an update with this target would change now.
+
+    A stock in ``added`` can be replaced by the next largest one of its sector, because its
+    eligibility is only checked by the update.
+    """
+
+    target_stocks: int
+    current_stocks: int
+    planned_stocks: int
+    added: list[ChangedStockRead]
+    removed: list[UniverseRemovalPreview]
+    moved: list[ChangedStockRead]
+    sectors: list[UniverseSectorPreview]
 
 
 class AssetListResponse(BaseModel):
@@ -283,6 +370,10 @@ class AssetDetailRead(BaseModel):
     are also surfaced in that panel.
     """
 
+    id: int
+    membership: str
+    is_pinned: bool
+    removal_requested_at: datetime | None
     ticker: str
     name: str | None
     category: str
@@ -313,7 +404,8 @@ class RecommendationRunCreate(BaseModel):
         ..., ge=1, description="How many new assets to add, upper bound"
     )
     categories: list[str] = Field(
-        ..., min_length=1, description="Asset categories to restrict candidates to"
+        default_factory=list,
+        description="Asset categories to restrict candidates to; at least one is required",
     )
     target: RunTarget = Field(
         default=RunTarget.UNIVERSE,
@@ -587,6 +679,8 @@ class PaperTradingSessionRead(BaseModel):
     current_value: float = 0.0
     realised_pnl: float = 0.0
     unrealised_pnl: float = 0.0
+    # Tickers of the open positions, in ticker order.
+    holdings: list[str] = []
     # The session's savings plan, or null when it has none.
     savings_plan: SavingsPlanRead | None = None
 
@@ -686,6 +780,21 @@ class WatchlistJobRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     update: WatchlistUpdateRead | None
+    orders_sent: int
+    deleted: list[str]
+    skipped_owners: list[SkippedOwnerRead]
+
+
+class UniverseJobRead(BaseModel):
+    """What one run of the scheduled universe job did.
+
+    ``update`` is ``None`` when none was due or the market is closed. ``orders_sent``
+    counts the sell orders of portfolios, ``deleted`` names the stocks now gone.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    update: UniverseUpdateRead | None
     orders_sent: int
     deleted: list[str]
     skipped_owners: list[SkippedOwnerRead]
@@ -2379,7 +2488,8 @@ class BotSymbolRead(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
-    asset_id: int
+    # None once the asset left the universe.
+    asset_id: int | None
     ticker: str
     alpaca_symbol: str
 
@@ -2389,7 +2499,8 @@ class BotPositionRead(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
-    asset_id: int
+    # None once the asset left the universe.
+    asset_id: int | None
     ticker: str
     alpaca_symbol: str
     quantity: float

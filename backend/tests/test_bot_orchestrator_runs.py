@@ -257,6 +257,26 @@ def test_run_stops_and_deploys(db_session: Session) -> None:
     assert agent.calls[0][1] == orchestrator.model
 
 
+def test_stock_being_removed_is_neither_offered_nor_deployed(db_session: Session) -> None:
+    _asset(db_session, "AAPL")
+    _asset(db_session, "MSFT").removal_requested_at = datetime(2026, 3, 2, tzinfo=UTC)
+    db_session.flush()
+    orchestrator = _orchestrator(db_session)
+    agent = FakeOrchestratorAgent(
+        decision=OrchestratorDecision(
+            market_summary="Rotation into breakouts.",
+            stops=[],
+            deploys=[_deploy("donchian_turtle_algo25", ["MSFT"], 2_500)],
+        )
+    )
+
+    run = _execute(db_session, orchestrator, agent)
+
+    assert run.briefing is not None
+    assert [candidate["ticker"] for candidate in run.briefing["candidates"]] == ["AAPL"]
+    assert [action for action in run.applied or [] if action["kind"] == "deploy"] == []
+
+
 def test_run_with_an_over_budget_deploy_is_partial(db_session: Session) -> None:
     _asset(db_session, "AAPL")
     _asset(db_session, "MSFT")

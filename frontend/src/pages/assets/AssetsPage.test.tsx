@@ -6,10 +6,10 @@ import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { AssetsPage } from './AssetsPage';
 import { apiClient } from '../../api/client';
-import type { Asset, AssetPage, DashboardMetrics } from '../../types/api';
+import type { Asset, AssetPage, DashboardMetrics, UniverseState } from '../../types/api';
 
 vi.mock('../../api/client', () => ({
-  apiClient: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
+  apiClient: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }));
 
 const mockedGet = vi.mocked(apiClient.get);
@@ -29,6 +29,19 @@ function page(items: Asset[], total = items.length): { data: AssetPage } {
   return { data: { items, total } };
 }
 
+const UNIVERSE_OFF: UniverseState = {
+  baseline_index: 'S&P 500',
+  target_stocks: null,
+  current_stocks: 1,
+  last_update: null,
+};
+
+function routeAssets(assets: { data: AssetPage }) {
+  mockedGet.mockImplementation((url: string) =>
+    Promise.resolve(url === '/api/v1/universe/update' ? { data: UNIVERSE_OFF } : assets),
+  );
+}
+
 const apple: Asset = {
   id: 1,
   ticker: 'AAPL',
@@ -46,6 +59,7 @@ const apple: Asset = {
   criteria_results: [],
   created_at: '2026-08-01T00:00:00Z',
   removal_requested_at: null,
+  is_pinned: false,
   fundamentals: null,
 };
 
@@ -74,11 +88,11 @@ describe('AssetsPage', () => {
     vi.clearAllMocks();
     window.localStorage.clear();
     vi.stubGlobal('IntersectionObserver', NoopIntersectionObserver);
-    mockedGet.mockResolvedValue(page([apple]));
+    routeAssets(page([apple]));
   });
 
   it('renders an asset row linking to its detail page and a total from the envelope', async () => {
-    mockedGet.mockResolvedValue(page([apple], 7));
+    routeAssets(page([apple], 7));
 
     renderWithClient(<AssetsPage />);
 
@@ -93,7 +107,7 @@ describe('AssetsPage', () => {
   });
 
   it('shows a category badge distinguishing a crypto asset from a stock', async () => {
-    mockedGet.mockResolvedValue(page([apple, bitcoin]));
+    routeAssets(page([apple, bitcoin]));
 
     renderWithClient(<AssetsPage />);
 
@@ -107,6 +121,33 @@ describe('AssetsPage', () => {
     expect(
       within(stockRow as HTMLElement).getByText('Stock'),
     ).toBeInTheDocument();
+  });
+
+  it('marks pinned stocks and stocks being removed', async () => {
+    const pinned = { ...apple, id: 3, ticker: 'ASML', name: 'ASML Holding', is_pinned: true };
+    const leaving = {
+      ...apple,
+      id: 4,
+      ticker: 'AES',
+      name: 'AES Corp',
+      removal_requested_at: '2026-12-28T15:10:00Z',
+    };
+    routeAssets(page([apple, pinned, leaving]));
+
+    renderWithClient(<AssetsPage />);
+
+    const row = (name: string) => screen.getByRole('row', { name: new RegExp(name) });
+    await screen.findByText('ASML Holding');
+    expect(within(row('ASML Holding')).getByText('Pinned')).toBeInTheDocument();
+    expect(within(row('AES Corp')).getByText('Being removed')).toBeInTheDocument();
+    expect(within(row('Apple Inc.')).queryByText(/Pinned|Being removed/)).not.toBeInTheDocument();
+  });
+
+  it('shows the monthly update with its baseline index', async () => {
+    renderWithClient(<AssetsPage />);
+
+    expect(await screen.findByRole('heading', { name: 'Monthly update' })).toBeInTheDocument();
+    expect(await screen.findByText('S&P 500')).toBeInTheDocument();
   });
 
   it('offers only stock and crypto in the category filter', async () => {
@@ -148,7 +189,7 @@ describe('AssetsPage', () => {
         { name: 'history', passed: false, value: 0.5, threshold: 1 },
       ],
     };
-    mockedGet.mockResolvedValue(page([ineligibleStock, ineligibleCrypto]));
+    routeAssets(page([ineligibleStock, ineligibleCrypto]));
 
     renderWithClient(<AssetsPage />);
 
@@ -174,7 +215,7 @@ describe('AssetsPage', () => {
       name: 'ASML Amsterdam',
       alpaca_symbol: null,
     };
-    mockedGet.mockResolvedValue(page([apple, foreign]));
+    routeAssets(page([apple, foreign]));
 
     renderWithClient(<AssetsPage />);
 
@@ -229,6 +270,9 @@ describe('AssetsPage', () => {
     mockedGet.mockImplementation((url: string) => {
       if (url.includes('/dashboard/metrics')) {
         return Promise.resolve({ data: metrics });
+      }
+      if (url === '/api/v1/universe/update') {
+        return Promise.resolve({ data: UNIVERSE_OFF });
       }
       return Promise.resolve(page([apple]));
     });

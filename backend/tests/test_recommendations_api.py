@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 from tests.fakes import (
@@ -215,6 +216,68 @@ def test_universe_run_is_queued_while_a_target_is_set(
     # The universe run is still going; a watchlist run is refused, not answered with it.
     refused = client.post("/api/v1/recommendations", json={**request, "target": "watchlist"})
     assert refused.status_code == 409
+
+
+@pytest.mark.parametrize(
+    "categories", [{"categories": ["stock", "crypto"]}, {"categories": []}, {}]
+)
+def test_universe_run_with_stocks_is_409_while_the_universe_has_a_target(
+    client: TestClient, db_session: Session, categories: dict[str, list[str]]
+) -> None:
+    executor = ManualExecutor()
+    _wire(client, db_session, FakeRecommenderAgent(candidates=[], tool_call_count=0), executor)
+    client.put("/api/v1/universe/target", json={"stocks": 130})
+
+    refused = client.post("/api/v1/recommendations", json={"count": 1, **categories})
+
+    assert refused.status_code == 409
+    assert "monthly update" in refused.json()["detail"]
+    assert client.get("/api/v1/recommendations").json() == []
+
+
+def test_universe_run_for_crypto_is_queued_while_the_universe_has_a_target(
+    client: TestClient, db_session: Session
+) -> None:
+    executor = ManualExecutor()
+    _wire(client, db_session, FakeRecommenderAgent(candidates=[], tool_call_count=0), executor)
+    client.put("/api/v1/universe/target", json={"stocks": 130})
+
+    queued = client.post("/api/v1/recommendations", json={"count": 1, "categories": ["crypto"]})
+
+    assert queued.status_code == 202
+
+
+def test_universe_run_for_stocks_is_queued_after_the_target_is_turned_off(
+    client: TestClient, db_session: Session
+) -> None:
+    executor = ManualExecutor()
+    _wire(client, db_session, FakeRecommenderAgent(candidates=[], tool_call_count=0), executor)
+    client.put("/api/v1/universe/target", json={"stocks": 130})
+    client.put("/api/v1/universe/target", json={"stocks": None})
+
+    queued = client.post("/api/v1/recommendations", json={"count": 1, "categories": ["stock"]})
+
+    assert queued.status_code == 202
+
+
+def test_universe_run_finishes_when_the_universe_gets_a_target_meanwhile(
+    client: TestClient, db_session: Session
+) -> None:
+    agent = FakeRecommenderAgent(
+        candidates=[RecommendationCandidate(ticker="NEW", rationale="x")], tool_call_count=1
+    )
+    executor = ManualExecutor()
+    _wire(client, db_session, agent, executor)
+    run_id = client.post(
+        "/api/v1/recommendations", json={"count": 1, "categories": ["stock"]}
+    ).json()["id"]
+    client.put("/api/v1/universe/target", json={"stocks": 130})
+
+    executor.run_pending()
+
+    run = client.get(f"/api/v1/recommendations/{run_id}").json()
+    assert run["status"] == "completed"
+    assert run["results"][0]["outcome"] == "added"
 
 
 def test_watchlist_run_finishes_when_a_target_is_set_meanwhile(

@@ -43,7 +43,8 @@ _IMPLIED: dict[str, frozenset[str]] = {
 
 #: Mount prefix of the resource routers; rules below use templates without it.
 API_PREFIX = "/api/v1"
-#: Routes that change the shared asset data (universe and watchlist): admin only.
+#: Routes that change or plan changes of the shared asset data (universe and watchlist):
+#: admin only.
 #: An asset recommendation run adds its results to the universe or the watchlist.
 SHARED_ASSET_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
@@ -52,6 +53,9 @@ SHARED_ASSET_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/assets/universe-evaluation/refresh"),
         ("POST", "/recommendations"),
         ("PUT", "/watchlist/target"),
+        ("PUT", "/assets/{asset_id}/pin"),
+        ("PUT", "/universe/target"),
+        ("GET", "/universe/update/preview"),
     }
 )
 ADMIN_PREFIX = "/admin"

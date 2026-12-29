@@ -632,7 +632,7 @@ function PositionsPanel({ sessionId }: { sessionId: string }) {
         <tbody>
           {sorted.map((p) => (
             <tr
-              key={p.asset_id}
+              key={p.ticker}
               className="border-b border-slate-100 hover:bg-slate-50"
             >
               <td className="px-4 py-3 font-semibold">

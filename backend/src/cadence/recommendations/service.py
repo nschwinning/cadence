@@ -13,6 +13,7 @@ the observable result is identical — the ineligible asset is never persisted.
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -37,7 +38,11 @@ from cadence.broker.base import Broker
 from cadence.credentials.context import run_keys
 from cadence.credentials.service import PLATFORM, key_set
 from cadence.dashboard.service import get_universe_composition
-from cadence.platform_settings.service import get_recommender_model, get_watchlist_target
+from cadence.platform_settings.service import (
+    get_recommender_model,
+    get_universe_target,
+    get_watchlist_target,
+)
 from cadence.recommendations.agent import (
     RecommenderAgent,
     default_eligibility_criteria,
@@ -51,19 +56,31 @@ from cadence.recommendations.constants import (
 )
 from cadence.recommendations.errors import (
     RecommendationValidationError,
+    RunBlockedError,
     RunNotFoundError,
-    WatchlistRunBlockedError,
 )
 from cadence.recommendations.models import RecommendationRun
 
 logger = logging.getLogger(__name__)
 
 
-def ensure_run_is_allowed(session: Session, target: RunTarget) -> None:
-    """Raise :class:`WatchlistRunBlockedError` if the weekly update fills the watchlist."""
+def ensure_run_is_allowed(
+    session: Session, target: RunTarget, categories: Collection[str]
+) -> None:
+    """Raise :class:`RunBlockedError` if a scheduled update already fills the target."""
     if target == RunTarget.WATCHLIST and get_watchlist_target(session) is not None:
-        raise WatchlistRunBlockedError(
+        raise RunBlockedError(
             "The weekly update fills the watchlist. Turn it off to discover companies yourself."
+        )
+    includes_stocks = not categories or AssetCategory.STOCK.value in categories
+    if (
+        target == RunTarget.UNIVERSE
+        and includes_stocks
+        and get_universe_target(session) is not None
+    ):
+        raise RunBlockedError(
+            "The monthly update chooses the stocks of the universe. "
+            "Turn it off to get stocks recommended."
         )
 
 

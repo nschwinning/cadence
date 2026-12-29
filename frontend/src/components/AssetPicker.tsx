@@ -52,9 +52,9 @@ export function AssetPicker({
   });
 
   const selectedSet = useMemo(() => new Set(selected), [selected]);
-  // Hide already-selected tickers from the result list.
+  // Hide already-selected tickers and stocks that are leaving the universe.
   const results: Asset[] = (data?.items ?? []).filter(
-    (a) => !selectedSet.has(a.ticker),
+    (a) => !selectedSet.has(a.ticker) && a.removal_requested_at === null,
   );
 
   const add = (ticker: string) => {

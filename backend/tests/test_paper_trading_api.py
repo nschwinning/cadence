@@ -1071,6 +1071,42 @@ def test_list_sessions_returns_live_triple_marked_to_market(
     assert item["realised_pnl"] == pytest.approx(0.0)
 
 
+def test_list_sessions_holdings_leave_out_sold_stocks(
+    client: TestClient, db_session: Session
+) -> None:
+    portfolio = portfolios_service.create_portfolio(
+        db_session, name="AI", stocks=["AAPL", "MSFT"]
+    )
+    sess = service.create_session(
+        db_session,
+        portfolio_id=portfolio.id,
+        strategy_key="ai_buy_hold",
+        allocated_capital=100_000.0,
+        rebalance_prompt_version=1,
+        crypto_rebalance_prompt_version=1,
+        benchmark=Benchmark.SP500,
+    )
+    for ticker, side in (
+        ("MSFT", OrderSide.BUY),
+        ("AAPL", OrderSide.BUY),
+        ("MSFT", OrderSide.SELL),
+    ):
+        service.apply_fill_to_ledger(
+            db_session,
+            session_id=sess.id,
+            ticker=ticker,
+            side=side,
+            shares=10,
+            price=100.0,
+        )
+
+    app.dependency_overrides[get_broker] = lambda: _QuoteBroker({"AAPL": 100.0})
+    resp = client.get("/api/v1/paper-trading/sessions")
+
+    item = next(i for i in resp.json()["items"] if i["id"] == str(sess.id))
+    assert item["holdings"] == ["AAPL"]
+
+
 def test_list_sessions_empty_session_all_cash_zero_unrealised(
     client: TestClient, db_session: Session
 ) -> None:

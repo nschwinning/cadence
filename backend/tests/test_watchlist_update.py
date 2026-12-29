@@ -13,9 +13,10 @@ from tests.watchlist_fixtures import ListedStocks, Listing
 from cadence.assets import service as assets_service
 from cadence.assets.category import AssetMembership
 from cadence.broker.base import ConnectionError
-from cadence.platform_settings.service import set_watchlist_target
+from cadence.platform_settings.service import set_universe_target, set_watchlist_target
 from cadence.recommendations.errors import RecommendationAgentError
 from cadence.recommendations.watchlist_review import StockWithReason, WatchlistReview
+from cadence.universe.models import UniverseUpdate
 from cadence.watchlist.constants import UpdateStatus
 from cadence.watchlist.models import ChangedStock, WatchlistUpdate
 from cadence.watchlist.service import list_stocks
@@ -247,6 +248,65 @@ def test_stocks_removed_in_the_last_90_days_are_not_added(db_session: Session) -
     assert "LATELY-A" in agent.review_requests[0].excluded_tickers
     assert "LONGAGO" not in agent.review_requests[0].excluded_tickers
     assert _tickers(record.added) == ["LONGAGO"]
+
+
+def _universe_update(
+    session: Session,
+    *,
+    days_ago: int,
+    status: UpdateStatus = UpdateStatus.SUCCEEDED,
+    index: Sequence[str] = (),
+    removed: Sequence[str] = (),
+) -> None:
+    session.add(
+        UniverseUpdate(
+            started_at=NOW - timedelta(days=days_ago),
+            status=status.value,
+            target_stocks=130,
+            index_symbols=list(index),
+            removed=[ChangedStock(ticker=ticker, name=ticker, reason="") for ticker in removed],
+        )
+    )
+    session.flush()
+
+
+def test_stocks_in_the_index_at_the_last_successful_universe_update_are_not_added(
+    db_session: Session,
+) -> None:
+    set_universe_target(db_session, 130, updated_by=None)
+    _universe_update(db_session, days_ago=35, index=["FORMER", "BIG.B"])
+    _universe_update(db_session, days_ago=5, index=["BIG.B"])
+    _universe_update(db_session, days_ago=1, status=UpdateStatus.FAILED)
+
+    record, agent = _update(
+        db_session, target=3, watchlist=W[:1], candidates=["BIG-B", "FORMER"]
+    )
+
+    assert "BIG.B" in agent.review_requests[0].excluded_tickers
+    assert _tickers(record.added) == ["FORMER"]
+
+
+def test_stocks_removed_from_the_universe_in_the_last_90_days_are_not_added(
+    db_session: Session,
+) -> None:
+    set_universe_target(db_session, 130, updated_by=None)
+    _universe_update(db_session, days_ago=91, removed=["LONGAGO"])
+    _universe_update(db_session, days_ago=30, removed=["LATELY"])
+
+    record, agent = _update(
+        db_session, target=3, watchlist=W[:1], candidates=["LATELY", "LONGAGO"]
+    )
+
+    assert "LATELY" in agent.review_requests[0].excluded_tickers
+    assert _tickers(record.added) == ["LONGAGO"]
+
+
+def test_universe_updates_do_not_matter_without_a_universe_target(db_session: Session) -> None:
+    _universe_update(db_session, days_ago=5, index=["BIG"], removed=["LATELY"])
+
+    record, _ = _update(db_session, target=3, watchlist=W[:1], candidates=["BIG", "LATELY"])
+
+    assert _tickers(record.added) == ["BIG", "LATELY"]
 
 
 def test_stocks_already_tracked_are_not_added(db_session: Session) -> None:

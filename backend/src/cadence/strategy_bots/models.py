@@ -7,15 +7,16 @@ Deliberately independent of the paper-trading tables (no cross-domain foreign ke
   equities traded from a single shared ``cash`` pool (the hard budget ceiling),
   carrying its sizing config and risk parameters.
 - ``bot_symbols`` — the session's traded symbol set (one row per eligible universe
-  asset the bot may trade), unique on ``(bot_session_id, asset_id)``.
+  asset the bot may trade), unique on ``(bot_session_id, ticker)``.
 - ``bot_positions`` — one row per **open** long position (at most one per symbol, no
-  pyramiding), unique on ``(bot_session_id, asset_id)``; deleted on full exit.
+  pyramiding), unique on ``(bot_session_id, ticker)``; deleted on full exit.
 - ``bot_trades`` — individual fills recorded by the engine (buys and sells).
 - ``bot_value_snapshots`` — one daily portfolio-value snapshot per session per day
   (the equity curve), unique on ``(bot_session_id, snapshot_date)``.
 
 ``bot_sessions`` references ``assets`` through ``bot_symbols``/``bot_positions`` (the
-shared-universe read seam); the child tables FK to the session and cascade-delete
+shared-universe read seam). Deleting an asset clears that reference and the bot trades
+on by ticker. The child tables FK to the session and cascade-delete
 with it.
 """
 
@@ -287,8 +288,8 @@ class BotSymbol(Base):
     __table_args__ = (
         UniqueConstraint(
             "bot_session_id",
-            "asset_id",
-            name="uq_bot_symbols_session_asset",
+            "ticker",
+            name="uq_bot_symbols_session_ticker",
         ),
         Index("idx_bot_symbols_session", "bot_session_id"),
     )
@@ -303,10 +304,11 @@ class BotSymbol(Base):
         ForeignKey("bot_sessions.id", ondelete="CASCADE"),
         nullable=False,
     )
-    asset_id: Mapped[int] = mapped_column(
-        ForeignKey("assets.id", ondelete="RESTRICT"),
+    # NULL once the asset left the universe.
+    asset_id: Mapped[int | None] = mapped_column(
+        ForeignKey("assets.id", ondelete="SET NULL"),
         index=True,
-        nullable=False,
+        nullable=True,
     )
     # The asset's canonical ticker, frozen at creation for display and ordering.
     ticker: Mapped[str] = mapped_column(Text, nullable=False)
@@ -323,8 +325,8 @@ class BotPosition(Base):
     __table_args__ = (
         UniqueConstraint(
             "bot_session_id",
-            "asset_id",
-            name="uq_bot_positions_session_asset",
+            "ticker",
+            name="uq_bot_positions_session_ticker",
         ),
         Index("idx_bot_positions_session", "bot_session_id"),
     )
@@ -339,10 +341,11 @@ class BotPosition(Base):
         ForeignKey("bot_sessions.id", ondelete="CASCADE"),
         nullable=False,
     )
-    asset_id: Mapped[int] = mapped_column(
-        ForeignKey("assets.id", ondelete="RESTRICT"),
+    # NULL once the asset left the universe.
+    asset_id: Mapped[int | None] = mapped_column(
+        ForeignKey("assets.id", ondelete="SET NULL"),
         index=True,
-        nullable=False,
+        nullable=True,
     )
     # The asset's canonical ticker, frozen at open for display and ordering.
     ticker: Mapped[str] = mapped_column(Text, nullable=False)

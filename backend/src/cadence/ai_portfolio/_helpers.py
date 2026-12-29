@@ -511,15 +511,16 @@ def _add_discovered_assets(
     provider: MarketDataProvider,
     broker: Broker,
     scope: str = AssetScope.BOTH.value,
+    excluded_categories: frozenset[AssetCategory] = frozenset(),
 ) -> list[str]:
     """Best-effort add of newly-proposed tickers to the universe (capped).
 
     Adds at most :data:`settings.AI_PORTFOLIO_MAX_NEW_ASSETS` tickers. Any add that
     fails (unknown ticker, market data unavailable, duplicate, not tradable on the
-    brokerage, or a category outside the session's ``scope``) is logged and
+    brokerage, or a category outside the session's ``scope`` or excluded) is logged and
     skipped — a rejected ticker is not added and (being out of scope) not traded.
     """
-    allowed_categories = scope_categories(scope)
+    allowed_categories = scope_categories(scope) - excluded_categories
     added: list[str] = []
     for ticker in [t for t in discovered if not is_cash_pseudo_ticker(t)][
         : settings.AI_PORTFOLIO_MAX_NEW_ASSETS

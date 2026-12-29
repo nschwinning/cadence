@@ -117,9 +117,12 @@ const STOP_LOSS_MARKER = 'stop_loss';
 
 /**
  * Start of the values the backend records when a portfolio sells a stock removed from the
- * watchlist; a sale booked after its run has a suffix.
+ * watchlist or the universe; a sale booked after its run has a suffix.
  */
-const WATCHLIST_REMOVAL_PREFIX = 'watchlist_removal';
+const REMOVAL_LABELS = [
+  { prefix: 'watchlist_removal', label: 'Watchlist removal' },
+  { prefix: 'universe_removal', label: 'Universe removal' },
+] as const;
 
 // Fixed page sizes for the session-detail tables (not user-adjustable): AI events
 // and runs are lower-volume, so they page 5 at a time; trades and closed positions
@@ -161,7 +164,7 @@ function cadenceLabel(value: string | null | undefined): string {
 }
 
 /**
- * Render the cause of a trade or run. Stop-losses and watchlist removals get a
+ * Render the cause of a trade or run. Stop-losses and removals get a
  * distinct badge; anything else renders as plain text.
  */
 function SignalCell({ value }: { value: string }) {
@@ -172,10 +175,11 @@ function SignalCell({ value }: { value: string }) {
       </span>
     );
   }
-  if (value.startsWith(WATCHLIST_REMOVAL_PREFIX)) {
+  const removal = REMOVAL_LABELS.find(({ prefix }) => value.startsWith(prefix));
+  if (removal) {
     return (
       <span className="inline-flex items-center rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-medium text-sky-800">
-        Watchlist removal
+        {removal.label}
       </span>
     );
   }
@@ -1619,13 +1623,13 @@ function PortfolioFact({ label, value }: { label: string; value: string }) {
 /**
  * Folded-in portfolio definition for the session detail view. Resolves the
  * session's portfolio by its `portfolio_id` and renders the portfolio's
- * overview facts plus a holdings list. Fail-soft: when the portfolio cannot be
+ * overview facts plus a list of the session's open positions. Fail-soft: when the portfolio cannot be
  * resolved (no id, still loading, 404, or a non-portfolio shape), it renders
  * nothing so the rest of the session content still shows.
  */
-function PortfolioDefinition({ portfolioId }: { portfolioId: string | undefined }) {
-  const { data: portfolio } = usePortfolio(portfolioId ?? '');
-  if (!portfolio || !Array.isArray(portfolio.stocks)) return null;
+function PortfolioDefinition({ session }: { session: PaperTradingSession | undefined }) {
+  const { data: portfolio } = usePortfolio(session?.portfolio_id ?? '');
+  if (!session || !portfolio || !Array.isArray(portfolio.stocks)) return null;
   return (
     <>
       <div className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
@@ -1644,7 +1648,7 @@ function PortfolioDefinition({ portfolioId }: { portfolioId: string | undefined 
             label="Max allocation"
             value={`${(portfolio.max_allocation_pct * 100).toFixed(0)}%`}
           />
-          <PortfolioFact label="Holdings" value={String(portfolio.stocks.length)} />
+          <PortfolioFact label="Holdings" value={String(session.holdings.length)} />
           <PortfolioFact
             label="Created"
             value={new Date(portfolio.created_at).toLocaleString()}
@@ -1658,11 +1662,11 @@ function PortfolioDefinition({ portfolioId }: { portfolioId: string | undefined 
 
       <div className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
         <h2 className="text-lg font-semibold text-slate-900">Holdings</h2>
-        {portfolio.stocks.length === 0 ? (
+        {session.holdings.length === 0 ? (
           <p className="mt-3 text-sm text-slate-400">No holdings.</p>
         ) : (
           <ul className="mt-4 flex flex-wrap gap-2">
-            {portfolio.stocks.map((ticker) => (
+            {session.holdings.map((ticker) => (
               <li key={ticker}>
                 <Link
                   to={`/assets/${ticker}`}
@@ -1703,7 +1707,7 @@ export function PaperTradingSessionPage() {
       <KpiRow sessionId={id} isRules={isRules} />
       <SessionValueChart sessionId={id} />
       <SessionSectorPerformanceCard sessionId={id} />
-      <PortfolioDefinition portfolioId={session?.portfolio_id} />
+      <PortfolioDefinition session={session} />
       <EventsPanel sessionId={id} isRules={isRules} />
       <TradesPanel sessionId={id} />
       <OrdersPanel owner="ai_session" ownerId={id} />

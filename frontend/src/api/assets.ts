@@ -221,3 +221,31 @@ export function useDeleteAsset() {
     },
   });
 }
+
+/** Keep a universe stock in the universe, or let the monthly update remove it (admin only). */
+export async function setAssetPinned({
+  id,
+  isPinned,
+}: {
+  readonly id: number;
+  readonly isPinned: boolean;
+}): Promise<Asset> {
+  const { data } = await apiClient.put<Asset>(`/api/v1/assets/${id}/pin`, {
+    is_pinned: isPinned,
+  });
+  return data;
+}
+
+/** Mutation pinning or unpinning a stock; refreshes the list, the detail and the preview. */
+export function useSetAssetPinned() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: setAssetPinned,
+    onSuccess: (asset) => {
+      queryClient.setQueryData<AssetDetail>(assetKeys.detail(asset.ticker), (detail) =>
+        detail === undefined ? undefined : { ...detail, is_pinned: asset.is_pinned },
+      );
+      void queryClient.invalidateQueries({ queryKey: assetKeys.all });
+    },
+  });
+}

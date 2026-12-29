@@ -1,11 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   DEFAULT_SESSIONS_PARAMS,
   useSessions,
 } from '../../api/paperTrading';
-import { DEFAULT_PORTFOLIOS_PARAMS, usePortfolios } from '../../api/portfolios';
-import type { PaperTradingSession, Portfolio } from '../../types/api';
+import type { PaperTradingSession } from '../../types/api';
 import { formatAge, formatCurrency } from '../../lib/format';
 import { managerLabel } from '../../lib/portfolioManager';
 import { SessionComparisonChart } from './SessionComparisonChart';
@@ -69,12 +68,9 @@ function StatusBadge({ status }: { status: string }) {
 
 function SessionRow({
   session,
-  portfolio,
   showOwner = false,
 }: {
   session: PaperTradingSession;
-  /** The session's portfolio definition, resolved by `portfolio_id` (may be absent). */
-  portfolio: Portfolio | undefined;
   /** Show the owner column (admins viewing all users). */
   showOwner?: boolean;
 }) {
@@ -107,7 +103,7 @@ function SessionRow({
         {formatAge(session.created_at)}
       </td>
       <td className="px-4 py-3 text-right tabular-nums text-slate-700">
-        {portfolio ? portfolio.stocks.length : '—'}
+        {session.holdings.length}
       </td>
       <td className="px-4 py-3 text-slate-700">
         <ScheduleBadge mode={session.schedule_mode} />
@@ -150,18 +146,6 @@ export function PaperTradingPage() {
     includeArchived: showArchived,
     allUsers,
   });
-  // Resolve each session's portfolio definition (risk profile, holdings count).
-  // Include archived portfolios so an archived session's definition still
-  // resolves; a session whose portfolio cannot be resolved renders em dashes.
-  const { data: portfoliosData } = usePortfolios({
-    ...DEFAULT_PORTFOLIOS_PARAMS,
-    includeArchived: true,
-  });
-  const portfoliosById = useMemo(() => {
-    const map = new Map<string, Portfolio>();
-    for (const p of portfoliosData?.items ?? []) map.set(p.id, p);
-    return map;
-  }, [portfoliosData]);
   // One stable order everywhere: oldest-created first. Independent of when a session
   // was last updated/rebalanced, so a new session appends at the end rather than
   // reshuffling the list. ISO `created_at` strings compare lexicographically; id
@@ -264,7 +248,6 @@ export function PaperTradingPage() {
                   <SessionRow
                     key={session.id}
                     session={session}
-                    portfolio={portfoliosById.get(session.portfolio_id)}
                     showOwner={allUsers}
                   />
                 ))}

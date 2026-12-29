@@ -118,7 +118,9 @@ variant, *without indicators* the variant of that name.
   and counts as the rebalance of that week or month.
 - **Watchlist:** with "Include watchlist assets" (off, fixed after the build) the rules also rank the
   watchlist stocks that pass the price, turnover and market cap criteria. The history criterion does
-  not matter, but a stock needs about a year of prices to be ranked. Backtests use universe stocks only.
+  not matter, but a stock needs about a year of prices to be ranked. This also applies to universe
+  stocks, so a young stock that moves from the watchlist to the universe is not sold for its age.
+  Backtests use eligible universe stocks only.
 - **Prices:** split-adjusted SIP closes from Alpaca up to the trading day before. If they cannot be
   loaded, or fewer than 80% of the eligible universe stocks can be ranked, the run fails without any
   order and the portfolio stays due. Watchlist stocks do not count in this share.
@@ -288,6 +290,22 @@ Configured via the root `.env` (see `.env.example`):
   only retry sales that were not possible before, and a failed update on the next day.
   Every update is listed on the Runs page with the added and removed stocks and the
   reasons. While a target size is set, "Discover emerging companies" is disabled
+- Monthly universe update: `UNIVERSE_UPDATE_SCHEDULE` (default `15 10-15 * * 1-5` —
+  hourly from 10:15 to 15:15 ET on weekdays; the sidecar POSTs `/universe/update-due`).
+  An admin sets the target number of stocks on the Assets page (55–400, off by default)
+  after a preview of the changes. The first run in a calendar month with an open market
+  aligns the universe with its baseline index, the S&P 500: it removes stocks that are
+  not in the index, moves watchlist stocks that are in it to the universe, and fills each
+  sector with the largest eligible companies up to its share. The shares follow the
+  number of companies per sector in the index, with at least 5 stocks each. Sectors above
+  their share lose at most 5% of the target per update. A pinned stock is never removed;
+  stocks added by hand while a target is set are pinned. Crypto is not changed. All
+  portfolios holding a removed stock sell it right away, as for the watchlist; trading
+  bots keep their stocks. The members come from the list on Wikipedia and the holdings
+  file of the SPY fund. If one of them cannot be loaded or they differ too much, nothing
+  changes and the update is tried again on the next trading day. Every update is listed
+  on the Runs page. While a target is set, "Recommend assets" and AI portfolios can only
+  add crypto to the universe, and the watchlist update skips stocks that are in the index
 - Quarterly fundamentals refresh: `FUNDAMENTALS_SCHEDULE` (default
   `0 6 1 1,4,7,10 *` — 06:00 ET on the 1st of Jan/Apr/Jul/Oct; the sidecar POSTs
   `/assets/fundamentals/refresh` to re-fetch SEC EDGAR fundamentals for **every

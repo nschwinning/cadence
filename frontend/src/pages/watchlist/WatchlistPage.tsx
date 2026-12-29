@@ -15,6 +15,7 @@ import {
   SECTOR_OPTIONS,
   SortableHeader,
 } from '../assets/AssetsPage';
+import { BeingRemovedBadge } from '../../components/AssetMarks';
 import { Card } from '../../components/Card';
 import { CategoryBadge } from '../../components/CategoryBadge';
 import { SectorBadge } from '../../components/SectorBadge';
@@ -315,31 +316,26 @@ function WatchlistRow({ asset }: { asset: Asset }) {
         <SectorBadge sector={asset.sector} />
       </td>
       <td className="px-4 py-3">
-        {asset.is_eligible ? (
-          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
-            <span
-              aria-hidden="true"
-              className="h-1.5 w-1.5 rounded-full bg-emerald-500"
-            />
-            Meets universe bar
-          </span>
-        ) : (
-          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">
-            <span
-              aria-hidden="true"
-              className="h-1.5 w-1.5 rounded-full bg-amber-500"
-            />
-            Below universe bar
-          </span>
-        )}
-        {asset.removal_requested_at !== null && (
-          <span
-            title="Portfolios sell it first; it is deleted once nobody holds it."
-            className="ml-2 inline-flex items-center rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-medium text-red-800"
-          >
-            Being removed
-          </span>
-        )}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {asset.is_eligible ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 rounded-full bg-emerald-500"
+              />
+              Meets universe bar
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 rounded-full bg-amber-500"
+              />
+              Below universe bar
+            </span>
+          )}
+          {asset.removal_requested_at !== null && <BeingRemovedBadge />}
+        </div>
       </td>
     </tr>
   );

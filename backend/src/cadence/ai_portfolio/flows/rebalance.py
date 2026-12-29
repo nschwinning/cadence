@@ -84,6 +84,7 @@ from cadence.orders.models import OrderOwnerKind
 from cadence.orders.reconcile import reconcile_orders
 from cadence.paper_trading import service as paper_service
 from cadence.paper_trading.constants import RunStatus
+from cadence.platform_settings.service import get_universe_target
 from cadence.portfolios import service as portfolios_service
 from cadence.price_ml import service as price_ml_service
 from cadence.technical_indicators import service as ti_service
@@ -676,9 +677,24 @@ def run_rebalance_event(
             discovered, discovered_dropped = _gate_discovered(session, discovered)
             if trend_context is not None:
                 trend_context["dropped_candidates"].extend(discovered_dropped)
+        has_universe_target = get_universe_target(session) is not None
         _add_discovered_assets(
-            session, discovered, provider, broker, scope=asset_scope
+            session,
+            discovered,
+            provider,
+            broker,
+            scope=asset_scope,
+            excluded_categories=(
+                frozenset({AssetCategory.STOCK}) if has_universe_target else frozenset()
+            ),
         )
+        if has_universe_target:
+            # The executor would buy a rejected discovery as an unknown equity.
+            known = {
+                symbol_key(asset.ticker)
+                for asset in assets_service.list_assets(session, membership=None)
+            } | {symbol_key(ticker) for ticker in positions}
+            targets = [t for t in targets if symbol_key(t.ticker) in known]
 
         # Rebuild the class and fractionability maps so any discovered crypto
         # target is classified and each equity's fractionability is known. Use the

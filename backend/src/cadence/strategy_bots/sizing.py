@@ -96,8 +96,8 @@ class EntryCandidate:
     ticker: str
     #: Broker/market-data symbol for execution.
     symbol: str
-    #: Universe asset id (to create the position row).
-    asset_id: int
+    #: Universe asset id (to create the position row); ``None`` once it was deleted.
+    asset_id: int | None
     #: Latest close used for sizing and the notional cost.
     price: float
     #: ATR for the symbol this tick, or ``None`` when unavailable.

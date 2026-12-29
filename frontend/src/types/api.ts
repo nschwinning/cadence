@@ -137,8 +137,10 @@ export interface Asset {
   is_eligible: boolean;
   criteria_results: CriterionResult[];
   created_at: string;
-  /** When a watchlist update removed the stock; it stays until no portfolio holds it. */
+  /** When an automatic update removed the stock; it stays until no portfolio holds it. */
   removal_requested_at: string | null;
+  /** Whether the monthly universe update has to keep the stock. */
+  is_pinned: boolean;
   /**
    * Company fundamentals (SEC EDGAR), when fetched — populated for watchlist
    * assets. `null` for assets that have no fundamentals row.
@@ -157,23 +159,27 @@ export interface AssetPage {
   total: number;
 }
 
-/** A stock an automatic watchlist update added or removed, and why. */
-export interface ChangedWatchlistStock {
+/** A stock an automatic update of the universe or the watchlist changed, and why. */
+export interface ChangedStock {
   readonly ticker: string;
   readonly name: string;
   readonly reason: string;
 }
 
-/** One automatic update of the watchlist. Mirrors the backend `WatchlistUpdateRead`. */
-export interface WatchlistUpdate {
+/** What the automatic updates of the universe and the watchlist have in common. */
+export interface AutomaticUpdate {
   readonly id: number;
   readonly started_at: string;
   readonly finished_at: string | null;
   readonly status: 'running' | 'succeeded' | 'failed';
-  readonly target_size: number;
-  readonly added: readonly ChangedWatchlistStock[];
-  readonly removed: readonly ChangedWatchlistStock[];
+  readonly added: readonly ChangedStock[];
+  readonly removed: readonly ChangedStock[];
   readonly error: string | null;
+}
+
+/** One automatic update of the watchlist. Mirrors the backend `WatchlistUpdateRead`. */
+export interface WatchlistUpdate extends AutomaticUpdate {
+  readonly target_size: number;
 }
 
 /** Newest updates first, plus the number of all updates. */
@@ -192,6 +198,55 @@ export interface WatchlistState {
   readonly current_size: number;
   readonly universe_size: number;
   readonly last_update: WatchlistUpdate | null;
+}
+
+/** One automatic update of the universe's stocks. Mirrors the backend `UniverseUpdateRead`. */
+export interface UniverseUpdate extends AutomaticUpdate {
+  readonly target_stocks: number;
+  /** Stocks that joined the index and moved here from the watchlist. */
+  readonly moved: readonly ChangedStock[];
+}
+
+/** Newest updates first, plus the number of all updates. */
+export interface UniverseUpdateListResponse {
+  readonly items: readonly UniverseUpdate[];
+  readonly total: number;
+}
+
+/**
+ * The universe's baseline index, target and last update. Mirrors the backend
+ * `UniverseStateRead`; the target is `null` while automatic updates are off.
+ */
+export interface UniverseState {
+  readonly baseline_index: string;
+  readonly target_stocks: number | null;
+  readonly current_stocks: number;
+  readonly last_update: UniverseUpdate | null;
+}
+
+/** A stock an update would remove, and how many active portfolios hold it. */
+export interface UniverseRemovalPreview extends ChangedStock {
+  readonly asset_id: number;
+  readonly portfolios: number;
+}
+
+/** The stocks of one index sector now and after an update; `share` is the goal. */
+export interface UniverseSectorPreview {
+  readonly sector: string;
+  readonly share: number;
+  readonly current: number;
+  readonly planned: number;
+}
+
+/** What an update would change now. Mirrors the backend `UniversePreviewRead`. */
+export interface UniversePreview {
+  readonly target_stocks: number;
+  readonly current_stocks: number;
+  readonly planned_stocks: number;
+  readonly added: readonly ChangedStock[];
+  readonly removed: readonly UniverseRemovalPreview[];
+  readonly moved: readonly ChangedStock[];
+  readonly sectors: readonly UniverseSectorPreview[];
 }
 
 /** Request body for `POST /api/v1/assets`. */
@@ -239,6 +294,7 @@ export interface AssetDetailHistoryPoint {
  * the asset's native trading `currency` — NOT EUR.
  */
 export interface AssetDetail {
+  id: number;
   ticker: string;
   name: string | null;
   category: AssetCategory;
@@ -256,6 +312,9 @@ export interface AssetDetail {
   avg_volume: number | null;
   price_history: AssetDetailHistoryPoint[];
   snapshot_date: string;
+  membership: AssetMembership;
+  is_pinned: boolean;
+  removal_requested_at: string | null;
   /**
    * The asset's SEC EDGAR fundamentals when a record exists (populated for
    * watchlist assets today), or `null` when none has been fetched. Surfacing it
@@ -380,12 +439,6 @@ export interface Portfolio {
   source_run_id: string | null;
   created_at: string;
   archived_at: string | null;
-}
-
-/** A list of stored portfolios plus the matching total. */
-export interface PortfolioListResponse {
-  items: Portfolio[];
-  total: number;
 }
 
 /** Request body for `POST /api/v1/portfolios`. */
@@ -537,6 +590,8 @@ export interface PaperTradingSession {
   realised_pnl: number;
   /** Live mark-to-market unrealised P&L on open positions (all-time basis). */
   unrealised_pnl: number;
+  /** Tickers of the open positions, in ticker order. */
+  holdings: string[];
 }
 
 /** One entry in the fixed benchmark catalog. Mirrors `BenchmarkCatalogEntry`. */
@@ -1648,14 +1703,16 @@ export interface BotPreset {
 
 /** One eligible universe equity in a bot session's tradable symbol set. Mirrors `BotSymbolRead`. */
 export interface BotSymbol {
-  asset_id: number;
+  /** `null` once the asset left the universe. */
+  asset_id: number | null;
   ticker: string;
   alpaca_symbol: string;
 }
 
 /** One open long position held by a bot session. Mirrors `BotPositionRead`. */
 export interface BotPosition {
-  asset_id: number;
+  /** `null` once the asset left the universe. */
+  asset_id: number | null;
   ticker: string;
   alpaca_symbol: string;
   quantity: number;

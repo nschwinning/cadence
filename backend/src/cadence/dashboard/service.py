@@ -30,7 +30,7 @@ from cadence.ai_portfolio import service as ai_portfolio_service
 from cadence.ai_portfolio.constants import RULE_VARIANTS, EventStatus, EventType
 from cadence.ai_portfolio.models import AIPortfolioEvent
 from cadence.assets import service as assets_service
-from cadence.assets.category import AssetCategory
+from cadence.assets.category import AssetCategory, AssetMembership
 from cadence.assets.models import Asset
 from cadence.assets.sector import Sector
 from cadence.broker.base import Broker
@@ -123,13 +123,18 @@ class DashboardMetrics:
     paper_trading: PaperTradingMetrics
 
 
+_IN_UNIVERSE = Asset.membership == AssetMembership.UNIVERSE.value
+
+
 def _breakdown(
     session: Session,
     column: InstrumentedAttribute[str | None],
     *,
     null_key: str | None = None,
 ) -> list[BreakdownEntry]:
-    """Count assets grouped by ``column``, ordered by descending count then key.
+    """Count universe assets grouped by ``column``, by descending count then key.
+
+    Watchlist assets are not part of the universe and are left out.
 
     When ``null_key`` is given, NULL values are coalesced to that sentinel key so
     an absent value becomes an explicit bucket instead of being omitted; when it
@@ -144,6 +149,7 @@ def _breakdown(
     count_expr = func.count(Asset.id)
     stmt = (
         select(key_expr, count_expr)
+        .where(_IN_UNIVERSE)
         .group_by(key_expr)
         .order_by(count_expr.desc(), key_expr.asc())
     )
@@ -165,7 +171,7 @@ def get_universe_composition(session: Session) -> UniverseComposition:
     Shared by the recommender and the dashboard so the universe is bucketed in
     exactly one place.
     """
-    total = session.execute(select(func.count(Asset.id))).scalar_one()
+    total = assets_service.count_assets(session)
 
     present_sectors = _breakdown(session, Asset.sector, null_key=NO_SECTOR_KEY)
     present_keys = {entry.key for entry in present_sectors}
@@ -196,7 +202,7 @@ def _asset_universe_metrics(session: Session) -> AssetUniverseMetrics:
     """Compute universe size, eligibility split, and category/sector breakdowns."""
     total = assets_service.count_assets(session)
     eligible = session.execute(
-        select(func.count(Asset.id)).where(Asset.is_eligible.is_(True))
+        select(func.count(Asset.id)).where(_IN_UNIVERSE, Asset.is_eligible.is_(True))
     ).scalar_one()
 
     # Reuse the shared composition for sectors (one source of truth), dropping
@@ -901,7 +907,7 @@ def _universe_balance(session: Session) -> UniverseBalance:
     """Current universe composition (eligibility split, sector/category shares)."""
     total = assets_service.count_assets(session)
     eligible = session.execute(
-        select(func.count(Asset.id)).where(Asset.is_eligible.is_(True))
+        select(func.count(Asset.id)).where(_IN_UNIVERSE, Asset.is_eligible.is_(True))
     ).scalar_one()
     sectors = _breakdown(session, Asset.sector, null_key=NO_SECTOR_KEY)
     categories = _breakdown(session, Asset.category)

@@ -15,6 +15,7 @@ from cadence.api.schemas import (
     AssetDetailRead,
     AssetFundamentalsRead,
     AssetListResponse,
+    AssetPinUpdate,
     AssetRead,
     AssetUniverseEvaluationRead,
     AssetUniverseEvaluationResponse,
@@ -23,10 +24,12 @@ from cadence.api.schemas import (
 from cadence.assets import service
 from cadence.assets.category import AssetCategory, AssetMembership
 from cadence.assets.errors import (
+    AssetBeingRemovedError,
     AssetEvaluationUnavailableError,
     AssetNotFoundError,
     DuplicateAssetError,
     MarketDataUnavailableError,
+    PinNotAllowedError,
     UnknownTickerError,
     UnsupportedCategoryError,
     UntradeableTickerError,
@@ -48,6 +51,7 @@ from cadence.assets.universe_agent import (
 from cadence.broker import Broker
 from cadence.credentials.errors import MissingKeysError
 from cadence.database import get_db
+from cadence.platform_settings.service import get_universe_target
 
 router = APIRouter(prefix="/assets", tags=["assets"])
 
@@ -89,7 +93,8 @@ def create_asset(
     """Add an asset by ticker: enrich, classify, verify tradability, and persist.
 
     Stock assets also get their SEC EDGAR fundamentals fetched on creation
-    (best-effort). A brokerage :class:`ConnectionError` (unconfigured/unreachable
+    (best-effort). A stock added while the universe has a target size is pinned, so that
+    the monthly update keeps it. A brokerage :class:`ConnectionError` (unconfigured/unreachable
     Alpaca) is handled globally and returned as 503; see ``create_app``.
     """
     try:
@@ -112,6 +117,8 @@ def create_asset(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
+    if asset.category == AssetCategory.STOCK.value and get_universe_target(db) is not None:
+        service.set_pinned(db, asset.id, True)
     return AssetRead.model_validate(asset)
 
 
@@ -341,6 +348,10 @@ def get_asset_details(
     asset = result.asset
     snapshot = result.snapshot
     return AssetDetailRead(
+        id=asset.id,
+        membership=asset.membership,
+        is_pinned=asset.is_pinned,
+        removal_requested_at=asset.removal_requested_at,
         ticker=asset.ticker,
         name=asset.name,
         category=asset.category,
@@ -370,6 +381,22 @@ def get_asset_details(
             else None
         ),
     )
+
+
+@router.put("/{asset_id}/pin", response_model=AssetRead)
+def set_asset_pin(asset_id: int, payload: AssetPinUpdate, db: DbSession) -> AssetRead:
+    """Pin a universe stock so that the monthly update keeps it, or unpin it (admin only)."""
+    try:
+        asset = service.set_pinned(db, asset_id, payload.is_pinned)
+    except AssetNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PinNotAllowedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    except AssetBeingRemovedError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    return AssetRead.model_validate(asset)
 
 
 @router.delete("/{asset_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -1,10 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { AssetDetailPage } from './AssetDetailPage';
 import { apiClient } from '../../api/client';
+import type { Role } from '../../auth/roles';
 import type {
   AssetDetail,
   AssetFundamentals,
@@ -13,12 +15,20 @@ import type {
 } from '../../types/api';
 
 vi.mock('../../api/client', () => ({
-  apiClient: { get: vi.fn() },
+  apiClient: { get: vi.fn(), put: vi.fn() },
+}));
+
+const signedIn = vi.hoisted(() => ({ isAdmin: true }));
+
+vi.mock('../../auth/useRoles', () => ({
+  useHasRole: (role: Role) => role !== 'admin' || signedIn.isAdmin,
 }));
 
 const mockedGet = vi.mocked(apiClient.get);
+const mockedPut = vi.mocked(apiClient.put);
 
 const baseDetail: AssetDetail = {
+  id: 1,
   ticker: 'AAPL',
   name: 'Apple Inc.',
   category: 'stock',
@@ -40,6 +50,9 @@ const baseDetail: AssetDetail = {
     { date: '2026-09-03', close: 190 },
   ],
   snapshot_date: '2026-09-03',
+  membership: 'universe',
+  is_pinned: false,
+  removal_requested_at: null,
   fundamentals: null,
 };
 
@@ -99,7 +112,7 @@ function mockRoutes(
 
 function renderAt(path: string, ui: ReactNode, state?: unknown) {
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
@@ -115,6 +128,73 @@ function renderAt(path: string, ui: ReactNode, state?: unknown) {
 describe('AssetDetailPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    signedIn.isAdmin = true;
+  });
+
+  it.each([
+    { isPinned: false, button: 'Pin', nextButton: 'Unpin' },
+    { isPinned: true, button: 'Unpin', nextButton: 'Pin' },
+  ])('changes the pin of a universe stock with "$button"', async (example) => {
+    let detail = { ...baseDetail, is_pinned: example.isPinned };
+    mockedGet.mockImplementation((url: string) =>
+      Promise.resolve({
+        data: url.includes('/technical-indicators/') ? { min_bars: 250, indicator: null } : detail,
+      }),
+    );
+    mockedPut.mockImplementation(() => {
+      detail = { ...detail, is_pinned: !example.isPinned };
+      return Promise.resolve({ data: detail });
+    });
+    renderAt('/assets/AAPL', <AssetDetailPage />);
+
+    await userEvent.click(await screen.findByRole('button', { name: example.button }));
+
+    expect(await screen.findByRole('button', { name: example.nextButton })).toBeInTheDocument();
+    expect(mockedPut).toHaveBeenCalledWith('/api/v1/assets/1/pin', {
+      is_pinned: !example.isPinned,
+    });
+  });
+
+  it('says so when the pin could not be changed', async () => {
+    mockRoutes(baseDetail, { min_bars: 250, indicator: null });
+    mockedPut.mockRejectedValue(new Error('boom'));
+    renderAt('/assets/AAPL', <AssetDetailPage />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Pin' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not change the pin.');
+  });
+
+  it.each<{ readonly reason: string; readonly detail: Partial<AssetDetail> }>([
+    { reason: 'crypto', detail: { category: 'crypto' } },
+    { reason: 'a watchlist stock', detail: { membership: 'watchlist' } },
+    { reason: 'a stock being removed', detail: { removal_requested_at: '2026-12-28T15:10:00Z' } },
+  ])('offers no pin for $reason', async ({ detail }) => {
+    mockRoutes({ ...baseDetail, ...detail }, { min_bars: 250, indicator: null });
+    renderAt('/assets/AAPL', <AssetDetailPage />);
+
+    await screen.findByRole('heading', { name: 'Apple Inc.' });
+
+    expect(screen.queryByRole('button', { name: 'Pin' })).not.toBeInTheDocument();
+  });
+
+  it('shows other users that a stock is pinned without a way to change it', async () => {
+    signedIn.isAdmin = false;
+    mockRoutes({ ...baseDetail, is_pinned: true }, { min_bars: 250, indicator: null });
+    renderAt('/assets/AAPL', <AssetDetailPage />);
+
+    expect(await screen.findByText('Pinned')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Unpin' })).not.toBeInTheDocument();
+  });
+
+  it('marks a stock being removed', async () => {
+    mockRoutes(
+      { ...baseDetail, removal_requested_at: '2026-12-28T15:10:00Z' },
+      { min_bars: 250, indicator: null },
+    );
+    renderAt('/assets/AAPL', <AssetDetailPage />);
+
+    expect(await screen.findByText('Being removed')).toBeInTheDocument();
   });
 
   it('renders the asset name, price, and company facts', async () => {

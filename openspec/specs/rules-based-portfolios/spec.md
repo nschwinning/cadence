@@ -215,7 +215,8 @@ model and no AI cost.
 A user SHALL be able to include watchlist stocks when building a rules-based portfolio. The option SHALL
 be off by default and SHALL NOT change after the build. While it is on, the rules SHALL also rank the
 watchlist stocks that pass the price, daily turnover and market cap criteria, whatever their history
-criterion says. Portfolios built before this option SHALL have it off.
+criterion says. The same SHALL apply to universe stocks that fail only the history criterion. Portfolios
+built before this option SHALL have it off.
 
 #### Scenario: Option not given
 
@@ -235,7 +236,12 @@ criterion says. Portfolios built before this option SHALL have it off.
 #### Scenario: Universe stock without enough history
 
 - **WHEN** a universe stock fails the history criterion
-- **THEN** it SHALL NOT be ranked, also in a portfolio with the option
+- **THEN** it SHALL be ranked in a portfolio with the option, and SHALL NOT be ranked in any other
+
+#### Scenario: Young stock moves to the universe
+
+- **WHEN** a portfolio with the option holds a watchlist stock with 3 years of prices and the stock moves to the universe
+- **THEN** the next rebalance SHALL rank it as before and SHALL NOT sell it as no longer eligible
 
 #### Scenario: Removed from the watchlist
 

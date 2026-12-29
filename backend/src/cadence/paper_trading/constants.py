@@ -233,6 +233,10 @@ STOP_LOSS_RUN_TRIGGER = "stop_loss"
 WATCHLIST_REMOVAL_SIGNAL_TYPE = "watchlist_removal"
 WATCHLIST_REMOVAL_RUN_TRIGGER = "watchlist_removal"
 
+#: The same pair for selling a stock that was removed from the universe.
+UNIVERSE_REMOVAL_SIGNAL_TYPE = "universe_removal"
+UNIVERSE_REMOVAL_RUN_TRIGGER = "universe_removal"
+
 #: Order statuses that will never change again, so reconciliation stops
 #: re-querying them. Mirrors :attr:`cadence.broker.models.Order.is_complete`;
 #: ``submitted``, ``pending``, and ``partially_filled`` remain non-terminal.

@@ -211,6 +211,19 @@ def test_create_rejects_ineligible_asset(db_session: Session) -> None:
         _create(db_session, tickers=["PENNY"])
 
 
+def test_stock_being_removed_is_not_available_for_new_bots(db_session: Session) -> None:
+    _add_asset(db_session, "AAPL")
+    leaving = _add_asset(db_session, "MSFT")
+    leaving.removal_requested_at = datetime(2026, 3, 2, tzinfo=UTC)
+    db_session.flush()
+
+    bot = _create(db_session, tickers=None, whole_universe=True)
+
+    assert [symbol.ticker for symbol in bot.symbols] == ["AAPL"]
+    with pytest.raises(IneligibleAssetError):
+        _create(db_session, tickers=["MSFT"])
+
+
 def test_stop_then_archive_transitions(db_session: Session) -> None:
     _add_asset(db_session)
     bot = _create(db_session)

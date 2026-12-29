@@ -90,10 +90,9 @@ class RecommendationJobRunner:
         returned with ``started=False`` and no new run is created (single-run
         concurrency guard). Validation errors from :func:`create_run` propagate.
         ``model`` selects the AI model; ``None`` uses the configured default.
-        Raises ``WatchlistRunBlockedError`` for a watchlist run while the weekly
-        update is on.
+        Raises ``RunBlockedError`` while a scheduled update fills the target.
         """
-        ensure_run_is_allowed(session, target)
+        ensure_run_is_allowed(session, target, categories)
         with self._lock:
             inflight_id = self._inflight_locked()
             if inflight_id is not None:

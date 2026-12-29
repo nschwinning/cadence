@@ -188,6 +188,7 @@ describe('useChangeSessionBenchmark', () => {
       current_value: 10000,
       realised_pnl: 0,
       unrealised_pnl: 0,
+      holdings: [],
     };
   }
 

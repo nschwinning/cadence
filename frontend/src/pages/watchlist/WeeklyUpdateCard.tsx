@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 import { describeRequestError } from '../../api/errors';
 import { useSetWatchlistTarget, useWatchlistState } from '../../api/watchlist';
 import { RequireRole } from '../../auth/RequireRole';
 import { BUTTON_CLASS, Card } from '../../components/Card';
+import { LastUpdateSummary } from '../../components/LastUpdateSummary';
 import { QueryErrorState } from '../../components/QueryErrorState';
 import type { WatchlistState, WatchlistUpdate } from '../../types/api';
 
@@ -34,36 +34,15 @@ function LastUpdate({ update }: { readonly update: WatchlistUpdate | null }) {
   const added = update.added.length;
   const removed = update.removed.length;
   return (
-    <div className="flex flex-col gap-2">
-      <h3 className="text-sm font-semibold text-slate-900">
-        Last update: {new Date(update.started_at).toLocaleString()}
-      </h3>
-      {update.status === 'running' && (
-        <p className="text-sm text-slate-500">The update is running.</p>
-      )}
-      {update.status === 'failed' && (
-        <div
-          role="alert"
-          className="rounded border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800"
-        >
-          <p className="font-semibold">The update failed.</p>
-          <p className="mt-1 whitespace-pre-wrap break-words">{update.error}</p>
-        </div>
-      )}
-      {update.status !== 'running' && (
-        <p className="text-sm text-slate-600">
-          {added + removed === 0
-            ? 'No stock was added or removed.'
-            : `${added} added, ${removed} removed.`}
-        </p>
-      )}
-      <Link
-        to={`/runs/watchlist/${update.id}`}
-        className="self-start text-sm font-medium text-emerald-700 hover:text-emerald-800 hover:underline"
-      >
-        Show details
-      </Link>
-    </div>
+    <LastUpdateSummary
+      update={update}
+      changes={
+        added + removed === 0
+          ? 'No stock was added or removed.'
+          : `${added} added, ${removed} removed.`
+      }
+      detailPath={`/runs/watchlist/${update.id}`}
+    />
   );
 }
 

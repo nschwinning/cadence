@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
@@ -21,6 +21,7 @@ from tests.backtest_fixtures import (
 )
 
 from cadence.accounts.models import LEGACY_OWNER_ID, User
+from cadence.assets.models import Asset
 from cadence.backtests import service
 from cadence.backtests.constants import BacktestBarSize, BacktestSegment, BacktestStatus
 from cadence.backtests.documents import BacktestSettings
@@ -66,6 +67,19 @@ def test_the_whole_universe_means_the_stocks_eligible_now(db_session: Session) -
         ("AAPL", "AAPL"),
         ("BRK-B", "BRK.B"),
     ]
+
+
+def test_a_stock_being_removed_is_not_available(db_session: Session) -> None:
+    leaving = db_session.scalars(select(Asset).where(Asset.ticker == "BRK-B")).one()
+    leaving.removal_requested_at = datetime(2026, 1, 5, tzinfo=UTC)
+    db_session.flush()
+
+    run = create_run(db_session, tickers=None)
+
+    stored = BacktestSettings.model_validate(run.settings)
+    assert [stock.ticker for stock in stored.stocks] == ["AAPL"]
+    with pytest.raises(InvalidBacktestError, match="Not an eligible stock in the universe: BRK-B"):
+        create_run(db_session, tickers=["BRK-B"])
 
 
 def test_the_sizing_rules_in_force_are_stored(

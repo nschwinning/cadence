@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 from tests.backtest_fixtures import TODAY, add_stock
 from tests.portfolio_backtest_fixtures import (
@@ -78,6 +78,12 @@ def test_the_stocks_eligible_now_are_stored(db_session: Session) -> None:
     add_stock(db_session, "BRK-B")
     add_stock(db_session, "WEAK", eligible=False)
     add_stock(db_session, "WATCHED", membership="watchlist")
+    add_stock(db_session, "LEAVING")
+    db_session.execute(
+        update(Asset)
+        .where(Asset.ticker == "LEAVING")
+        .values(removal_requested_at=datetime(2026, 1, 5, tzinfo=UTC))
+    )
     run = create_portfolio_run(db_session)
     add_stock(db_session, "ZZZ")
     stored = [(stock.ticker, stock.symbol) for stock in _settings(run).stocks]

@@ -79,14 +79,14 @@ def decide_live(
     strategy_key: str,
     *,
     stocks: Sequence[Stock],
-    watchlist: Sequence[Stock] = (),
+    young_companies: Sequence[Stock] = (),
     held: Collection[str],
     must_not_buy: Collection[str],
     run_date: date,
 ) -> LiveDecision:
     """Apply the portfolio's rules to the closes up to the last trading day before ``run_date``.
 
-    ``watchlist`` stocks are ranked together with ``stocks``, but only ``stocks`` decide whether
+    ``young_companies`` are ranked together with ``stocks``, but only ``stocks`` decide whether
     enough can be ranked: young companies must neither block a rebalance nor hide missing prices.
 
     Raises:
@@ -95,7 +95,7 @@ def decide_live(
     yesterday = run_date - timedelta(days=1)
     history = trading_days(yesterday - timedelta(days=_HISTORY_DAYS), yesterday)
     decision_day = history[-1]
-    closes = _load_closes(source, [*stocks, *watchlist], history[0], decision_day)
+    closes = _load_closes(source, [*stocks, *young_companies], history[0], decision_day)
     decision = decide(
         read_market(closes, history, decision_day),
         VARIANTS[RULE_VARIANTS[strategy_key]],

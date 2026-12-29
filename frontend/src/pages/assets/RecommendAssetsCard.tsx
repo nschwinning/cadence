@@ -8,6 +8,7 @@ import {
   useRecommendationRun,
 } from '../../api/recommendations';
 import { useModels } from '../../api/paperTrading';
+import { useUniverseState } from '../../api/universe';
 import { CATEGORY_STYLES } from '../../components/CategoryBadge';
 import type {
   AssetCategory,
@@ -81,10 +82,14 @@ function formatElapsed(totalSeconds: number): string {
 function CategoryChip({
   category,
   selected,
+  disabled,
+  describedBy,
   onToggle,
 }: {
   category: AssetCategory;
   selected: boolean;
+  disabled: boolean;
+  describedBy: string | undefined;
   onToggle: () => void;
 }) {
   const { label, className } = CATEGORY_STYLES[category];
@@ -93,11 +98,13 @@ function CategoryChip({
       type="button"
       role="checkbox"
       aria-checked={selected}
+      aria-describedby={describedBy}
+      disabled={disabled}
       onClick={onToggle}
       className={
         selected
           ? `inline-flex items-center gap-1 rounded-full px-3 py-1 text-sm font-medium ring-1 ring-emerald-500 ${className} focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-1`
-          : 'inline-flex items-center gap-1 rounded-full border border-slate-300 px-3 py-1 text-sm text-slate-600 hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-1'
+          : 'inline-flex items-center gap-1 rounded-full border border-slate-300 px-3 py-1 text-sm text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-1'
       }
     >
       {selected && <span aria-hidden="true">✓</span>}
@@ -236,11 +243,17 @@ export interface RecommendAssetsCardProps {
 export function RecommendAssetsCard({ onViewUniverse }: RecommendAssetsCardProps) {
   const queryClient = useQueryClient();
   const createRun = useCreateRecommendationRun();
+  const { data: universeState } = useUniverseState();
+  const isTargetSet = universeState != null && universeState.target_stocks !== null;
 
   const [count, setCount] = useState('5');
-  const [categories, setCategories] = useState<AssetCategory[]>([]);
+  const [chosenCategories, setCategories] = useState<AssetCategory[]>([]);
   const [model, setModel] = useState<string>(DEFAULT_RECOMMENDER_MODEL);
   const [runId, setRunId] = useState<number | null>(null);
+
+  const categories = isTargetSet
+    ? chosenCategories.filter((category) => category !== 'stock')
+    : chosenCategories;
 
   const { data: models } = useModels();
   const modelCatalog = Array.isArray(models)
@@ -373,10 +386,19 @@ export function RecommendAssetsCard({ onViewUniverse }: RecommendAssetsCardProps
                   key={category}
                   category={category}
                   selected={categories.includes(category)}
+                  disabled={isTargetSet && category === 'stock'}
+                  describedBy={
+                    isTargetSet && category === 'stock' ? 'rec-stock-disabled' : undefined
+                  }
                   onToggle={() => toggleCategory(category)}
                 />
               ))}
             </div>
+            {isTargetSet && (
+              <p id="rec-stock-disabled" className="mt-1 text-sm text-slate-700">
+                The monthly update adds the stocks. Turn it off to get stocks recommended.
+              </p>
+            )}
             {categories.length === 0 && (
               <p className="mt-1 text-xs text-slate-500">
                 Select at least one category.

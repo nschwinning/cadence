@@ -1,23 +1,63 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
+import { MonthlyUpdateCard } from './MonthlyUpdateCard';
 import { RecommendAssetsCard } from './RecommendAssetsCard';
 import { apiClient } from '../../api/client';
+import type { UniversePreview, UniverseState } from '../../types/api';
 
 vi.mock('../../api/client', () => ({
-  apiClient: { get: vi.fn(), post: vi.fn() },
+  apiClient: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
 }));
 
 const mockedGet = vi.mocked(apiClient.get);
 const mockedPost = vi.mocked(apiClient.post);
+const mockedPut = vi.mocked(apiClient.put);
 
 const MODELS = [
   { id: 'gpt-5-mini', name: 'GPT-5 Mini' },
   { id: 'gpt-5.6-luna', name: 'GPT-5.6 Luna' },
   { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
 ];
+
+const TARGET_OFF: UniverseState = {
+  baseline_index: 'S&P 500',
+  target_stocks: null,
+  current_stocks: 131,
+  last_update: null,
+};
+const TARGET_SET: UniverseState = { ...TARGET_OFF, target_stocks: 130 };
+const PREVIEW: UniversePreview = {
+  target_stocks: 130,
+  current_stocks: 131,
+  planned_stocks: 130,
+  sectors: [],
+  added: [],
+  removed: [],
+  moved: [],
+};
+const STOCK_DISABLED =
+  'The monthly update adds the stocks. Turn it off to get stocks recommended.';
+
+function routeWithUniverse(state: UniverseState) {
+  mockedGet.mockImplementation((url: string) => {
+    if (url === '/api/v1/universe/update') return Promise.resolve({ data: state });
+    if (url === '/api/v1/universe/update/preview') return Promise.resolve({ data: PREVIEW });
+    return routeGet(url);
+  });
+}
+
+function renderBothCards() {
+  renderWithClient(
+    <MemoryRouter>
+      <MonthlyUpdateCard />
+      <RecommendAssetsCard />
+    </MemoryRouter>,
+  );
+}
 
 /** Route the model-catalog GET; anything else resolves empty. */
 function routeGet(url: string) {
@@ -75,5 +115,52 @@ describe('RecommendAssetsCard', () => {
       '/api/v1/recommendations',
       expect.objectContaining({ model: 'claude-opus-5-5' }),
     );
+  });
+
+  it('recommends only crypto while a universe target is set', async () => {
+    routeWithUniverse(TARGET_SET);
+    mockedPost.mockResolvedValue({ data: { id: 1 } });
+    renderWithClient(<RecommendAssetsCard />);
+
+    expect(await screen.findByText(STOCK_DISABLED)).toBeInTheDocument();
+    const stock = screen.getByRole('checkbox', { name: 'Stock' });
+    expect(stock).toBeDisabled();
+    expect(stock).toHaveAccessibleDescription(STOCK_DISABLED);
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Crypto' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Recommend' }));
+
+    expect(mockedPost).toHaveBeenCalledWith(
+      '/api/v1/recommendations',
+      expect.objectContaining({ categories: ['crypto'] }),
+    );
+  });
+
+  it('drops an already selected stock category once a target is saved', async () => {
+    routeWithUniverse(TARGET_OFF);
+    mockedPut.mockResolvedValue({ data: TARGET_SET });
+    renderBothCards();
+    await userEvent.type(await screen.findByLabelText('Target number of stocks'), '130');
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Stock' }));
+    expect(screen.getByRole('button', { name: 'Recommend' })).toBeEnabled();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    await screen.findByRole('heading', { name: 'Preview for 130 stocks' });
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText(STOCK_DISABLED)).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Stock' })).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Recommend' })).toBeDisabled();
+  });
+
+  it('offers stocks again once the target is turned off', async () => {
+    routeWithUniverse(TARGET_SET);
+    mockedPut.mockResolvedValue({ data: TARGET_OFF });
+    renderBothCards();
+    await screen.findByText(STOCK_DISABLED);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Turn off' }));
+
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Stock' })).toBeEnabled());
+    expect(screen.queryByText(STOCK_DISABLED)).not.toBeInTheDocument();
   });
 });

@@ -297,7 +297,8 @@ def _book_bot(db: Session, row: BrokerOrder, order: Order) -> None:
         book_entry_fill(
             db,
             bot,
-            asset_id=int(row.context.get("asset_id", 0)),
+            # Not the id from the order's context: that asset may be deleted by now.
+            asset_id=next((s.asset_id for s in bot.symbols if s.ticker == row.ticker), None),
             ticker=row.ticker,
             symbol=row.broker_symbol,
             quantity=quantity,

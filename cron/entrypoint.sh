@@ -28,6 +28,7 @@ reconcile|RECONCILE_SCHEDULE|/ai-portfolio/reconcile-daily|900
 learning-snapshot|LEARNING_SNAPSHOT_SCHEDULE|/ai-portfolio/daily-run-snapshot|900
 savings-plan|SAVINGS_PLAN_SCHEDULE|/savings-plans/book-due|900
 watchlist-update|WATCHLIST_UPDATE_SCHEDULE|/watchlist/update-due|1800
+universe-update|UNIVERSE_UPDATE_SCHEDULE|/universe/update-due|1800
 '
 
 # Schedules contain `*`; keep the shell from expanding them as file names.

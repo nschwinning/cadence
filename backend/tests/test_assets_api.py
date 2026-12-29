@@ -36,6 +36,10 @@ from cadence.config import settings
 _EXPECTED_CRITERIA = {"price", "avg_daily_turnover", "market_cap", "history"}
 
 _DETAIL_KEYS = {
+    "id",
+    "membership",
+    "is_pinned",
+    "removal_requested_at",
     "ticker",
     "name",
     "category",
@@ -167,6 +171,7 @@ def test_create_asset_success(client: TestClient) -> None:
         "fundamentals",
         "created_at",
         "removal_requested_at",
+        "is_pinned",
     }
     # The broker's canonical symbol is captured at add time; for a US equity it
     # equals the ticker.
@@ -652,6 +657,11 @@ def test_get_asset_details_success(client: TestClient) -> None:
     assert body["ticker"] == "AAPL"
     assert body["name"] == "Apple Inc."
     assert body["category"] == "stock"
+    assert (body["membership"], body["is_pinned"], body["removal_requested_at"]) == (
+        "universe",
+        False,
+        None,
+    )
     assert body["currency"] == "USD"
     assert body["current_price"] == 191.0
     assert body["previous_close"] == 188.0
