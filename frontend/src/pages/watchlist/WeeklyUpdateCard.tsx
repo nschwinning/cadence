@@ -5,9 +5,10 @@ import { RequireRole } from '../../auth/RequireRole';
 import { BUTTON_CLASS, Card } from '../../components/Card';
 import { LastUpdateSummary } from '../../components/LastUpdateSummary';
 import { QueryErrorState } from '../../components/QueryErrorState';
+import { WATCHLIST_INDEX_NAME } from '../../lib/universes';
 import type { WatchlistState, WatchlistUpdate } from '../../types/api';
 
-/** Allowed target in percent of the universe; the backend enforces the same range. */
+/** Allowed target in percent of the S&P 500 universe; the backend enforces the same range. */
 const MIN_PERCENT = 1;
 const MAX_PERCENT = 50;
 
@@ -67,7 +68,7 @@ function TargetForm({ state }: { readonly state: WatchlistState }) {
     >
       <div className="flex flex-wrap items-center gap-2">
         <label htmlFor="watchlist-target" className="text-sm text-slate-600">
-          Target size in % of the universe
+          Target size in % of the {WATCHLIST_INDEX_NAME} universe
         </label>
         <input
           id="watchlist-target"
@@ -104,7 +105,7 @@ function TargetForm({ state }: { readonly state: WatchlistState }) {
       <p aria-live="polite" className="text-sm text-slate-600">
         {percent === null
           ? `Enter a whole number from ${MIN_PERCENT} to ${MAX_PERCENT}.`
-          : `${percent}% of ${state.universe_size} universe assets means ${stockCount(targetSize(percent, state.universe_size))}.`}
+          : `${percent}% of the ${stockCount(state.universe_size)} in the ${WATCHLIST_INDEX_NAME} universe means ${stockCount(targetSize(percent, state.universe_size))}.`}
       </p>
       <p className="text-sm text-amber-800">
         Each week, stocks are removed and new ones added to reach this size. Portfolios sell
@@ -143,9 +144,15 @@ export function WeeklyUpdateCard() {
             <p className="text-sm text-slate-700">
               {state.target_percent === null || state.target_size === null
                 ? 'The weekly update is off.'
-                : `Target: ${state.target_percent}% of the universe, ${stockCount(state.target_size)}.`}{' '}
+                : `Target: ${stockCount(state.target_size)}, ${state.target_percent}% of the ${WATCHLIST_INDEX_NAME} universe.`}{' '}
               Current size: {stockCount(state.current_size)}.
             </p>
+            {state.target_percent !== null && (
+              <p className="text-sm text-slate-500">
+                The watchlist is also updated after each monthly update of the{' '}
+                {WATCHLIST_INDEX_NAME} universe, because stocks can move from here into it.
+              </p>
+            )}
             <RequireRole role="admin">
               <TargetForm state={state} />
             </RequireRole>

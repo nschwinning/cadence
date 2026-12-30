@@ -1,36 +1,43 @@
 import { useId, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { listAssets } from '../api/assets';
-import type { Asset } from '../types/api';
+import { useUniverses } from '../api/universe';
+import { parseUniverseKey, UNIVERSE_KEYS, UNIVERSE_NAMES } from '../lib/universes';
+import type { Asset, UniverseKey } from '../types/api';
+
+/** The universes the stock is in, without those it is being removed from. */
+function universesOf(asset: Asset): readonly UniverseKey[] {
+  return UNIVERSE_KEYS.filter((key) =>
+    asset.lists.some((entry) => entry.list === key && entry.removal_requested_at === null),
+  );
+}
 
 /**
- * A universe-backed, searchable multi-select for eligible universe equities. It
- * queries `listAssets({ search, membership: 'universe', category: 'stock' })` for
- * typeahead matches and lets the user build a set of tickers by picking from the
- * results — there is no free-text entry, so only real universe stocks can be
- * selected (mirroring the backend's membership validation). A "whole universe"
- * toggle selects every eligible universe equity at creation; while it is on the
- * individual picker is disabled because the set is resolved server-side.
+ * A searchable multi-select over the stocks of all universes. There is no free-text
+ * entry, so only stocks the server accepts can be selected. Instead of single stocks the
+ * user can choose all eligible stocks of one universe, which the server resolves.
  */
 export function AssetPicker({
   selected,
   onChange,
   wholeUniverse,
   onWholeUniverseChange,
-  wholeUniverseLabel = 'Trade the whole eligible universe',
-  wholeUniverseNote = 'The bot will trade every eligible universe equity, resolved at creation.',
+  wholeUniverseLabel = 'Trade all eligible stocks of one universe',
+  wholeUniverseNote = 'The bot will trade every stock of this universe that is eligible when it is created.',
 }: {
   /** Currently selected tickers (uppercase). */
   selected: string[];
   onChange: (tickers: string[]) => void;
-  /** Whether "whole universe" is chosen (individual picks ignored when true). */
-  wholeUniverse: boolean;
-  onWholeUniverseChange: (value: boolean) => void;
+  /** The universe whose eligible stocks are all chosen, or null for the single picks. */
+  wholeUniverse: UniverseKey | null;
+  onWholeUniverseChange: (universe: UniverseKey | null) => void;
   wholeUniverseLabel?: string;
   wholeUniverseNote?: string;
 }) {
   const [search, setSearch] = useState('');
   const listboxId = useId();
+  const universeSelectId = useId();
+  const { data: universes } = useUniverses();
   const trimmed = search.trim();
 
   // Typeahead over the eligible universe stocks. Disabled while "whole universe"
@@ -46,15 +53,15 @@ export function AssetPicker({
         direction: 'asc',
         categories: ['stock'],
         sectors: [],
-        membership: 'universe',
+        lists: UNIVERSE_KEYS,
       }),
-    enabled: !wholeUniverse && trimmed.length > 0,
+    enabled: wholeUniverse === null && trimmed.length > 0,
   });
 
   const selectedSet = useMemo(() => new Set(selected), [selected]);
-  // Hide already-selected tickers and stocks that are leaving the universe.
+  // Hide already-selected tickers and stocks that are leaving every universe.
   const results: Asset[] = (data?.items ?? []).filter(
-    (a) => !selectedSet.has(a.ticker) && a.removal_requested_at === null,
+    (a) => !selectedSet.has(a.ticker) && universesOf(a).length > 0,
   );
 
   const add = (ticker: string) => {
@@ -72,17 +79,37 @@ export function AssetPicker({
       <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
         <input
           type="checkbox"
-          checked={wholeUniverse}
-          onChange={(e) => onWholeUniverseChange(e.target.checked)}
+          checked={wholeUniverse !== null}
+          onChange={(e) => onWholeUniverseChange(e.target.checked ? 'sp500' : null)}
           className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
         />
         {wholeUniverseLabel}
       </label>
 
-      {wholeUniverse ? (
-        <p className="rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-          {wholeUniverseNote}
-        </p>
+      {wholeUniverse !== null ? (
+        <div className="rounded border border-slate-200 bg-slate-50 px-3 py-2">
+          <label htmlFor={universeSelectId} className="block text-sm font-medium text-slate-700">
+            Universe
+          </label>
+          <select
+            id={universeSelectId}
+            value={wholeUniverse}
+            onChange={(e) => onWholeUniverseChange(parseUniverseKey(e.target.value))}
+            className="mt-1 w-full rounded border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+          >
+            {UNIVERSE_KEYS.map((key) => {
+              const eligible = universes?.find((universe) => universe.key === key)?.eligible_stocks;
+              return (
+                <option key={key} value={key} disabled={eligible === 0}>
+                  {UNIVERSE_NAMES[key]}
+                  {eligible === 0 && ' (no stocks yet)'}
+                  {eligible !== undefined && eligible > 0 && ` (${eligible} eligible stocks)`}
+                </option>
+              );
+            })}
+          </select>
+          <p className="mt-2 text-xs text-slate-600">{wholeUniverseNote}</p>
+        </div>
       ) : (
         <>
           <div>
@@ -123,8 +150,13 @@ export function AssetPicker({
                       <span className="font-semibold text-slate-900">
                         {a.ticker}
                       </span>
-                      <span className="truncate text-xs text-slate-500">
+                      <span className="min-w-0 flex-1 truncate text-xs text-slate-500">
                         {a.name ?? ''}
+                      </span>
+                      <span className="shrink-0 text-xs text-slate-500">
+                        {universesOf(a)
+                          .map((key) => UNIVERSE_NAMES[key])
+                          .join(', ')}
                       </span>
                     </button>
                   </li>

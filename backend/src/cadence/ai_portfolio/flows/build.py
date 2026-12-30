@@ -37,6 +37,7 @@ from cadence.ai_portfolio.constants import (
 from cadence.ai_portfolio.events import get_event
 from cadence.ai_portfolio.params import AIBuildParams
 from cadence.ai_portfolio.prompts import get_active_rebalance_prompt
+from cadence.assets.category import UniverseKey
 from cadence.assets.market_data import MarketDataProvider
 from cadence.broker.base import Broker
 from cadence.config import settings
@@ -161,6 +162,7 @@ def run_build_event(
             use_price_ml=params.use_price_ml,
             use_news_sentiment=params.use_news_sentiment,
             include_watchlist=params.include_watchlist,
+            universe=UniverseKey(params.universe),
             churn_control_enabled=params.churn_control_enabled,
             churn_min_trade_usd=params.churn_min_trade_usd,
             churn_drift_band_pct=params.churn_drift_band_pct,

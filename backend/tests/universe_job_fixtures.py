@@ -8,7 +8,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import select
+from tests.asset_list_fixtures import mark
 from tests.backtest_fixtures import add_stock
 from tests.fakes import (
     FakeClients,
@@ -36,6 +37,7 @@ from cadence.api.routers.recommendations import (
     get_market_data_provider,
 )
 from cadence.api.routers.universe import get_index_source
+from cadence.assets.category import UniverseKey
 from cadence.assets.models import Asset
 from cadence.paper_trading.models import PaperTrade
 from cadence.platform_settings.service import set_universe_target
@@ -70,6 +72,8 @@ class UniverseJob:
 
     def post(self, *, now: datetime = MONDAY) -> Any:
         self.index.as_of = now.date()
+        if self.index.midcap is not None:
+            self.index.midcap.as_of = now.date()
 
         class Clock(datetime):
             @classmethod
@@ -95,8 +99,10 @@ class UniverseJob:
             for kind in ("added", "removed", "moved")
         }
 
-    def set_target(self, stocks: int | None = TARGET) -> None:
-        set_universe_target(self.rules.db, stocks, updated_by=self.admin_id)
+    def set_target(
+        self, stocks: int | None = TARGET, *, universe: UniverseKey = UniverseKey.SP500
+    ) -> None:
+        set_universe_target(self.rules.db, universe, stocks, updated_by=self.admin_id)
 
     def close_market(self) -> None:
         self.monkeypatch.setattr(self.rules.broker, "is_market_open", lambda: False)
@@ -115,11 +121,8 @@ class UniverseJob:
     def asset(self, ticker: str) -> Asset | None:
         return self.rules.db.scalar(select(Asset).where(Asset.ticker == ticker))
 
-    def mark(self, *tickers: str) -> None:
-        self.rules.db.execute(
-            update(Asset).where(Asset.ticker.in_(tickers)).values(removal_requested_at=MONDAY)
-        )
-        self.rules.db.expire_all()
+    def mark(self, *tickers: str, asset_list: str = "sp500") -> None:
+        mark(self.rules.db, *tickers, asset_list=asset_list)
 
     def forget(self, *tickers: str) -> None:
         """Take stocks out of the universe, so that the update has places to fill."""

@@ -14,9 +14,9 @@ from sqlalchemy.orm import Session
 from tests.fakes import FakeMarketDataProvider
 
 from cadence.api.schemas import TechnicalIndicatorConfig
-from cadence.assets.category import AssetCategory, AssetMembership
+from cadence.assets.category import AssetCategory
 from cadence.assets.market_data import HistoryBar
-from cadence.assets.models import Asset
+from cadence.assets.models import Asset, AssetListEntry
 from cadence.technical_indicators import constants as c
 from cadence.technical_indicators import service
 
@@ -84,7 +84,7 @@ def _add_watchlist_asset(session: Session, ticker: str) -> Asset:
         category=AssetCategory.STOCK.value,
         currency="USD",
         is_eligible=True,
-        membership=AssetMembership.WATCHLIST.value,
+        lists=[AssetListEntry(list="watchlist")],
         criteria_results=[],
     )
     session.add(asset)
@@ -140,7 +140,7 @@ def _add_universe_asset(session: Session, ticker: str) -> Asset:
         category=AssetCategory.STOCK.value,
         currency="USD",
         is_eligible=True,
-        membership=AssetMembership.UNIVERSE.value,
+        lists=[AssetListEntry(list="sp500")],
         criteria_results=[],
     )
     session.add(asset)

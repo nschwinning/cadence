@@ -1361,6 +1361,7 @@ def _build_crypto_session(
     client: TestClient, db_session: Session, executor: ManualExecutor
 ) -> str:
     """Seed a crypto asset and build a session that holds it; return its id."""
+    _seed_universe(db_session, _provider())
     assets_service.add_asset(db_session, "BTC-USD", _crypto_provider(), StubBroker())
     agent = FakeAIPortfolioAgent(
         build_result=AIPortfolioBuildResult(

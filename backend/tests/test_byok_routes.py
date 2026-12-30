@@ -24,6 +24,7 @@ from tests.test_user_ownership import (  # noqa: F401  (fixtures)
 from cadence.accounts.models import LEGACY_OWNER_ID
 from cadence.ai_portfolio.models import AIPortfolioEvent
 from cadence.assets import service as assets_service
+from cadence.assets.category import UniverseKey
 from cadence.assets.models import Asset
 from cadence.assets.universe_agent import UniverseEvaluationOutput, UniverseSummary
 from cadence.broker.stub import StubBroker
@@ -162,7 +163,7 @@ def test_universe_evaluation_runs_on_the_platform_key_set(
     db_session.add(asset_row)
     db_session.flush()
 
-    assets_service.generate_evaluation(db_session, _Agent(), [asset_row])
+    assets_service.generate_evaluation(db_session, _Agent(), UniverseKey.SP500, [asset_row])
 
     assert len(seen) == 1 and seen[0] is not None
     assert seen[0].is_platform

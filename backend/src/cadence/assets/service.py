@@ -22,8 +22,10 @@ from sqlalchemy.sql.expression import ColumnElement, UnaryExpression
 from cadence.agents import llm_trace
 from cadence.assets.category import (
     SUPPORTED_CATEGORIES,
+    UNIVERSE_LISTS,
     AssetCategory,
-    AssetMembership,
+    AssetList,
+    UniverseKey,
 )
 from cadence.assets.errors import (
     AssetBeingRemovedError,
@@ -42,12 +44,14 @@ from cadence.assets.fundamentals import (
     FundamentalsProvider,
     FundamentalsStatus,
 )
+from cadence.assets.lists import entry_of, in_lists, is_kept
 from cadence.assets.market_data import HistoryBar, MarketDataProvider
 from cadence.assets.metrics import derive_metrics
 from cadence.assets.models import (
     Asset,
     AssetDailySnapshot,
     AssetFundamentals,
+    AssetListEntry,
     AssetUniverseEvaluation,
 )
 from cadence.assets.universe_agent import (
@@ -61,6 +65,7 @@ from cadence.broker.models import AssetClass, BrokerAsset
 from cadence.credentials.context import run_keys
 from cadence.credentials.service import PLATFORM, key_set
 from cadence.price_history import service as price_history_service
+from cadence.universe.constants import UNIVERSES
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +81,7 @@ def add_asset(
     provider: MarketDataProvider,
     broker: Broker,
     allowed_categories: Collection[AssetCategory] | None = None,
-    membership: AssetMembership = AssetMembership.UNIVERSE,
+    asset_list: AssetList = AssetList.SP500,
     fundamentals: FundamentalsProvider | None = None,
 ) -> Asset:
     """Fetch, classify, convert, verify tradability, evaluate, and persist an asset.
@@ -92,10 +97,10 @@ def add_asset(
     used by manual add and the recommender) only the supported-category gate
     applies, so those callers are unchanged.
 
-    ``membership`` stamps the bucket the asset is persisted into — ``UNIVERSE``
-    (the default, for manual adds and universe recommendations) or ``WATCHLIST``
-    (for watchlist-targeted recommendation runs). Eligibility is recorded the same
-    way regardless; this method never rejects an asset for being ineligible.
+    ``asset_list`` is the universe or the watchlist a stock joins; a stock that is
+    already stored because of another list joins it without a second record. Crypto
+    joins no list, because it is part of every universe. Eligibility is recorded the
+    same way regardless; this method never rejects an asset for being ineligible.
 
     ``fundamentals`` optionally supplies a :class:`FundamentalsProvider`; when
     given and the created asset is a stock, its SEC EDGAR fundamentals are fetched
@@ -107,7 +112,8 @@ def add_asset(
     and the quarterly refresh backfills the asset later.
 
     Raises:
-        DuplicateAssetError: if the (normalized) ticker already exists.
+        DuplicateAssetError: if the (normalized) ticker is already in the list, is
+            stored crypto, or would be on the watchlist and in the S&P 500 at once.
         UnknownTickerError: if the provider has no data for the ticker.
         MarketDataUnavailableError: on provider/FX failure (nothing persisted).
         UnsupportedCategoryError: if the instrument's category is not tradeable
@@ -124,7 +130,8 @@ def add_asset(
         select(Asset).where(Asset.ticker == normalized)
     ).scalar_one_or_none()
     if existing is not None:
-        raise DuplicateAssetError(f"Asset {normalized!r} already exists")
+        _require_allowed(normalized, AssetCategory(existing.category), allowed_categories)
+        return _join_list(session, existing, asset_list)
 
     # May raise UnknownTickerError / MarketDataUnavailableError before any
     # persistence, guaranteeing no partial rows.
@@ -146,7 +153,8 @@ def add_asset(
             select(Asset).where(Asset.ticker == normalized)
         ).scalar_one_or_none()
         if existing is not None:
-            raise DuplicateAssetError(f"Asset {normalized!r} already exists")
+            _require_allowed(normalized, AssetCategory(existing.category), allowed_categories)
+            return _join_list(session, existing, asset_list)
 
     # Only tradeable categories (stock, crypto) may enter the universe; reject
     # anything else before persistence so no untradeable row is ever stored.
@@ -158,12 +166,7 @@ def add_asset(
 
     # Optional scope narrowing (AI discovery): reject an otherwise-supported
     # category that the caller did not allow, before persistence.
-    if allowed_categories is not None and derived.category not in allowed_categories:
-        allowed = ", ".join(sorted(c.value for c in allowed_categories))
-        raise UnsupportedCategoryError(
-            f"Asset {normalized!r} has category {derived.category.value!r} "
-            f"outside the allowed scope ({allowed})"
-        )
+    _require_allowed(normalized, derived.category, allowed_categories)
 
     # Authoritative tradability check: confirm the brokerage lists the asset and
     # capture its canonical symbol. A missing/untradable asset is rejected before
@@ -188,7 +191,11 @@ def add_asset(
         city=derived.city,
         employees=derived.employees,
         website=derived.website,
-        membership=membership.value,
+        lists=(
+            []
+            if derived.category == AssetCategory.CRYPTO
+            else [AssetListEntry(list=asset_list.value)]
+        ),
     )
     _store_evaluation(
         asset, derived.metrics, evaluate(derived.metrics, derived.category)
@@ -208,6 +215,39 @@ def add_asset(
     if fundamentals is not None and derived.category == AssetCategory.STOCK:
         record_fundamentals(session, asset, fundamentals)
 
+    return asset
+
+
+# The watchlist follows the S&P 500, so no stock is in both.
+_EXCLUDED_LIST = {
+    AssetList.SP500: AssetList.WATCHLIST,
+    AssetList.WATCHLIST: AssetList.SP500,
+}
+
+
+def _require_allowed(
+    ticker: str, category: AssetCategory, allowed_categories: Collection[AssetCategory] | None
+) -> None:
+    """Raise :class:`UnsupportedCategoryError` for a category the caller did not allow."""
+    if allowed_categories is not None and category not in allowed_categories:
+        allowed = ", ".join(sorted(c.value for c in allowed_categories))
+        raise UnsupportedCategoryError(
+            f"Asset {ticker!r} has category {category.value!r} "
+            f"outside the allowed scope ({allowed})"
+        )
+
+
+def _join_list(session: Session, asset: Asset, asset_list: AssetList) -> Asset:
+    """Add a stored stock to another list, or raise :class:`DuplicateAssetError`."""
+    excluded = _EXCLUDED_LIST.get(asset_list)
+    if (
+        asset.category == AssetCategory.CRYPTO.value
+        or entry_of(asset, asset_list) is not None
+        or (excluded is not None and entry_of(asset, excluded) is not None)
+    ):
+        raise DuplicateAssetError(f"Asset {asset.ticker!r} already exists")
+    asset.lists.append(AssetListEntry(list=asset_list.value))
+    session.commit()
     return asset
 
 
@@ -510,8 +550,8 @@ def _search_filter(search: str | None) -> ColumnElement[bool] | None:
 def _filters(
     search: str | None,
     categories: list[str] | None,
-    sectors: list[str] | None = None,
-    membership: AssetMembership | None = AssetMembership.UNIVERSE,
+    sectors: list[str] | None,
+    lists: Collection[AssetList] | None,
 ) -> list[ColumnElement[bool]]:
     """Build the combined WHERE conditions shared by list and count.
 
@@ -521,10 +561,8 @@ def _filters(
     rows whose sector is among the selected slugs, so null-sector rows are
     excluded whenever any sector is selected (``NULL NOT IN (...)``).
 
-    ``membership`` restricts to a single bucket and defaults to ``UNIVERSE`` so
-    every caller that does not opt out sees only the tradable universe (watchlist
-    assets never leak into trading/analytics reads). Pass ``membership=None`` to
-    include every bucket (used by the recommender's cross-bucket dedupe).
+    ``lists`` restricts to the assets of any of these lists (see :func:`in_lists`);
+    ``None`` means every stored asset.
     """
     conditions: list[ColumnElement[bool]] = []
     search_condition = _search_filter(search)
@@ -534,8 +572,8 @@ def _filters(
         conditions.append(Asset.category.in_(categories))
     if sectors:
         conditions.append(Asset.sector.in_(sectors))
-    if membership is not None:
-        conditions.append(Asset.membership == AssetMembership(membership).value)
+    if lists is not None:
+        conditions.append(in_lists(lists))
     return conditions
 
 
@@ -564,6 +602,7 @@ def _order_by(sort: str, direction: str) -> list[UnaryExpression[Any]]:
 def list_assets(
     session: Session,
     *,
+    lists: Collection[AssetList] | None,
     limit: int | None = None,
     offset: int = 0,
     search: str | None = None,
@@ -571,17 +610,17 @@ def list_assets(
     direction: str = "asc",
     categories: list[str] | None = None,
     sectors: list[str] | None = None,
-    membership: AssetMembership | None = AssetMembership.UNIVERSE,
 ) -> list[Asset]:
     """Return stored assets in the requested order, optionally paged/filtered.
 
     ``search`` filters by ticker or instrument name (case-insensitive
     substring), ``categories`` restricts to the given instrument categories,
     and ``sectors`` restricts to the given economic sectors (empty/``None`` =
-    all for each); all are applied across the whole universe and compose (AND).
-    ``membership`` restricts to a single bucket and defaults to ``UNIVERSE``, so
-    every trading/analytics caller sees only the universe; pass ``None`` for all
-    buckets or ``WATCHLIST`` for the watchlist listing. ``sort``
+    all for each); all are applied across the chosen lists and compose (AND).
+    ``lists`` restricts to the assets of any of these lists, each once, with all
+    crypto as soon as a universe is among them. Trading candidates always name
+    their lists; ``None`` returns every stored asset, for reads that must also
+    find stocks an owner still holds. ``sort``
     (``ticker``/``name``) and ``direction`` (``asc``/``desc``) order the result
     deterministically (default ``ticker asc``). ``limit``/``offset`` page the
     ordered result; ``limit=None`` returns all matching rows.
@@ -592,10 +631,10 @@ def list_assets(
     # fundamentals opt-in state.
     stmt = (
         select(Asset)
-        .options(selectinload(Asset.fundamentals))
+        .options(selectinload(Asset.fundamentals), selectinload(Asset.lists))
         .order_by(*_order_by(sort, direction))
     )
-    for condition in _filters(search, categories, sectors, membership):
+    for condition in _filters(search, categories, sectors, lists):
         stmt = stmt.where(condition)
     if offset:
         stmt = stmt.offset(offset)
@@ -606,52 +645,85 @@ def list_assets(
 
 def count_assets(
     session: Session,
+    *,
+    lists: Collection[AssetList] | None,
     search: str | None = None,
     categories: list[str] | None = None,
     sectors: list[str] | None = None,
-    membership: AssetMembership | None = AssetMembership.UNIVERSE,
 ) -> int:
-    """Count stored assets matching the filters (``UNIVERSE`` membership by default)."""
+    """Count stored assets matching the filters (see :func:`list_assets`)."""
     stmt = select(func.count()).select_from(Asset)
-    for condition in _filters(search, categories, sectors, membership):
+    for condition in _filters(search, categories, sectors, lists):
         stmt = stmt.where(condition)
     return session.execute(stmt).scalar_one()
 
 
-def list_tickers_being_removed(session: Session) -> list[str]:
-    """Return the tickers of stocks that are sold and then deleted."""
-    return list(session.scalars(select(Asset.ticker).where(Asset.removal_requested_at.is_not(None))))
+def list_marked_assets(session: Session) -> list[Asset]:
+    """Return the stocks that are being removed from at least one list."""
+    return list(
+        session.scalars(
+            select(Asset)
+            .options(selectinload(Asset.lists))
+            .where(Asset.lists.any(AssetListEntry.removal_requested_at.is_not(None)))
+            .order_by(Asset.ticker)
+        )
+    )
 
 
-def set_pinned(session: Session, asset_id: int, is_pinned: bool) -> Asset:
-    """Pin a universe stock so that no universe update removes it, or unpin it.
+def list_eligible_stocks(
+    session: Session, lists: Collection[AssetList] = UNIVERSE_LISTS
+) -> list[Asset]:
+    """Every stock of these lists that is eligible and not being removed from all of them."""
+    stocks = list_assets(
+        session, lists=lists, categories=[AssetCategory.STOCK.value], limit=None
+    )
+    return [stock for stock in stocks if stock.is_eligible and is_kept(stock, lists)]
+
+
+def list_tickers_to_sell(session: Session, lists: Collection[AssetList]) -> list[str]:
+    """Tickers being removed that a portfolio with these lists must not hold any more."""
+    return [asset.ticker for asset in list_marked_assets(session) if not is_kept(asset, lists)]
+
+
+def set_pinned(session: Session, asset_id: int, universe: UniverseKey, is_pinned: bool) -> Asset:
+    """Pin a stock in one universe so that no update of it removes the stock, or unpin it.
 
     Raises:
         AssetNotFoundError: if there is no such asset.
-        PinNotAllowedError: if it is not a universe stock.
-        AssetBeingRemovedError: if it is already being removed.
+        PinNotAllowedError: if it is not a stock of this universe.
+        AssetBeingRemovedError: if it is already being removed from this universe.
     """
     asset = session.get(Asset, asset_id)
     if asset is None:
         raise AssetNotFoundError(f"Asset {asset_id} not found")
-    if (
-        asset.membership != AssetMembership.UNIVERSE.value
-        or asset.category != AssetCategory.STOCK.value
-    ):
-        raise PinNotAllowedError("Only stocks of the universe can be pinned.")
-    if asset.removal_requested_at is not None:
+    entry = entry_of(asset, AssetList(universe.value))
+    if entry is None:
+        raise PinNotAllowedError(
+            f"Only stocks of the {UNIVERSES[universe].name} universe can be pinned in it."
+        )
+    if entry.removal_requested_at is not None:
         raise AssetBeingRemovedError(f"{asset.ticker} is already being removed.")
-    asset.is_pinned = is_pinned
+    entry.is_pinned = is_pinned
     session.commit()
     return asset
 
 
-def delete_asset(session: Session, asset_id: int) -> bool:
-    """Hard-delete an asset by id. Return whether it existed."""
+def delete_asset(session: Session, asset_id: int, asset_list: AssetList | None = None) -> bool:
+    """Hard-delete an asset, or with ``asset_list`` only take it out of this list.
+
+    A stock taken out of its last list is deleted. Returns whether there was
+    something to delete.
+    """
     asset = session.get(Asset, asset_id)
     if asset is None:
         return False
-    session.delete(asset)
+    if asset_list is not None:
+        entry = entry_of(asset, asset_list)
+        if entry is None:
+            return False
+        asset.lists.remove(entry)
+    if asset_list is None or not asset.lists:
+        session.delete(asset)
     session.commit()
     return True
 
@@ -767,7 +839,7 @@ def _serialize_criteria(result: EvaluationResult) -> list[dict[str, Any]]:
 _TOP_CONCENTRATIONS = 3
 
 
-def _universe_summary(assets: list[Asset]) -> UniverseSummary:
+def _universe_summary(universe: UniverseKey, assets: list[Asset]) -> UniverseSummary:
     """Build the compact, prompt-ready summary of the universe for the agent.
 
     Counts by category and by sector ("none" for a null sector), the eligibility
@@ -815,6 +887,8 @@ def _universe_summary(assets: list[Asset]) -> UniverseSummary:
         )
     )
     return UniverseSummary(
+        name=UNIVERSES[universe].name,
+        index=UNIVERSES[universe].index,
         total=total,
         eligible_count=eligible,
         ineligible_count=total - eligible,
@@ -865,26 +939,21 @@ def _universe_fingerprint(assets: list[Asset]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def get_universe_assets(session: Session) -> list[Asset]:
-    """Return the full universe (ticker asc) for evaluation/fingerprinting.
+def get_universe_assets(session: Session, universe: UniverseKey) -> list[Asset]:
+    """The universe's stocks and crypto (ticker asc), or nothing while it has no stock.
 
-    Restricted to ``UNIVERSE`` members so watchlist assets never enter the
-    universe evaluation or its change-detection fingerprint.
+    A universe is only evaluated when it has a stock of its own.
     """
-    return list(
-        session.scalars(
-            select(Asset)
-            .where(Asset.membership == AssetMembership.UNIVERSE.value)
-            .order_by(Asset.ticker)
-        )
-    )
+    assets = list_assets(session, lists=[AssetList(universe.value)])
+    has_stock = any(asset.category != AssetCategory.CRYPTO.value for asset in assets)
+    return assets if has_stock else []
 
 
-def get_evaluation(session: Session) -> AssetUniverseEvaluation | None:
-    """Return the single current universe evaluation, or ``None`` if none exists."""
+def get_evaluation(session: Session, universe: UniverseKey) -> AssetUniverseEvaluation | None:
+    """Return the current evaluation of this universe, or ``None`` if none exists."""
     return session.scalars(
-        select(AssetUniverseEvaluation).order_by(AssetUniverseEvaluation.id.desc())
-    ).first()
+        select(AssetUniverseEvaluation).where(AssetUniverseEvaluation.universe == universe.value)
+    ).one_or_none()
 
 
 def evaluation_outdated(
@@ -897,12 +966,13 @@ def evaluation_outdated(
 def generate_evaluation(
     session: Session,
     agent: UniverseEvaluationAgent,
+    universe: UniverseKey,
     assets: list[Asset],
 ) -> AssetUniverseEvaluation | None:
-    """Generate and persist the universe evaluation, replacing any prior record.
+    """Generate and persist the evaluation of one universe, replacing its prior record.
 
     Summarizes ``assets``, asks the agent for a narrative + findings, and upserts
-    the single evaluation row with the content, the universe fingerprint, the
+    the universe's single evaluation row with the content, the universe fingerprint, the
     model id, and a fresh ``generated_at``. The agent call happens before any DB
     mutation, so an :class:`AssetEvaluationUnavailableError` leaves any existing
     row untouched. An empty universe returns ``None`` without calling the agent.
@@ -910,7 +980,7 @@ def generate_evaluation(
     if not assets:
         return None
 
-    summary = _universe_summary(assets)
+    summary = _universe_summary(universe, assets)
     # Compute the fingerprint first so it can double as the run's trace id: it is
     # persisted on the evaluation row, so a proxy usage record tagged with it
     # correlates back to this evaluation.
@@ -921,9 +991,10 @@ def generate_evaluation(
     model = get_universe_evaluation_model()
     generated_at = datetime.now(tz=UTC)
 
-    evaluation = get_evaluation(session)
+    evaluation = get_evaluation(session, universe)
     if evaluation is None:
         evaluation = AssetUniverseEvaluation(
+            universe=universe.value,
             narrative=output.narrative,
             strengths=list(output.strengths),
             concerns=list(output.concerns),

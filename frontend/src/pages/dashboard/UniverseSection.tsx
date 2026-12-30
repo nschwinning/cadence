@@ -12,24 +12,26 @@ import { RANGE_PHRASE } from './rangeLabel';
 const CARD_CLASS = 'rounded-lg border border-slate-200 bg-white shadow-sm';
 
 /**
- * The universe section: a range-independent balance summary (current composition)
- * and the range-driven best/worst market performers. The balance tiles stay put
+ * The universe section: a range-independent balance summary (current composition) per
+ * universe and the range-driven best/worst market performers. The balance tiles stay put
  * as the range changes while the performer lists re-rank. The performers carry
  * their own range chip so they read as range-scoped even though they sit beside the
  * range-independent balance summary.
  */
 export function UniverseSection({
-  balance,
+  balances,
   performers,
   range,
 }: {
-  balance: DashboardUniverseBalance;
+  balances: readonly DashboardUniverseBalance[];
   performers: DashboardUniversePerformers;
   range: DashboardRange;
 }) {
   return (
     <div className="flex flex-col gap-6">
-      <BalanceSummary balance={balance} />
+      {balances.map((balance) => (
+        <BalanceSummary key={balance.universe} balance={balance} />
+      ))}
       <div className="flex flex-col gap-3">
         <div className="flex items-baseline gap-2">
           <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
@@ -54,11 +56,14 @@ export function UniverseSection({
 /** Current composition tiles — stable across range changes. */
 function BalanceSummary({ balance }: { balance: DashboardUniverseBalance }) {
   return (
-    <div className="flex flex-col gap-3">
+    <section
+      aria-label={`${balance.name} composition`}
+      className="flex flex-col gap-3"
+    >
       <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
-        Composition{' '}
+        {balance.name}{' '}
         <span className="font-normal normal-case text-slate-400">
-            · as it stands now
+          · composition as it stands now
         </span>
       </h3>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -90,7 +95,7 @@ function BalanceSummary({ balance }: { balance: DashboardUniverseBalance }) {
         }
       />
       </div>
-    </div>
+    </section>
   );
 }
 

@@ -14,6 +14,7 @@ from tests.fakes import FakeClients
 
 from cadence.agents import build_agent
 from cadence.agents.tools import web_search
+from cadence.assets.category import UniverseKey
 from cadence.credentials.context import run_keys
 from cadence.recommendations import agent as agent_module
 from cadence.recommendations.agent import (
@@ -101,10 +102,24 @@ def test_prompt_includes_composition_and_diversification_steer() -> None:
     assert "energy 0" in prompt
     assert "United States 9" in prompt
     assert "Germany 3" in prompt
-    # The diversification steer and the major-index preference are present.
     assert "under-represented" in prompt
-    for index_name in ("STOXX Europe 600", "DAX", "S&P 500", "Dow Jones"):
-        assert index_name in prompt
+    assert "for the S&P 500 universe" in prompt
+    assert "follows the S&P 500 index" in prompt
+
+
+def test_prompt_names_the_universe_of_the_run() -> None:
+    prompt = build_recommendation_prompt(
+        categories=["stock"],
+        count=3,
+        criteria=_criteria(),
+        composition=_populated_composition(),
+        exclude_tickers=[],
+        universe=UniverseKey.SP_MIDCAP_400,
+    )
+
+    assert "for the S&P MidCap 400 universe" in prompt
+    assert "follows the S&P MidCap 400 index" in prompt
+    assert "S&P 500" not in prompt
 
 
 def test_prompt_handles_empty_universe() -> None:

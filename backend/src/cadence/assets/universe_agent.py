@@ -71,9 +71,12 @@ class UniverseSummary:
     symbol (foreign/unpriceable listings). ``sector_roster`` lists the actual
     holdings grouped by sector (crypto under its own ``"Crypto"`` heading,
     no-sector equities under ``"Unsectored"``) so the agent knows exactly which
-    assets are already present and does not suggest adding them.
+    assets are already present and does not suggest adding them. ``name`` and
+    ``index`` say which universe this is and which index its stocks come from.
     """
 
+    name: str
+    index: str
     total: int
     eligible_count: int
     ineligible_count: int
@@ -172,7 +175,8 @@ def build_universe_evaluation_prompt(summary: UniverseSummary) -> str:
     else:
         unpriceable_line = "none"
     return f"""
-Assess this asset universe as a whole.
+Assess the "{summary.name}" asset universe as a whole. It follows the
+{summary.index} index.
 
 Totals: {summary.total} assets ({summary.eligible_count} eligible,
 {summary.ineligible_count} ineligible).

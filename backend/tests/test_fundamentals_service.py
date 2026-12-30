@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from tests.fakes import FakeBroker, FakeFundamentalsProvider, FakeMarketDataProvider
 
 from cadence.assets import service
-from cadence.assets.category import AssetCategory, AssetMembership
+from cadence.assets.category import AssetCategory, AssetList
 from cadence.assets.fundamentals import (
     SOURCE_SEC_EDGAR,
     Fundamentals,
@@ -48,7 +48,7 @@ def _add_watchlist_asset(db_session: Session, ticker: str = "WATCH") -> Asset:
         ticker,
         _provider(),
         FakeBroker(),
-        membership=AssetMembership.WATCHLIST,
+        asset_list=AssetList.WATCHLIST,
     )
 
 

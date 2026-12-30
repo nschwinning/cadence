@@ -17,6 +17,7 @@ import { Modal } from '../../components/Modal';
 import { Pagination } from '../../components/Pagination';
 import { QueryErrorState } from '../../components/QueryErrorState';
 import { formatTooltipDate } from '../../lib/format';
+import { UNIVERSE_NAMES } from '../../lib/universes';
 import type { BacktestListItem, BacktestRunSummary } from '../../types/api';
 import { StartBacktestForm } from './StartBacktestForm';
 import {
@@ -117,7 +118,10 @@ function RunRow({ run, showOwner }: { run: BacktestListItem; showOwner: boolean 
           {new Date(run.created_at).toLocaleString()}
         </Link>
       </td>
-      <td className="px-4 py-3 text-slate-700">{KIND_LABELS[run.kind]}</td>
+      <td className="px-4 py-3 text-slate-700">
+        {KIND_LABELS[run.kind]}
+        {run.kind === 'portfolio' && ` · ${UNIVERSE_NAMES[run.universe]}`}
+      </td>
       <td className="px-4 py-3">
         <div className="flex flex-col items-start gap-1">
           <BacktestStatusBadge status={run.status} />

@@ -102,12 +102,14 @@ Alpaca (needed to trade), OpenAI and/or Anthropic (each model needs its provider
 SerpAPI (AI web research) and optionally Pushover. Without keys a user can browse but not trade or
 run the AI; actions answer "Add your keys in Settings". Their portfolios, bots, orchestrators and
 scheduled jobs use only their own keys. Admins also edit the **platform keys** on the Admin page,
-which only the shared jobs use (universe evaluation, asset recommendations, the weekly watchlist
-update, the monthly universe update, asset lookups, bot summaries, the market clock). The watchlist
+which only the shared jobs use (universe evaluations, asset recommendations, the weekly watchlist
+update, the monthly updates of both universes, asset lookups, bot summaries, the market clock). The watchlist
 update needs the platform's Alpaca keys and the key of the recommender model's provider, the universe
-update only the Alpaca keys. The result of each goes to the Pushover keys of the admin who last set its
-target, a portfolio's sales to those of the portfolio's owner. The universe update also needs outgoing
-HTTPS to `en.wikipedia.org` and `www.ssga.com`. The deployment's paper/live mode (`ALPACA_PAPER`,
+updates only the Alpaca keys. The result of each goes to the Pushover keys of the admin who last set its
+target, a portfolio's sales to those of the portfolio's owner. The universe updates also need outgoing
+HTTPS to `en.wikipedia.org` and `www.ssga.com`. An hourly run carries out at most one update, the S&P 500
+before the S&P MidCap 400. The watchlist is updated once a week and once more after each update of the
+S&P 500 universe. The deployment's paper/live mode (`ALPACA_PAPER`,
 `ALPACA_ALLOW_LIVE`) stays in `.env`; a user's Alpaca keys must match it. Alpaca keys can't be
 changed while the user still has an open portfolio, an active bot or orchestrator.
 

@@ -7,10 +7,10 @@ from datetime import date, datetime
 from enum import Enum
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
 from cadence.ai_portfolio.constants import RuleVersion
-from cadence.assets.category import AssetMembership, AssetScope
+from cadence.assets.category import AssetList, AssetScope, UniverseKey
 from cadence.backtests.constants import (
     DEFAULT_FEE_BPS,
     DEFAULT_INITIAL_CAPITAL,
@@ -42,7 +42,7 @@ from cadence.savings_plans.constants import PaymentOutcome, SavingsPlanFrequency
 from cadence.savings_plans.errors import InvalidSavingsPlanError
 from cadence.savings_plans.schedule import SavingsPlanTerms, validate_terms
 from cadence.strategy_bots.constants import BotValueResolution, MarketDataFeed
-from cadence.universe.constants import MAX_TARGET_STOCKS, MIN_TARGET_STOCKS
+from cadence.universe.constants import UNIVERSES
 from cadence.watchlist.constants import (
     MAX_TARGET_PERCENT,
     MIN_TARGET_PERCENT,
@@ -80,6 +80,9 @@ class AssetCreate(BaseModel):
     """Request body for adding an asset by ticker."""
 
     ticker: str = Field(..., min_length=1, description="Ticker symbol, e.g. AAPL")
+    universe: UniverseKey = Field(
+        default=UniverseKey.SP500, description="The universe a stock joins; crypto joins all"
+    )
 
 
 class CriterionResult(BaseModel):
@@ -147,6 +150,18 @@ class PriceMlRefreshRead(BaseModel):
     model_version: str
 
 
+class AssetListRead(BaseModel):
+    """That a stock is in a list, with its pin and its removal mark there."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    list: AssetList
+    # A pinned universe stock is never removed by the monthly update.
+    is_pinned: bool
+    # Set while an update is removing the stock from this list.
+    removal_requested_at: datetime | None
+
+
 class AssetRead(BaseModel):
     """Full snapshot of a stored asset, including its eligibility breakdown."""
 
@@ -160,19 +175,14 @@ class AssetRead(BaseModel):
     sector: str | None
     exchange: str | None
     currency: str
-    # Which bucket the asset belongs to: the tradable ``universe`` (default) or
-    # the ``watchlist`` of emerging candidates.
-    membership: str = AssetMembership.UNIVERSE.value
+    # The universes and the watchlist the stock is in; empty for crypto.
+    lists: list[AssetListRead] = []
     market_cap_usd: float | None
     avg_daily_turnover_usd: float | None
     history_years: float | None
     is_eligible: bool
     criteria_results: list[CriterionResult]
     created_at: datetime
-    # Set while an update is removing the stock from the universe or the watchlist.
-    removal_requested_at: datetime | None = None
-    # A pinned universe stock is never removed by the monthly update.
-    is_pinned: bool = False
     # Company fundamentals (SEC EDGAR), fetched on creation for every stock asset
     # and refreshed quarterly. ``None`` for assets that have no fundamentals row
     # (e.g. crypto, or a stock not yet reached by a refresh).
@@ -180,8 +190,9 @@ class AssetRead(BaseModel):
 
 
 class AssetPinUpdate(BaseModel):
-    """Whether a universe stock is pinned."""
+    """Whether a stock is pinned in a universe."""
 
+    universe: UniverseKey = UniverseKey.SP500
     is_pinned: bool
 
 
@@ -232,17 +243,18 @@ class WatchlistStateRead(BaseModel):
 
 
 class WatchlistTargetUpdate(BaseModel):
-    """The target size in percent of the universe; ``None`` turns updates off."""
+    """The target size in percent of the S&P 500 universe; ``None`` turns updates off."""
 
     percent: int | None = Field(ge=MIN_TARGET_PERCENT, le=MAX_TARGET_PERCENT)
 
 
 class UniverseUpdateRead(BaseModel):
-    """One automatic update of the universe's stocks."""
+    """One automatic update of a universe's stocks."""
 
     model_config = ConfigDict(from_attributes=True)
 
     id: int
+    universe: UniverseKey
     started_at: datetime
     finished_at: datetime | None
     status: UpdateStatus
@@ -269,20 +281,49 @@ class UniverseStateRead(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+    universe: UniverseKey
     baseline_index: str
     target_stocks: int | None
     current_stocks: int
     last_update: UniverseUpdateRead | None
 
 
+class UniverseRead(BaseModel):
+    """A universe with its index, its allowed and current target, and its size.
+
+    ``current_stocks`` and ``eligible_stocks`` leave out crypto and stocks being removed.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    key: UniverseKey
+    name: str
+    index: str
+    benchmark: Benchmark
+    min_target_stocks: int
+    max_target_stocks: int
+    target_stocks: int | None
+    current_stocks: int
+    eligible_stocks: int
+    last_update: UniverseUpdateRead | None
+
+
 class UniverseTargetUpdate(BaseModel):
-    """The target number of universe stocks; ``None`` turns updates off."""
+    """The target number of stocks of a universe; ``None`` turns its updates off."""
 
-    stocks: int | None = Field(ge=MIN_TARGET_STOCKS, le=MAX_TARGET_STOCKS)
+    universe: UniverseKey = UniverseKey.SP500
+    stocks: int | None
+
+    @model_validator(mode="after")
+    def _check_range(self) -> UniverseTargetUpdate:
+        universe = UNIVERSES[self.universe]
+        if self.stocks is not None and not universe.allows_target(self.stocks):
+            raise ValueError(universe.target_range_text)
+        return self
 
 
-class UniverseRemovalPreview(ChangedStockRead):
-    """A stock an update would remove, and how many active portfolios hold it."""
+class UniverseSalePreview(ChangedStockRead):
+    """A stock an update would remove or move, and how many active portfolios would sell it."""
 
     asset_id: int
     portfolios: int
@@ -310,8 +351,8 @@ class UniversePreviewRead(BaseModel):
     current_stocks: int
     planned_stocks: int
     added: list[ChangedStockRead]
-    removed: list[UniverseRemovalPreview]
-    moved: list[ChangedStockRead]
+    removed: list[UniverseSalePreview]
+    moved: list[UniverseSalePreview]
     sectors: list[UniverseSectorPreview]
 
 
@@ -371,9 +412,7 @@ class AssetDetailRead(BaseModel):
     """
 
     id: int
-    membership: str
-    is_pinned: bool
-    removal_requested_at: datetime | None
+    lists: list[AssetListRead]
     ticker: str
     name: str | None
     category: str
@@ -412,6 +451,10 @@ class RecommendationRunCreate(BaseModel):
         description="Which bucket to populate: 'universe' (default) or "
         "'watchlist' (emerging companies; stock-only).",
     )
+    universe: UniverseKey = Field(
+        default=UniverseKey.SP500,
+        description="The universe to populate; without effect for the watchlist",
+    )
     model: AIModel | None = Field(
         default=None,
         description="AI model to run on (from the shared catalog). Omit to use "
@@ -437,6 +480,8 @@ class RecommendationRunRead(BaseModel):
     status: str
     # Which bucket the run populates ('universe' default, or 'watchlist').
     target: str = RunTarget.UNIVERSE.value
+    # The universe a run for stocks fills.
+    universe: UniverseKey = UniverseKey.SP500
     # The AI model the run executed on (a catalog AIModel value).
     model: str
     requested_count: int
@@ -661,9 +706,10 @@ class PaperTradingSessionRead(BaseModel):
     # Whether the session opted into the news-sentiment strategy (frozen at build
     # time). False for sessions built before this option existed.
     use_news_sentiment: bool
-    # Whether the session's candidate universe includes watchlist-membership assets
-    # (frozen at build time). False for sessions built before this option existed.
+    # Whether the session also picks from the watchlist (frozen at build time).
     include_watchlist: bool
+    # The universe the session picks its stocks from (frozen at build time).
+    universe: UniverseKey
     # Churn control (editable after build). Off with defaults for older sessions.
     churn_control_enabled: bool = False
     churn_min_trade_usd: float = 100.0
@@ -1409,10 +1455,12 @@ class AIPortfolioBuildRequest(BaseModel):
     )
     include_watchlist: bool = Field(
         default=False,
-        description="Opt this portfolio into including the user's watchlist-membership "
-        "assets in the candidate universe the AI picks from (frozen at build time). "
-        "When enabled, each rebalance assembles candidates from the union of universe- "
-        "and watchlist-membership assets. Defaults to off (opt-in).",
+        description="Let the AI also pick from the watchlist, in addition to the portfolio's "
+        "universe (frozen at build time). Defaults to off (opt-in).",
+    )
+    universe: UniverseKey = Field(
+        default=UniverseKey.SP500,
+        description="The universe the portfolio picks its stocks from. Fixed after the build.",
     )
     churn_control_enabled: bool = Field(
         default=False,
@@ -1566,6 +1614,10 @@ class RulesPortfolioBuildRequest(BaseModel):
         default=False,
         description="Also rank the watchlist stocks that pass every criterion except the "
         "history. Fixed after the build.",
+    )
+    universe: UniverseKey = Field(
+        default=UniverseKey.SP500,
+        description="The universe the portfolio picks its stocks from. Fixed after the build.",
     )
     savings_plan: SavingsPlanInput | None = None
 
@@ -1894,10 +1946,12 @@ class DashboardActivityEntry(BaseModel):
 
 
 class DashboardUniverseBalance(BaseModel):
-    """Current composition of the asset universe (range-independent)."""
+    """Current composition of one universe (range-independent)."""
 
     model_config = ConfigDict(from_attributes=True)
 
+    universe: UniverseKey
+    name: str
     total: int
     eligible: int
     ineligible: int
@@ -1998,7 +2052,7 @@ class DashboardOverview(BaseModel):
     sessions: list[DashboardSessionPerformance]
     automation: DashboardAutomationSummary
     recent_activity: list[DashboardActivityEntry]
-    universe_balance: DashboardUniverseBalance
+    universe_balances: list[DashboardUniverseBalance]
     universe_performers: DashboardUniversePerformers
     benchmark_series: list[DashboardBenchmarkSeries]
     market_open: bool
@@ -2449,11 +2503,17 @@ class BotPresetRead(BaseModel):
     is_default: bool
 
 
+def _named_universe(value: object) -> object:
+    if isinstance(value, bool):
+        return UniverseKey.SP500 if value else None
+    return value
+
+
 class BotSessionCreateRequest(BaseModel):
     """Request to create a strategy-bot session over a set of universe equities.
 
     The traded set is either an explicit ``tickers`` list or, when ``whole_universe``
-    is set, the currently eligible universe equities resolved at creation. The sizing
+    names a universe, its eligible stocks at creation (``true`` stands for the S&P 500). The sizing
     fields are optional; each falls back to the configured default when omitted.
 
     With ``preset_key`` the session starts from that preset: ``strategy_key`` may be
@@ -2466,7 +2526,7 @@ class BotSessionCreateRequest(BaseModel):
     strategy_key: str | None = None
     preset_key: str | None = None
     tickers: list[str] | None = None
-    whole_universe: bool = False
+    whole_universe: Annotated[UniverseKey | None, BeforeValidator(_named_universe)] = None
     initial_capital: float = Field(gt=0)
     benchmark: str
     strategy_params: dict[str, Any] | None = None
@@ -2956,8 +3016,9 @@ class BacktestCreateRequest(BaseModel):
 
     preset_keys: list[str] = Field(min_length=1)
     bar_sizes: list[BacktestBarSize] = Field(min_length=1)
-    #: ``null`` = every stock eligible now.
+    #: ``null`` = every stock of ``universe`` that is eligible now.
     tickers: list[str] | None
+    universe: UniverseKey = UniverseKey.SP500
     start: date
     end: date
     initial_capital: float = Field(default=DEFAULT_INITIAL_CAPITAL, gt=0, le=1_000_000_000)
@@ -2972,6 +3033,7 @@ class PortfolioBacktestCreateRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    universe: UniverseKey = UniverseKey.SP500
     #: ``null`` = the earliest start the feed allows.
     start: date | None = None
     #: ``null`` = the last completed trading day.
@@ -3077,6 +3139,7 @@ class PortfolioBacktestSummaryRead(BacktestRunBaseRead):
     """A portfolio run in the list."""
 
     kind: Literal[BacktestKind.PORTFOLIO] = BacktestKind.PORTFOLIO
+    universe: UniverseKey
 
 
 class BacktestListResponse(BaseModel):
@@ -3112,7 +3175,7 @@ class BacktestComparisonRead(BaseModel):
     segment: BacktestSegment
     #: The run's stocks in equal amounts.
     equal_weight: BacktestHoldRead | None
-    #: SPY.
+    #: The index fund SPY.
     market: BacktestHoldRead | None
 
 

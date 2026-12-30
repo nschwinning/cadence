@@ -11,6 +11,7 @@ requires ``OPENAI_API_KEY`` and fails cleanly when it is missing.
 
 from __future__ import annotations
 
+from cadence.assets.category import UniverseKey
 from cadence.recommendations.agent import (
     EligibilityCriteria,
     RecommendationCandidate,
@@ -49,9 +50,10 @@ class StubRecommenderAgent:
         composition: UniverseComposition,
         exclude_tickers: list[str],
         target: RunTarget = RunTarget.UNIVERSE,
+        universe: UniverseKey = UniverseKey.SP500,
     ) -> str:
         return build_prompt_for_target(
-            categories, count, criteria, composition, exclude_tickers, target
+            categories, count, criteria, composition, exclude_tickers, target, universe
         )
 
     def recommend(
@@ -63,9 +65,10 @@ class StubRecommenderAgent:
         exclude_tickers: list[str],
         target: RunTarget = RunTarget.UNIVERSE,
         model: str | None = None,
+        universe: UniverseKey = UniverseKey.SP500,
     ) -> RecommendationResult:
-        # The offline stub makes no agent call, so the selected model is ignored.
-        _ = model
+        # The offline stub makes no agent call and has one stock pool for every universe.
+        _ = model, universe
         tickers = self._pool_for(categories, exclude_tickers)
         candidates = [
             RecommendationCandidate(

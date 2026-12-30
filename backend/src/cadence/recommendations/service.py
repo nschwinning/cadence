@@ -19,7 +19,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from cadence.agents import llm_trace
-from cadence.assets.category import SUPPORTED_CATEGORIES, AssetCategory, AssetMembership
+from cadence.assets.category import (
+    SUPPORTED_CATEGORIES,
+    AssetCategory,
+    AssetList,
+    UniverseKey,
+)
 from cadence.assets.errors import (
     DuplicateAssetError,
     MarketDataUnavailableError,
@@ -33,6 +38,7 @@ from cadence.assets.service import (
     add_asset,
     delete_asset,
     list_assets,
+    refresh_evaluation,
 )
 from cadence.broker.base import Broker
 from cadence.credentials.context import run_keys
@@ -60,12 +66,16 @@ from cadence.recommendations.errors import (
     RunNotFoundError,
 )
 from cadence.recommendations.models import RecommendationRun
+from cadence.universe.constants import UNIVERSES
 
 logger = logging.getLogger(__name__)
 
 
 def ensure_run_is_allowed(
-    session: Session, target: RunTarget, categories: Collection[str]
+    session: Session,
+    target: RunTarget,
+    categories: Collection[str],
+    universe: UniverseKey = UniverseKey.SP500,
 ) -> None:
     """Raise :class:`RunBlockedError` if a scheduled update already fills the target."""
     if target == RunTarget.WATCHLIST and get_watchlist_target(session) is not None:
@@ -76,10 +86,10 @@ def ensure_run_is_allowed(
     if (
         target == RunTarget.UNIVERSE
         and includes_stocks
-        and get_universe_target(session) is not None
+        and get_universe_target(session, universe) is not None
     ):
         raise RunBlockedError(
-            "The monthly update chooses the stocks of the universe. "
+            f"The monthly update chooses the stocks of the {UNIVERSES[universe].name} universe. "
             "Turn it off to get stocks recommended."
         )
 
@@ -90,6 +100,7 @@ def create_run(
     categories: list[str],
     target: RunTarget = RunTarget.UNIVERSE,
     model: str | None = None,
+    universe: UniverseKey = UniverseKey.SP500,
 ) -> int:
     """Validate the request and insert a queued run; return its id.
 
@@ -122,6 +133,7 @@ def create_run(
     run = RecommendationRun(
         status=RunPhase.QUEUED.value,
         target=target.value,
+        universe=universe.value,
         model=model or get_recommender_model(session),
         requested_count=count,
         requested_categories=list(categories),
@@ -179,30 +191,30 @@ def execute_run(
     the whole run rather than being swallowed per-candidate.
 
     The run's ``target`` selects the prompt (universe vs emerging-companies
-    watchlist) and the add path: a watchlist run adds candidates as ``WATCHLIST``
-    members, does not reject them for maturity ineligibility, and fetches their
+    watchlist) and the add path: a watchlist run adds candidates to the watchlist,
+    does not reject them for maturity ineligibility, and fetches their
     SEC EDGAR fundamentals via ``fundamentals`` after adding.
     """
     run = get_run(session, run_id)
     try:
         target = RunTarget(run.target)
+        universe = UniverseKey(run.universe)
         criteria = default_eligibility_criteria()
         categories = list(run.requested_categories)
         ask_for = _candidate_count(run.requested_count)
         # Snapshot the universe composition now so the agent is steered toward
         # under-represented sectors; the recorded prompt reflects it.
-        composition = get_universe_composition(session)
-        # The tickers already tracked as assets (universe AND watchlist), passed
-        # to the agent as a hard exclusion so it stops re-proposing existing
-        # assets (server-side dedup remains as a safety net). ``membership=None``
-        # dedupes across both buckets.
+        composition = get_universe_composition(session, universe)
+        # The tickers the target cannot take, passed to the agent as a hard exclusion
+        # so it stops proposing them (server-side dedup remains as a safety net).
         exclude_tickers = [
-            asset.ticker for asset in list_assets(session, membership=None)
+            asset.ticker
+            for asset in list_assets(session, lists=_excluded_lists(target, universe))
         ]
 
         # Phase: searching — record the exact prompt, then run the agent.
         run.prompt = agent.build_prompt(
-            categories, ask_for, criteria, composition, exclude_tickers, target
+            categories, ask_for, criteria, composition, exclude_tickers, target, universe
         )
         run.status = RunPhase.SEARCHING.value
         session.commit()
@@ -217,6 +229,7 @@ def execute_run(
                 exclude_tickers,
                 target,
                 run.model,
+                universe,
             )
 
         run.tool_call_count = result.tool_call_count
@@ -233,6 +246,7 @@ def execute_run(
             candidates=[c.ticker for c in result.output.candidates],
             limit=run.requested_count,
             target=target,
+            universe=universe,
         )
         run.results = outcomes
         run.status = RunPhase.COMPLETED.value
@@ -243,6 +257,13 @@ def execute_run(
         _mark_failed(session, run_id, str(exc) or exc.__class__.__name__)
 
 
+def _excluded_lists(target: RunTarget, universe: UniverseKey) -> tuple[AssetList, ...]:
+    """Lists whose assets the target cannot take; the S&P 500 and the watchlist share none."""
+    if target == RunTarget.WATCHLIST or universe == UniverseKey.SP500:
+        return (AssetList.SP500, AssetList.WATCHLIST)
+    return (AssetList(universe.value),)
+
+
 def _validate_and_add(
     session: Session,
     provider: MarketDataProvider,
@@ -251,22 +272,23 @@ def _validate_and_add(
     candidates: list[str],
     limit: int,
     target: RunTarget = RunTarget.UNIVERSE,
+    universe: UniverseKey = UniverseKey.SP500,
 ) -> list[dict[str, str | None]]:
     """Add new candidates up to ``limit``; return per-candidate outcomes.
 
     Reuses ``assets.service.add_asset`` (which enforces its own category and
     duplicate checks, and the brokerage tradability floor).
 
-    For a **universe** run, an asset that comes back ineligible is deleted again
-    so the hard eligibility filter holds. For a **watchlist** run, ineligible
-    (emerging) names are kept — that is the point — the candidate is stamped as a
-    ``WATCHLIST`` member; the add is additionally scoped to the stock category only.
+    For a **universe** run, an asset that comes back ineligible leaves the universe again
+    so the hard eligibility filter holds; a stock of another list stays stored there. For a
+    **watchlist** run, ineligible (emerging) names are kept — that is the point; the add is
+    additionally scoped to the stock category only.
     SEC EDGAR fundamentals are fetched on creation for every stock candidate
     (regardless of target) by ``add_asset`` itself, which is passed the provider.
     Adding stops once ``limit`` assets have been added.
     """
     is_watchlist = target == RunTarget.WATCHLIST
-    membership = AssetMembership.WATCHLIST if is_watchlist else AssetMembership.UNIVERSE
+    asset_list = AssetList.WATCHLIST if is_watchlist else AssetList(universe.value)
     allowed_categories = {AssetCategory.STOCK} if is_watchlist else None
 
     outcomes: list[dict[str, str | None]] = []
@@ -282,9 +304,12 @@ def _validate_and_add(
                 provider,
                 broker,
                 allowed_categories=allowed_categories,
-                membership=membership,
+                asset_list=asset_list,
                 fundamentals=fundamentals,
             )
+            if len(asset.lists) > 1:
+                # Already stored for another list, so its evaluation can be old.
+                refresh_evaluation(session, asset, provider, broker)
         except DuplicateAssetError:
             outcomes.append(_outcome(ticker, CandidateOutcome.SKIPPED_DUPLICATE))
             continue
@@ -304,7 +329,8 @@ def _validate_and_add(
         if not is_watchlist and not asset.is_eligible:
             # Hard filter: never keep an ineligible asset in the universe.
             # Any fundamentals fetched during the add cascade-delete with it.
-            delete_asset(session, asset.id)
+            is_stock = asset.category == AssetCategory.STOCK.value
+            delete_asset(session, asset.id, asset_list if is_stock else None)
             outcomes.append(_outcome(ticker, CandidateOutcome.SKIPPED_INELIGIBLE))
             continue
 

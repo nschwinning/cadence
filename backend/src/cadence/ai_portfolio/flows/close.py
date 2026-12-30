@@ -96,7 +96,7 @@ def close_readiness(
     """
     paper_service.get_session(session, session_id)
     ledger = paper_service.list_open_positions(session, session_id)
-    asset_classes = _asset_class_map(assets_service.list_assets(session))
+    asset_classes = _asset_class_map(assets_service.list_assets(session, lists=None))
     market_open = paper_service._market_is_open(broker)
     return CloseReadiness(
         market_open=market_open,
@@ -149,7 +149,7 @@ def close_session(
     # The session's ledger is the source of truth for what it holds; liquidate
     # exactly its open positions (no account-wide intersection).
     ledger = paper_service.list_open_positions(session, session_id)
-    asset_classes = _asset_class_map(assets_service.list_assets(session))
+    asset_classes = _asset_class_map(assets_service.list_assets(session, lists=None))
     if close_blocked_by_market(
         ledger, asset_classes, paper_service._market_is_open(broker)
     ):

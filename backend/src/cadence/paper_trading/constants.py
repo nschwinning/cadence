@@ -122,6 +122,7 @@ class Benchmark(StrEnum):
     NASDAQ_100 = "NASDAQ_100"
     RUSSELL_2000 = "RUSSELL_2000"
     SP100 = "SP100"
+    SP_MIDCAP_400 = "SP_MIDCAP_400"
     WILSHIRE_5000 = "WILSHIRE_5000"
 
 
@@ -134,6 +135,7 @@ BENCHMARK_DISPLAY_NAMES: dict[Benchmark, str] = {
     Benchmark.NASDAQ_100: "Nasdaq-100",
     Benchmark.RUSSELL_2000: "Russell 2000",
     Benchmark.SP100: "S&P 100",
+    Benchmark.SP_MIDCAP_400: "S&P MidCap 400",
     Benchmark.WILSHIRE_5000: "Wilshire 5000",
 }
 
@@ -146,6 +148,7 @@ BENCHMARK_SYMBOLS: dict[Benchmark, str] = {
     Benchmark.NASDAQ_100: "^NDX",
     Benchmark.RUSSELL_2000: "^RUT",
     Benchmark.SP100: "^OEX",
+    Benchmark.SP_MIDCAP_400: "^MID",
     Benchmark.WILSHIRE_5000: "^W5000",
 }
 

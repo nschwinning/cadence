@@ -14,6 +14,7 @@ from cadence.api.schemas import (
     AssetDetailHistoryPoint,
     AssetDetailRead,
     AssetFundamentalsRead,
+    AssetListRead,
     AssetListResponse,
     AssetPinUpdate,
     AssetRead,
@@ -22,7 +23,7 @@ from cadence.api.schemas import (
     FundamentalsRefreshRead,
 )
 from cadence.assets import service
-from cadence.assets.category import AssetCategory, AssetMembership
+from cadence.assets.category import UNIVERSE_LISTS, AssetCategory, AssetList, UniverseKey
 from cadence.assets.errors import (
     AssetBeingRemovedError,
     AssetEvaluationUnavailableError,
@@ -52,6 +53,7 @@ from cadence.broker import Broker
 from cadence.credentials.errors import MissingKeysError
 from cadence.database import get_db
 from cadence.platform_settings.service import get_universe_target
+from cadence.universe.constants import UNIVERSES
 
 router = APIRouter(prefix="/assets", tags=["assets"])
 
@@ -93,13 +95,18 @@ def create_asset(
     """Add an asset by ticker: enrich, classify, verify tradability, and persist.
 
     Stock assets also get their SEC EDGAR fundamentals fetched on creation
-    (best-effort). A stock added while the universe has a target size is pinned, so that
+    (best-effort). A stock added to a universe with a target size is pinned there, so that
     the monthly update keeps it. A brokerage :class:`ConnectionError` (unconfigured/unreachable
     Alpaca) is handled globally and returned as 503; see ``create_app``.
     """
     try:
         asset = service.add_asset(
-            db, payload.ticker, provider, broker, fundamentals=fundamentals
+            db,
+            payload.ticker,
+            provider,
+            broker,
+            asset_list=AssetList(payload.universe.value),
+            fundamentals=fundamentals,
         )
     except DuplicateAssetError as exc:
         raise HTTPException(
@@ -117,8 +124,11 @@ def create_asset(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
-    if asset.category == AssetCategory.STOCK.value and get_universe_target(db) is not None:
-        service.set_pinned(db, asset.id, True)
+    if (
+        asset.category == AssetCategory.STOCK.value
+        and get_universe_target(db, payload.universe) is not None
+    ):
+        service.set_pinned(db, asset.id, payload.universe, True)
     return AssetRead.model_validate(asset)
 
 
@@ -144,8 +154,6 @@ ALLOWED_PAGE_SIZES = (20, 50, 100)
 VALID_CATEGORIES = frozenset(member.value for member in AssetCategory)
 # Known economic sectors accepted by the sector filter.
 VALID_SECTORS = frozenset(member.value for member in Sector)
-# Known membership buckets accepted by the membership filter.
-VALID_MEMBERSHIPS = frozenset(member.value for member in AssetMembership)
 
 
 @router.get("", response_model=AssetListResponse)
@@ -172,17 +180,16 @@ def list_assets(
         list[str] | None,
         Query(description="Filter by sector (repeatable); empty = all"),
     ] = None,
-    membership: Annotated[
-        str,
-        Query(description="Bucket to list: 'universe' (default) or 'watchlist'"),
-    ] = AssetMembership.UNIVERSE.value,
+    asset_list: Annotated[
+        AssetList | None,
+        Query(alias="list", description="A universe or the watchlist; empty = all universes"),
+    ] = None,
 ) -> AssetListResponse:
     """Return a sorted, filtered page of assets plus the matching total.
 
     Ordered by ``sort``/``direction`` (default ticker asc). ``search`` and the
-    repeatable ``category`` and ``sector`` filters compose across the selected
-    ``membership`` bucket (default the tradable universe; ``watchlist`` lists the
-    emerging-companies watchlist).
+    repeatable ``category`` and ``sector`` filters compose across the selected ``list``.
+    Every universe includes the crypto assets.
     """
     if limit not in ALLOWED_PAGE_SIZES:
         raise HTTPException(
@@ -213,12 +220,7 @@ def list_assets(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"unknown sector values: {invalid_sectors}",
             )
-    if membership not in VALID_MEMBERSHIPS:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"membership must be one of {sorted(VALID_MEMBERSHIPS)}",
-        )
-    membership_filter = AssetMembership(membership)
+    lists = UNIVERSE_LISTS if asset_list is None else (asset_list,)
     items = [
         AssetRead.model_validate(asset)
         for asset in service.list_assets(
@@ -230,7 +232,7 @@ def list_assets(
             direction=direction,
             categories=category,
             sectors=sector,
-            membership=membership_filter,
+            lists=lists,
         )
     ]
     total = service.count_assets(
@@ -238,7 +240,7 @@ def list_assets(
         search=search,
         categories=category,
         sectors=sector,
-        membership=membership_filter,
+        lists=lists,
     )
     return AssetListResponse(items=items, total=total)
 
@@ -271,21 +273,22 @@ def _evaluation_response(
 def get_universe_evaluation(
     db: DbSession,
     agent: EvaluationAgentDep,
+    universe: UniverseKey = UniverseKey.SP500,
 ) -> AssetUniverseEvaluationResponse:
-    """Return the current universe evaluation with a freshly computed outdated flag.
+    """Return the current evaluation of a universe with a freshly computed outdated flag.
 
     Lazy-fills on first read: when no evaluation exists and the universe is
-    non-empty, one is generated and persisted. An empty universe returns a null
+    non-empty, one is generated and persisted. A universe without a stock returns a null
     evaluation and never calls the AI provider.
     """
-    assets = service.get_universe_assets(db)
+    assets = service.get_universe_assets(db, universe)
     if not assets:
         return _evaluation_response(None, outdated=False)
 
-    evaluation = service.get_evaluation(db)
+    evaluation = service.get_evaluation(db, universe)
     if evaluation is None:
         try:
-            evaluation = service.generate_evaluation(db, agent, assets)
+            evaluation = service.generate_evaluation(db, agent, universe, assets)
         except AssetEvaluationUnavailableError as exc:
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
@@ -308,18 +311,22 @@ def get_universe_evaluation(
 def refresh_universe_evaluation(
     db: DbSession,
     agent: EvaluationAgentDep,
+    universe: UniverseKey = UniverseKey.SP500,
 ) -> AssetUniverseEvaluationResponse:
-    """Regenerate and replace the universe evaluation on demand.
+    """Regenerate and replace the evaluation of a universe on demand.
 
     Always regenerates against the current universe and returns the new
-    evaluation as not outdated. An empty universe returns a null evaluation and
+    evaluation as not outdated. A universe without a stock is refused with 409 and
     never calls the AI provider.
     """
-    assets = service.get_universe_assets(db)
+    assets = service.get_universe_assets(db, universe)
     if not assets:
-        return _evaluation_response(None, outdated=False)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"The {UNIVERSES[universe].name} universe has no stocks to evaluate yet.",
+        )
     try:
-        evaluation = service.generate_evaluation(db, agent, assets)
+        evaluation = service.generate_evaluation(db, agent, universe, assets)
     except AssetEvaluationUnavailableError as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
@@ -349,9 +356,7 @@ def get_asset_details(
     snapshot = result.snapshot
     return AssetDetailRead(
         id=asset.id,
-        membership=asset.membership,
-        is_pinned=asset.is_pinned,
-        removal_requested_at=asset.removal_requested_at,
+        lists=[AssetListRead.model_validate(entry) for entry in asset.lists],
         ticker=asset.ticker,
         name=asset.name,
         category=asset.category,
@@ -385,9 +390,9 @@ def get_asset_details(
 
 @router.put("/{asset_id}/pin", response_model=AssetRead)
 def set_asset_pin(asset_id: int, payload: AssetPinUpdate, db: DbSession) -> AssetRead:
-    """Pin a universe stock so that the monthly update keeps it, or unpin it (admin only)."""
+    """Pin a stock in a universe so that the monthly update keeps it, or unpin it (admin only)."""
     try:
-        asset = service.set_pinned(db, asset_id, payload.is_pinned)
+        asset = service.set_pinned(db, asset_id, payload.universe, payload.is_pinned)
     except AssetNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except PinNotAllowedError as exc:
@@ -400,9 +405,19 @@ def set_asset_pin(asset_id: int, payload: AssetPinUpdate, db: DbSession) -> Asse
 
 
 @router.delete("/{asset_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_asset(asset_id: int, db: DbSession) -> Response:
-    """Hard-delete an asset by id."""
-    if not service.delete_asset(db, asset_id):
+def delete_asset(
+    asset_id: int,
+    db: DbSession,
+    asset_list: Annotated[
+        AssetList | None,
+        Query(alias="list", description="Remove the stock from this list only"),
+    ] = None,
+) -> Response:
+    """Take a stock off one list, or hard-delete the asset when no list is named.
+
+    A stock taken off its last list is deleted.
+    """
+    if not service.delete_asset(db, asset_id, asset_list):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found"
         )

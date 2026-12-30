@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from cadence.agents import build_agent, log_agent_run, run_config_for
 from cadence.agents.tools import web_search, web_search_budget
 from cadence.assets import constants as asset_constants
+from cadence.assets.category import UniverseKey
 from cadence.config import settings
 from cadence.recommendations.composition import UniverseComposition
 from cadence.recommendations.constants import RunTarget
@@ -32,6 +33,7 @@ from cadence.recommendations.watchlist_review import (
     WatchlistReviewRequest,
     build_watchlist_review_prompt,
 )
+from cadence.universe.constants import UNIVERSES
 
 _AGENT_NAME = "AssetRecommenderAgent"
 _REVIEW_AGENT_NAME = "WatchlistReviewAgent"
@@ -145,13 +147,15 @@ class RecommenderAgent(Protocol):
         exclude_tickers: list[str],
         target: RunTarget = RunTarget.UNIVERSE,
         model: str | None = None,
+        universe: UniverseKey = UniverseKey.SP500,
     ) -> RecommendationResult:
         """Return up to ``count``-worth of candidates for the given categories.
 
         ``exclude_tickers`` are already tracked as assets and MUST NOT be
         proposed. ``target`` selects the universe (default) or the
         emerging-companies watchlist prompt. ``model`` selects the AI model to
-        run on; ``None`` uses the configured default.
+        run on; ``None`` uses the configured default. ``universe`` is the universe a
+        run for stocks fills; a watchlist run ignores it.
         """
         ...
 
@@ -163,6 +167,7 @@ class RecommenderAgent(Protocol):
         composition: UniverseComposition,
         exclude_tickers: list[str],
         target: RunTarget = RunTarget.UNIVERSE,
+        universe: UniverseKey = UniverseKey.SP500,
     ) -> str:
         """Return the exact prompt text that would be sent for this request."""
         ...
@@ -222,6 +227,7 @@ def build_recommendation_prompt(
     criteria: EligibilityCriteria,
     composition: UniverseComposition,
     exclude_tickers: list[str],
+    universe: UniverseKey = UniverseKey.SP500,
 ) -> str:
     """Compose the agent input from the requested categories and thresholds.
 
@@ -232,9 +238,10 @@ def build_recommendation_prompt(
     relax eligibility or de-duplication. ``exclude_tickers`` are the assets
     already in the universe; the agent is told not to propose any of them.
     """
+    name, index = UNIVERSES[universe].name, UNIVERSES[universe].index
     category_line = ", ".join(categories) if categories else "any"
     return f"""
-Find up to {count} distinct assets for a EUR investor's universe.
+Find up to {count} distinct assets for the {name} universe of a EUR investor.
 
 Restrict candidates to these categories: {category_line}.
 
@@ -242,10 +249,10 @@ Restrict candidates to these categories: {category_line}.
 
 {_render_composition(composition)}
 
-Prefer constituents of major stock indices (STOXX Europe 600, DAX, S&P 500,
-Dow Jones Industrial Average, and comparable large-cap indices). Use web_search
-to confirm current index membership; eligible names that are not index
-constituents are still welcome when they improve diversification.
+This universe follows the {index} index, so prefer its current constituents
+when proposing stocks. Use web_search to confirm current index membership;
+eligible names that are not index constituents are still welcome when they
+improve diversification.
 
 Each asset must plausibly satisfy ALL of these eligibility rules (all monetary
 values in USD, converted from the asset's native currency):
@@ -315,14 +322,16 @@ def build_prompt_for_target(
     composition: UniverseComposition,
     exclude_tickers: list[str],
     target: RunTarget,
+    universe: UniverseKey = UniverseKey.SP500,
 ) -> str:
     """Dispatch to the universe or watchlist prompt builder for ``target``."""
-    builder = (
-        build_watchlist_recommendation_prompt
-        if target == RunTarget.WATCHLIST
-        else build_recommendation_prompt
+    if target == RunTarget.WATCHLIST:
+        return build_watchlist_recommendation_prompt(
+            categories, count, criteria, composition, exclude_tickers
+        )
+    return build_recommendation_prompt(
+        categories, count, criteria, composition, exclude_tickers, universe
     )
-    return builder(categories, count, criteria, composition, exclude_tickers)
 
 
 class OpenAIRecommenderAgent:
@@ -340,9 +349,10 @@ class OpenAIRecommenderAgent:
         composition: UniverseComposition,
         exclude_tickers: list[str],
         target: RunTarget = RunTarget.UNIVERSE,
+        universe: UniverseKey = UniverseKey.SP500,
     ) -> str:
         return build_prompt_for_target(
-            categories, count, criteria, composition, exclude_tickers, target
+            categories, count, criteria, composition, exclude_tickers, target, universe
         )
 
     def recommend(
@@ -354,9 +364,10 @@ class OpenAIRecommenderAgent:
         exclude_tickers: list[str],
         target: RunTarget = RunTarget.UNIVERSE,
         model: str | None = None,
+        universe: UniverseKey = UniverseKey.SP500,
     ) -> RecommendationResult:
         prompt = self.build_prompt(
-            categories, count, criteria, composition, exclude_tickers, target
+            categories, count, criteria, composition, exclude_tickers, target, universe
         )
         result = asyncio.run(
             self._run(

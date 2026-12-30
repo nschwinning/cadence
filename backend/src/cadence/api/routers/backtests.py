@@ -125,6 +125,10 @@ def _shared(run: BacktestRun, run_settings: BacktestSettings | PortfolioSettings
     }
 
 
+def _portfolio_fields(run: BacktestRun, run_settings: PortfolioSettings) -> dict[str, Any]:
+    return {**_shared(run, run_settings), "universe": run_settings.universe}
+
+
 def _summary(run: BacktestRun, combinations: list[service.Combination]) -> BacktestRunSummaryRead:
     run_settings = BacktestSettings.model_validate(run.settings)
     best = combinations[0]
@@ -161,7 +165,7 @@ def _portfolio_detail(db: Session, run: BacktestRun) -> PortfolioBacktestRunRead
     # A cancelled run can hold the simulations it had finished; they are not a result.
     succeeded = run.status == BacktestStatus.SUCCEEDED
     return PortfolioBacktestRunRead(
-        **_shared(run, run_settings),
+        **_portfolio_fields(run, run_settings),
         settings=run_settings,
         coverage=[Coverage.model_validate(row) for row in run.coverage],
         result=_portfolio_result(db, run) if succeeded else None,
@@ -184,6 +188,7 @@ def _portfolio_result(db: Session, run: BacktestRun) -> PortfolioBacktestResultR
                 daily_values=[(day, value) for day, value in results[series].daily_values],
             )
             for series in SHOWN_SERIES
+            if series in figures
         ],
         schedules=[
             ScheduleFiguresRead.model_validate(row) for row in schedule_comparison(figures)
@@ -232,6 +237,7 @@ def start_backtest(
         preset_keys=payload.preset_keys,
         bar_sizes=payload.bar_sizes,
         tickers=payload.tickers,
+        universe=payload.universe,
         start=payload.start,
         end=payload.end,
         test_share=payload.test_share,
@@ -267,7 +273,7 @@ def list_backtests(
             _summary(run, combinations[run.id])
             if run.kind == BacktestKind.BOTS
             else PortfolioBacktestSummaryRead(
-                **_shared(run, PortfolioSettings.model_validate(run.settings))
+                **_portfolio_fields(run, PortfolioSettings.model_validate(run.settings))
             )
             for run in runs
         ],
@@ -317,6 +323,7 @@ def start_portfolio_backtest(
     """Queue a run of the portfolio rules. 409 without Alpaca keys, 422 when a limit is broken."""
     defaults = portfolio_service.default_request(service.market_today())
     request = portfolio_service.PortfolioRequest(
+        universe=payload.universe,
         start=payload.start or PORTFOLIO_EARLIEST_STARTS[payload.feed],
         end=payload.end or defaults.end,
         initial_capital=payload.initial_capital,

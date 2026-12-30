@@ -1,12 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { BuildAIPortfolioCard } from './BuildAIPortfolioCard';
 import { apiClient } from '../../api/client';
 import { aiPortfolioKeys } from '../../api/aiPortfolio';
-import type { AIEventStatus, AIPortfolioEvent } from '../../types/api';
+import { EMPTY_MIDCAP, MIDCAP, SP500, UNIVERSES_URL } from '../../lib/universeFixtures';
+import type { AIEventStatus, AIPortfolioEvent, Universe } from '../../types/api';
 
 vi.mock('../../api/client', () => ({
   apiClient: { get: vi.fn(), post: vi.fn() },
@@ -38,6 +39,7 @@ function makeEvent(status: AIEventStatus): AIPortfolioEvent {
 const BENCHMARKS = [
   { id: 'SP500', name: 'S&P 500' },
   { id: 'DJIA', name: 'Dow Jones Industrial Average' },
+  { id: 'SP_MIDCAP_400', name: 'S&P MidCap 400' },
 ];
 
 const MODELS = [
@@ -50,8 +52,12 @@ const MODELS = [
  * Route GETs: the benchmark catalog and the model catalog for their endpoints,
  * the build event otherwise.
  */
-function routeGet(status: () => AIEventStatus) {
+function routeGet(
+  status: () => AIEventStatus,
+  universes: readonly Universe[] = [SP500, MIDCAP],
+) {
   return (url: string) => {
+    if (url === UNIVERSES_URL) return Promise.resolve({ data: universes });
     if (url.endsWith('/paper-trading/benchmarks')) {
       return Promise.resolve({ data: BENCHMARKS });
     }
@@ -124,6 +130,7 @@ describe('BuildAIPortfolioCard', () => {
       risk_profile: 'balanced',
       asset_types: 'both',
       rebalance_cadence: 'daily',
+      universe: 'sp500',
       benchmark: 'SP500',
       model: 'gpt-6-luna',
       use_technical_indicators: false,
@@ -170,6 +177,7 @@ describe('BuildAIPortfolioCard', () => {
     // Route the build event with a populated actions_taken to prove the UI never
     // renders an "N orders placed" style summary for a build result.
     mockedGet.mockImplementation((url: string) => {
+      if (url === UNIVERSES_URL) return Promise.resolve({ data: [SP500, MIDCAP] });
       if (url.endsWith('/paper-trading/benchmarks')) {
         return Promise.resolve({ data: BENCHMARKS });
       }
@@ -232,7 +240,9 @@ describe('BuildAIPortfolioCard', () => {
     renderWithClient(<BuildAIPortfolioCard />);
 
     // No cadence radio starts checked.
-    const radios = screen.getAllByRole('radio');
+    const radios = within(
+      screen.getByRole('group', { name: 'Rebalance cadence' }),
+    ).getAllByRole('radio');
     expect(radios).toHaveLength(3);
     radios.forEach((radio) => expect(radio).not.toBeChecked());
 
@@ -750,6 +760,87 @@ describe('BuildAIPortfolioCard', () => {
       '/api/v1/ai-portfolio/build',
       expect.objectContaining({ asset_types: 'crypto' }),
     );
+  });
+
+  describe('universe choice', () => {
+    beforeEach(() => {
+      mockedPost.mockResolvedValue({ data: { event_id: 'evt-1', status: 'queued' } });
+      mockedGet.mockImplementation(routeGet(() => 'running'));
+    });
+
+    async function build(user: ReturnType<typeof userEvent.setup>) {
+      await chooseCadence(user);
+      await user.click(screen.getByRole('button', { name: 'Build portfolio' }));
+    }
+
+    it('builds with the chosen universe and its benchmark', async () => {
+      const user = userEvent.setup();
+      renderWithClient(<BuildAIPortfolioCard />);
+
+      const midcap = screen.getByRole('radio', { name: 'S&P MidCap 400' });
+      await waitFor(() => expect(midcap).toHaveAccessibleDescription(/55 eligible stocks/));
+      expect(screen.getByRole('radio', { name: 'S&P 500' })).toBeChecked();
+      await user.click(midcap);
+      await build(user);
+
+      expect(mockedPost).toHaveBeenCalledWith(
+        '/api/v1/ai-portfolio/build',
+        expect.objectContaining({ universe: 'sp_midcap_400', benchmark: 'SP_MIDCAP_400' }),
+      );
+    });
+
+    it('keeps a benchmark the user chose before', async () => {
+      const user = userEvent.setup();
+      renderWithClient(<BuildAIPortfolioCard />);
+
+      await screen.findByRole('option', { name: 'Dow Jones Industrial Average' });
+      await user.selectOptions(screen.getByLabelText('Benchmark'), 'DJIA');
+      await user.click(screen.getByRole('radio', { name: 'S&P MidCap 400' }));
+      await build(user);
+
+      expect(mockedPost).toHaveBeenCalledWith(
+        '/api/v1/ai-portfolio/build',
+        expect.objectContaining({ universe: 'sp_midcap_400', benchmark: 'DJIA' }),
+      );
+    });
+
+    it('disables a universe without stocks and says why', async () => {
+      mockedGet.mockImplementation(routeGet(() => 'running', [SP500, EMPTY_MIDCAP]));
+      renderWithClient(<BuildAIPortfolioCard />);
+
+      const midcap = screen.getByRole('radio', { name: 'S&P MidCap 400' });
+      await waitFor(() => expect(midcap).toBeDisabled());
+      expect(midcap).toHaveAccessibleDescription(/Has no stocks yet/);
+    });
+
+    it('offers no universe for crypto only and forgets one chosen before', async () => {
+      const user = userEvent.setup();
+      renderWithClient(<BuildAIPortfolioCard />);
+
+      await user.click(screen.getByRole('radio', { name: 'S&P MidCap 400' }));
+      await user.selectOptions(screen.getByLabelText('Asset types'), 'crypto');
+      expect(screen.queryByRole('group', { name: 'Universe' })).not.toBeInTheDocument();
+      expect(screen.getByText(/allocates across all crypto assets/)).toBeInTheDocument();
+      await build(user);
+
+      expect(mockedPost).toHaveBeenCalledWith(
+        '/api/v1/ai-portfolio/build',
+        expect.objectContaining({ asset_types: 'crypto', universe: 'sp500', benchmark: 'SP500' }),
+      );
+    });
+
+    it('names the reference index of the watchlist and the sale after a move', async () => {
+      const user = userEvent.setup();
+      renderWithClient(<BuildAIPortfolioCard />);
+
+      const watchlist = screen.getByRole('checkbox', { name: 'Include watchlist assets' });
+      expect(watchlist).toHaveAccessibleDescription(/The watchlist refers to the S&P 500/);
+      expect(watchlist).not.toHaveAccessibleDescription(/then sells it/);
+      await user.click(screen.getByRole('radio', { name: 'S&P MidCap 400' }));
+      expect(watchlist).toHaveAccessibleDescription(
+        /then sells it, because it uses the S&P MidCap 400 universe/,
+      );
+    });
   });
 
   it('defaults the benchmark to S&P 500 and sends the selected benchmark id', async () => {

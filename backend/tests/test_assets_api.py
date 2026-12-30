@@ -18,7 +18,7 @@ from cadence.api.routers.assets import (
     get_market_data_provider,
 )
 from cadence.assets import service as assets_service
-from cadence.assets.category import AssetCategory, AssetMembership
+from cadence.assets.category import AssetCategory, AssetList
 from cadence.assets.errors import (
     MarketDataUnavailableError,
     UnknownTickerError,
@@ -37,9 +37,7 @@ _EXPECTED_CRITERIA = {"price", "avg_daily_turnover", "market_cap", "history"}
 
 _DETAIL_KEYS = {
     "id",
-    "membership",
-    "is_pinned",
-    "removal_requested_at",
+    "lists",
     "ticker",
     "name",
     "category",
@@ -162,7 +160,7 @@ def test_create_asset_success(client: TestClient) -> None:
         "sector",
         "exchange",
         "currency",
-        "membership",
+        "lists",
         "market_cap_usd",
         "avg_daily_turnover_usd",
         "history_years",
@@ -170,15 +168,13 @@ def test_create_asset_success(client: TestClient) -> None:
         "criteria_results",
         "fundamentals",
         "created_at",
-        "removal_requested_at",
-        "is_pinned",
     }
     # The broker's canonical symbol is captured at add time; for a US equity it
     # equals the ticker.
     assert body["alpaca_symbol"] == "AAPL"
     # A manual add is a universe member; a stock add now fetches fundamentals on
     # creation. The default test provider has no data, so the row is unavailable.
-    assert body["membership"] == "universe"
+    assert body["lists"] == [{"list": "sp500", "is_pinned": False, "removal_requested_at": None}]
     assert body["fundamentals"] is not None
     assert body["fundamentals"]["status"] == "unavailable"
     # Sector is present and null-safe: this eligible provider reports no sector.
@@ -282,7 +278,7 @@ def test_list_assets_returns_envelope_ticker_asc_by_default(
     assert [a["ticker"] for a in body["items"]] == ["AAA", "BBB", "CCC"]
 
 
-def test_list_assets_honors_membership_filter_and_count(
+def test_list_assets_honors_list_filter_and_count(
     client: TestClient, db_session: Session
 ) -> None:
     # Two universe assets via the API, one watchlist asset seeded directly.
@@ -294,7 +290,7 @@ def test_list_assets_honors_membership_filter_and_count(
         "WATCH",
         _eligible_provider(),
         FakeBroker(),
-        membership=AssetMembership.WATCHLIST,
+        asset_list=AssetList.WATCHLIST,
     )
 
     # Default listing is the universe only.
@@ -303,13 +299,13 @@ def test_list_assets_honors_membership_filter_and_count(
     assert default["total"] == 2
 
     # The watchlist listing returns only the watchlist member, with its own count.
-    watch = client.get("/api/v1/assets", params={"membership": "watchlist"}).json()
+    watch = client.get("/api/v1/assets", params={"list": "watchlist"}).json()
     assert [a["ticker"] for a in watch["items"]] == ["WATCH"]
     assert watch["total"] == 1
-    assert watch["items"][0]["membership"] == "watchlist"
+    assert [entry["list"] for entry in watch["items"][0]["lists"]] == ["watchlist"]
 
-    # An unknown membership value is rejected.
-    bad = client.get("/api/v1/assets", params={"membership": "bogus"})
+    # An unknown list is rejected.
+    bad = client.get("/api/v1/assets", params={"list": "bogus"})
     assert bad.status_code == 422
 
 
@@ -657,11 +653,7 @@ def test_get_asset_details_success(client: TestClient) -> None:
     assert body["ticker"] == "AAPL"
     assert body["name"] == "Apple Inc."
     assert body["category"] == "stock"
-    assert (body["membership"], body["is_pinned"], body["removal_requested_at"]) == (
-        "universe",
-        False,
-        None,
-    )
+    assert body["lists"] == [{"list": "sp500", "is_pinned": False, "removal_requested_at": None}]
     assert body["currency"] == "USD"
     assert body["current_price"] == 191.0
     assert body["previous_close"] == 188.0

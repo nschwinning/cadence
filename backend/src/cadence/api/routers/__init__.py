@@ -27,6 +27,7 @@ from cadence.api.routers.technical_indicators import (
     router as technical_indicators_router,
 )
 from cadence.api.routers.universe import router as universe_router
+from cadence.api.routers.universe import universes_router
 from cadence.api.routers.watchlist import router as watchlist_router
 
 __all__ = [
@@ -51,5 +52,6 @@ __all__ = [
     "system_router",
     "technical_indicators_router",
     "universe_router",
+    "universes_router",
     "watchlist_router",
 ]

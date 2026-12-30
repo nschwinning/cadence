@@ -28,6 +28,8 @@ from sqlalchemy.orm import Session
 from cadence.agents import llm_trace
 from cadence.agents.tools import record_web_searches
 from cadence.ai_portfolio.scheduling import MARKET_TIMEZONE, rebalance_due
+from cadence.assets import service as assets_service
+from cadence.assets.category import AssetList
 from cadence.bot_orchestrator import service
 from cadence.bot_orchestrator.agent import (
     ORCHESTRATOR_PROMPT_VERSION,
@@ -177,7 +179,7 @@ def decision_state(db: Session, orchestrator: BotOrchestrator) -> DecisionState:
     return DecisionState(
         active_bot_ids=active_ids,
         eligible_tickers={
-            asset.ticker.upper() for asset in bot_service.resolve_universe_equities(db)
+            asset.ticker.upper() for asset in assets_service.list_eligible_stocks(db, [AssetList.SP500])
         },
         preset_keys={p.key for p in presets.list_presets()},
         free_capital=orchestrator.free_capital,

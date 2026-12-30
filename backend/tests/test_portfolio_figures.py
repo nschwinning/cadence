@@ -8,8 +8,9 @@ from math import sqrt
 
 import pytest
 
+from cadence.assets.category import UniverseKey
 from cadence.backtests.calendar import trading_days
-from cadence.backtests.constants import MARKET_SYMBOL, PortfolioSeries
+from cadence.backtests.constants import MARKET_SYMBOL, PortfolioSeries, series_of
 from cadence.backtests.documents import Stock
 from cadence.backtests.metrics import Costs
 from cadence.backtests.portfolio_documents import PortfolioFigures, PortfolioSettings
@@ -271,7 +272,7 @@ def test_every_series_has_the_same_start_capital_and_costs() -> None:
         PortfolioSeries.WITHOUT_INDICATORS_WEEKLY_10BPS,
         PortfolioSeries.WITHOUT_INDICATORS_DAILY_10BPS,
     }
-    assert list(results) == list(PortfolioSeries)
+    assert list(results) == series_of(UniverseKey.SP500)
     for series, result in results.items():
         simulation = result.simulation
         assert [day for day, _ in simulation.daily_values] == expected_days

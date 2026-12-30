@@ -2,8 +2,10 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { useStartPortfolioBacktest } from '../../api/backtests';
 import { describeRequestError } from '../../api/errors';
+import { UniverseChoice } from '../../components/UniverseChoice';
 import { formatCurrency, formatTooltipDate } from '../../lib/format';
-import type { BacktestFeed, PortfolioBacktestOptions } from '../../types/api';
+import { UNIVERSE_NAMES } from '../../lib/universes';
+import type { BacktestFeed, PortfolioBacktestOptions, UniverseKey } from '../../types/api';
 import {
   DateInput,
   FeedSelect,
@@ -14,14 +16,18 @@ import {
   parseNumber,
 } from './backtestFormFields';
 import { PRIMARY_BUTTON_CLASS } from './backtestUi';
+import { UNIVERSE_FUNDS } from './portfolioBacktestUi';
 
-function RulesDescription() {
+/** The server refuses a run with fewer eligible stocks. */
+const MIN_STOCKS = 30;
+
+function RulesDescription({ universe }: { universe: UniverseKey }) {
   return (
     <div className="rounded border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
       <h3 className="font-semibold text-slate-900">The rules</h3>
       <p className="mt-1">
-        Decisions are made after the last close of each month, for all stocks that are eligible
-        today. Orders fill at the next open.
+        Decisions are made after the last close of each month, for all stocks of the{' '}
+        {UNIVERSE_NAMES[universe]} universe that are eligible today. Orders fill at the next open.
       </p>
       <ul className="mt-2 list-disc space-y-1 pl-5">
         <li>
@@ -62,8 +68,8 @@ function RulesDescription() {
         and with daily decisions. The checks use the monthly ones.
       </p>
       <p className="mt-3">
-        The variants are compared with SPY and with holding all stocks in equal weights. Only a run with the
-        default settings counts for the decision about live portfolios.
+        The variants are compared with {UNIVERSE_FUNDS[universe]} and with holding all stocks in
+        equal weights. Only a run with the default settings counts for the decision about live portfolios.
       </p>
     </div>
   );
@@ -78,6 +84,7 @@ export function StartPortfolioBacktestForm({
   onStarted: () => void;
 }) {
   const start = useStartPortfolioBacktest();
+  const [universe, setUniverse] = useState<UniverseKey>('sp500');
   const [feed, setFeed] = useState<BacktestFeed>(options.feed);
   const [firstDay, setFirstDay] = useState(options.earliest_starts[options.feed]);
   const [lastDay, setLastDay] = useState(options.end);
@@ -104,6 +111,7 @@ export function StartPortfolioBacktestForm({
     if (!canSubmit) return;
     start.mutate(
       {
+        universe,
         start: firstDay,
         end: lastDay,
         initial_capital: capitalValue,
@@ -117,7 +125,13 @@ export function StartPortfolioBacktestForm({
 
   return (
     <form onSubmit={handleSubmit} className="mt-4 flex flex-col gap-5" noValidate>
-      <RulesDescription />
+      <UniverseChoice
+        name="backtest-universe"
+        value={universe}
+        onChange={setUniverse}
+        minStocks={MIN_STOCKS}
+      />
+      <RulesDescription universe={universe} />
 
       <div className="grid gap-4 sm:grid-cols-3">
         <DateInput

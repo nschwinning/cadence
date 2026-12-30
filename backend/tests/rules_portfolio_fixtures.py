@@ -170,10 +170,10 @@ def stocks_by_ticker(run: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def add_watchlist_stock(
-    rules: RulesPortfolios, ticker: str, *, failed: str = "", membership: str = "watchlist"
+    rules: RulesPortfolios, ticker: str, *lists: str, failed: str = ""
 ) -> Asset:
-    """A watchlist stock that would rank first; it fails the named criterion."""
-    add_stock(rules.db, ticker, eligible=not failed, membership=membership)
+    """A stock that would rank first, by default on the watchlist; it fails the named criterion."""
+    add_stock(rules.db, ticker, *(lists or ("watchlist",)), eligible=not failed)
     asset = rules.db.scalars(select(Asset).where(Asset.ticker == ticker)).one()
     asset.fractionable = True
     asset.criteria_results = [

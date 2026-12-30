@@ -68,7 +68,7 @@ def get_single_watchlist_update(
 def set_watchlist_target(
     payload: WatchlistTargetUpdate, db: DbSession, account: CurrentAccount
 ) -> WatchlistStateRead:
-    """Set the target size in percent of the universe, or turn updates off (admin only)."""
+    """Set the target size in percent of the S&P 500 universe, or turn updates off (admin only)."""
     platform_settings.set_watchlist_target(db, payload.percent, updated_by=account.user_id)
     return WatchlistStateRead.model_validate(service.get_state(db))
 

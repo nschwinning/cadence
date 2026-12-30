@@ -2,8 +2,10 @@ import { useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { useBuildRulesPortfolio } from '../../api/aiPortfolio';
 import { describeRequestError } from '../../api/errors';
+import { UniverseChoice } from '../../components/UniverseChoice';
 import { DEFAULT_CHURN_DRAFT, type ChurnDraft } from '../../lib/churnControl';
-import type { RebalanceCadence, RuleVersion } from '../../types/api';
+import { UNIVERSE_NAMES } from '../../lib/universes';
+import type { RebalanceCadence, RuleVersion, UniverseKey } from '../../types/api';
 import { BuildOutcome } from './BuildOutcome';
 import {
   BenchmarkSelect,
@@ -12,6 +14,7 @@ import {
   NumberField,
   SavingsPlanControlCard,
   StopLossCard,
+  WatchlistIndexHint,
   useSharedBuildSettings,
 } from './buildFormControls';
 
@@ -72,10 +75,12 @@ const CASH_RULES = {
 } as const satisfies Record<RuleVersion, string>;
 
 function RulesDescription({
+  universe,
   ruleVersion,
   schedule,
   includesWatchlist,
 }: {
+  universe: UniverseKey;
   ruleVersion: RuleVersion;
   schedule: RebalanceCadence;
   includesWatchlist: boolean;
@@ -88,7 +93,8 @@ function RulesDescription({
       </p>
       <ul className="mt-2 list-disc space-y-1 pl-5">
         <li>
-          <strong>Ranking:</strong> all eligible stocks
+          <strong>Ranking:</strong> all eligible stocks of the{' '}
+          {UNIVERSE_NAMES[universe]} universe
           {includesWatchlist && ' and the watchlist stocks that count'} are ordered by their return
           over the past year, without the latest month. There are places for 10% of the ranked stocks, at least 5.
         </li>
@@ -205,6 +211,12 @@ export function BuildRulesPortfolioCard({
 
       {eventId === null ? (
         <form onSubmit={handleSubmit} className="mt-4 flex flex-col gap-4" noValidate>
+          <UniverseChoice
+            name="rules-universe"
+            value={shared.universe}
+            onChange={shared.setUniverse}
+            note="This choice cannot be changed later."
+          />
           <CardChoice
             name="rule-version"
             legend="Rule version"
@@ -220,6 +232,7 @@ export function BuildRulesPortfolioCard({
             onChange={setSchedule}
           />
           <RulesDescription
+            universe={shared.universe}
             ruleVersion={ruleVersion}
             schedule={schedule}
             includesWatchlist={includesWatchlist}
@@ -259,7 +272,7 @@ export function BuildRulesPortfolioCard({
               <p id="rules-watchlist-hint" className="text-xs text-slate-500">
                 Also ranks the watchlist stocks that pass the price, turnover and market cap
                 criteria. They may have a shorter history, but need about a year of prices. This
-                choice cannot be changed later.
+                choice cannot be changed later. <WatchlistIndexHint universe={shared.universe} />
               </p>
             </div>
             <ChurnControlCard idPrefix="rules" churn={shared.churn} />

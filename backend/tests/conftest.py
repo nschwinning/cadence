@@ -13,7 +13,7 @@ from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import Session
 
@@ -33,7 +33,8 @@ from cadence.api.keys import (
     get_platform_broker,
 )
 from cadence.api.routers.assets import get_fundamentals_provider
-from cadence.assets import models as _assets_models  # noqa: F401
+from cadence.assets import models as _assets_models
+from cadence.assets.category import AssetCategory, AssetList
 from cadence.assets.fundamentals import FundamentalsProvider
 from cadence.backtests import models as _backtests_models  # noqa: F401
 from cadence.bot_orchestrator import models as _bot_orchestrator_models  # noqa: F401
@@ -59,6 +60,18 @@ from cadence.strategy_bots.market_data import StubMarketData
 from cadence.technical_indicators import models as _technical_indicator_models  # noqa: F401
 from cadence.universe import models as _universe_models  # noqa: F401
 from cadence.watchlist import models as _watchlist_models  # noqa: F401
+
+
+@event.listens_for(Session, "before_flush")
+def _put_new_stocks_on_the_sp500(session: Session, *_: object) -> None:
+    """Let tests that do not care about lists create a stock without naming one."""
+    for asset in session.new:
+        if (
+            isinstance(asset, _assets_models.Asset)
+            and asset.category != AssetCategory.CRYPTO.value
+            and not asset.lists
+        ):
+            asset.lists.append(_assets_models.AssetListEntry(list=AssetList.SP500.value))
 
 
 def _ensure_database_exists(url: str) -> None:

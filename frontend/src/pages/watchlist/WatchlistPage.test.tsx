@@ -7,6 +7,7 @@ import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { WatchlistPage } from './WatchlistPage';
 import { apiClient } from '../../api/client';
+import { listEntry } from '../../lib/universeFixtures';
 import type { Asset, RecommendationRun, WatchlistState } from '../../types/api';
 
 vi.mock('../../api/client', () => ({
@@ -40,15 +41,13 @@ function makeAsset(overrides: Partial<Asset> = {}): Asset {
     sector: 'technology',
     exchange: 'NASDAQ',
     currency: 'USD',
-    membership: 'watchlist',
+    lists: [listEntry('watchlist')],
     market_cap_usd: 1_000_000_000,
     avg_daily_turnover_usd: 1_000_000,
     history_years: 2,
     is_eligible: false,
     criteria_results: [],
     created_at: '2026-10-05T00:00:00Z',
-    removal_requested_at: null,
-    is_pinned: false,
     fundamentals: null,
     ...overrides,
   };
@@ -108,7 +107,7 @@ beforeEach(() => {
 });
 
 describe('WatchlistPage', () => {
-  it('lists watchlist rows fetched with membership=watchlist and links to detail', async () => {
+  it('lists watchlist rows fetched for the watchlist and links to detail', async () => {
     routeGet([makeAsset()]);
 
     renderPage(<WatchlistPage />);
@@ -126,7 +125,7 @@ describe('WatchlistPage', () => {
       '/api/v1/assets',
       expect.objectContaining({
         params: expect.objectContaining({
-          membership: 'watchlist',
+          list: ['watchlist'],
           limit: 20,
         }),
       }),
@@ -197,7 +196,9 @@ describe('WatchlistPage', () => {
 
   it('marks only the stocks that are being removed', async () => {
     routeGet([
-      makeAsset({ removal_requested_at: '2026-12-28T15:30:00Z' }),
+      makeAsset({
+        lists: [listEntry('watchlist', { removal_requested_at: '2026-12-28T15:30:00Z' })],
+      }),
       makeAsset({ id: 2, ticker: 'STAYS', alpaca_symbol: 'STAYS' }),
     ]);
 
@@ -207,6 +208,49 @@ describe('WatchlistPage', () => {
     const staying = screen.getByRole('link', { name: 'STAYS' }).closest('tr');
     expect(removed).toHaveTextContent('Being removed');
     expect(staying).not.toHaveTextContent('Being removed');
+  });
+
+  it('marks a stock that is also in a universe with that universe', async () => {
+    routeGet([
+      makeAsset({ lists: [listEntry('sp_midcap_400'), listEntry('watchlist')] }),
+      makeAsset({ id: 2, ticker: 'ONLY', alpaca_symbol: 'ONLY' }),
+    ]);
+
+    renderPage(<WatchlistPage />);
+
+    const both = (await screen.findByRole('link', { name: 'EMERG' })).closest('tr');
+    expect(both).toHaveTextContent('S&P MidCap 400');
+    expect(screen.getByRole('link', { name: 'ONLY' }).closest('tr')).not.toHaveTextContent('S&P');
+  });
+
+  it('does not mark a watchlist stock that only leaves a universe as being removed', async () => {
+    routeGet([
+      makeAsset({
+        lists: [
+          listEntry('sp_midcap_400', { removal_requested_at: '2026-12-28T15:30:00Z' }),
+          listEntry('watchlist'),
+        ],
+      }),
+    ]);
+
+    renderPage(<WatchlistPage />);
+
+    const row = (await screen.findByRole('link', { name: 'EMERG' })).closest('tr');
+    expect(row).not.toHaveTextContent('Being removed');
+  });
+
+  it.each([
+    { name: 'without a target', state: WATCHLIST_STATE },
+    { name: 'with a target', state: WITH_TARGET },
+  ])('names the S&P 500 as the reference index $name', async ({ state }) => {
+    routeGet([], { state });
+
+    renderPage(<WatchlistPage />);
+
+    expect(await screen.findByText('Reference index: S&P 500')).toBeInTheDocument();
+    expect(
+      screen.getByText(/a percentage of the S&P 500 universe, and a stock leaves it when it joins/),
+    ).toBeInTheDocument();
   });
 
   it('shows the empty state when the watchlist has no members', async () => {
@@ -290,7 +334,7 @@ describe('WatchlistPage', () => {
     mockedPut.mockResolvedValue({ data: WITH_TARGET });
 
     renderPage(<WatchlistPage />);
-    await userEvent.type(await screen.findByLabelText('Target size in % of the universe'), '10');
+    await userEvent.type(await screen.findByLabelText('Target size in % of the S&P 500 universe'), '10');
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     expect(await screen.findByText(DISCOVERY_DISABLED)).toBeInTheDocument();
@@ -314,7 +358,7 @@ describe('WatchlistPage', () => {
     mockedPut.mockResolvedValue({ data: WITH_TARGET });
 
     renderPage(<WatchlistPage />);
-    await userEvent.type(await screen.findByLabelText('Target size in % of the universe'), '10');
+    await userEvent.type(await screen.findByLabelText('Target size in % of the S&P 500 universe'), '10');
     await userEvent.click(screen.getByRole('button', { name: 'Discover' }));
     await screen.findByText(/Discovering…/);
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));

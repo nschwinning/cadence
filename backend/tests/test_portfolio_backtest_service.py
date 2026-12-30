@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import date
 from typing import Any
 
 import pytest
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
+from tests.asset_list_fixtures import mark
 from tests.backtest_fixtures import TODAY, add_stock
 from tests.portfolio_backtest_fixtures import (
     TICKERS,
@@ -77,13 +78,9 @@ def test_a_run_is_queued_with_its_simulations(db_session: Session) -> None:
 def test_the_stocks_eligible_now_are_stored(db_session: Session) -> None:
     add_stock(db_session, "BRK-B")
     add_stock(db_session, "WEAK", eligible=False)
-    add_stock(db_session, "WATCHED", membership="watchlist")
+    add_stock(db_session, "WATCHED", "watchlist")
     add_stock(db_session, "LEAVING")
-    db_session.execute(
-        update(Asset)
-        .where(Asset.ticker == "LEAVING")
-        .values(removal_requested_at=datetime(2026, 1, 5, tzinfo=UTC))
-    )
+    mark(db_session, "LEAVING")
     run = create_portfolio_run(db_session)
     add_stock(db_session, "ZZZ")
     stored = [(stock.ticker, stock.symbol) for stock in _settings(run).stocks]
@@ -158,7 +155,7 @@ def test_values_at_the_limits_are_accepted(db_session: Session, changes: dict[st
 
 def test_too_few_eligible_stocks_are_rejected(db_session: Session) -> None:
     db_session.execute(delete(Asset).where(Asset.ticker == TICKERS[0]))
-    with pytest.raises(InvalidBacktestError, match="Only 29 stocks are eligible; at least 30"):
+    with pytest.raises(InvalidBacktestError, match="Only 29 stocks of the S&P 500 universe are eligible; at least 30"):
         create_portfolio_run(db_session)
     assert _run_count(db_session) == 0
 

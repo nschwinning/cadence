@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 import { PaperTradingPage } from './PaperTradingPage';
 import { apiClient } from '../../api/client';
 import { formatAge } from '../../lib/format';
+import { MIDCAP, SP500, UNIVERSES_URL } from '../../lib/universeFixtures';
 import type { PaperTradingSession } from '../../types/api';
 
 vi.mock('../../api/client', () => ({
@@ -36,6 +37,7 @@ const session: PaperTradingSession = {
   rebalance_prompt_version: 1,
   benchmark: 'SP500',
   asset_types: 'both',
+  universe: 'sp500',
   use_technical_indicators: false,
   stop_loss_enabled: false,
   stop_loss_pct: null,
@@ -61,7 +63,10 @@ const session: PaperTradingSession = {
 };
 
 function routeGet(sessions: PaperTradingSession[]) {
-  return () => Promise.resolve({ data: { items: sessions, total: sessions.length } });
+  return (url: string) =>
+    Promise.resolve({
+      data: url === UNIVERSES_URL ? [SP500, MIDCAP] : { items: sessions, total: sessions.length },
+    });
 }
 
 function renderWithClient(ui: ReactNode) {
@@ -103,6 +108,30 @@ describe('PaperTradingPage', () => {
     renderWithClient(<PaperTradingPage />);
 
     expect(await screen.findByText(label)).toBeInTheDocument();
+  });
+
+  it('shows the universe of each portfolio and none for a crypto-only one', async () => {
+    mockedGet.mockImplementation(
+      routeGet([
+        { ...session, id: 's1', portfolio_name: 'Large' },
+        {
+          ...session,
+          id: 's2',
+          portfolio_name: 'Middle',
+          strategy_key: 'technical_rules',
+          universe: 'sp_midcap_400',
+        },
+        { ...session, id: 's3', portfolio_name: 'Coins', asset_types: 'crypto' },
+      ]),
+    );
+
+    renderWithClient(<PaperTradingPage />);
+
+    await screen.findByText('Large');
+    const row = (name: string) => screen.getByRole('row', { name: new RegExp(name) });
+    expect(row('Large')).toHaveTextContent('S&P 500');
+    expect(row('Middle')).toHaveTextContent('S&P MidCap 400');
+    expect(row('Coins')).not.toHaveTextContent('S&P');
   });
 
   it('counts the open positions of a portfolio', async () => {

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from cadence.ai_portfolio.constants import AI_STRATEGY_KEY
-from cadence.assets.category import AssetScope
+from cadence.assets.category import AssetScope, UniverseKey
 from cadence.config import settings
 from cadence.paper_trading.constants import RebalanceCadence
 from cadence.savings_plans.schedule import SavingsPlanTerms
@@ -47,6 +47,7 @@ class AIBuildParams:
     use_price_ml: bool = False
     use_news_sentiment: bool = False
     include_watchlist: bool = False
+    universe: str = UniverseKey.SP500.value
     churn_control_enabled: bool = False
     churn_min_trade_usd: float = 100.0
     churn_drift_band_pct: float = 0.02
@@ -76,6 +77,7 @@ class AIBuildParams:
             "use_price_ml": self.use_price_ml,
             "use_news_sentiment": self.use_news_sentiment,
             "include_watchlist": self.include_watchlist,
+            "universe": self.universe,
             "churn_control_enabled": self.churn_control_enabled,
             "churn_min_trade_usd": self.churn_min_trade_usd,
             "churn_drift_band_pct": self.churn_drift_band_pct,
@@ -127,6 +129,7 @@ class AIBuildParams:
             use_price_ml=bool(payload.get("use_price_ml", False)),
             use_news_sentiment=bool(payload.get("use_news_sentiment", False)),
             include_watchlist=bool(payload.get("include_watchlist", False)),
+            universe=str(payload.get("universe", UniverseKey.SP500.value)),
             churn_control_enabled=bool(payload.get("churn_control_enabled", False)),
             churn_min_trade_usd=float(payload.get("churn_min_trade_usd", 100.0)),
             churn_drift_band_pct=float(payload.get("churn_drift_band_pct", 0.02)),

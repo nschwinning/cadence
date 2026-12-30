@@ -15,7 +15,9 @@ import type {
   CandidateOutcome,
   RecommendationCandidateResult,
   RunPhase,
+  UniverseKey,
 } from '../../types/api';
+import { UNIVERSE_NAMES } from '../../lib/universes';
 
 /**
  * Default AI model for a recommendation run — mirrors the backend
@@ -236,14 +238,16 @@ function rollup(results: RecommendationCandidateResult[]) {
 }
 
 export interface RecommendAssetsCardProps {
+  /** The universe the found stocks are added to. */
+  universe: UniverseKey;
   /** Called when the user follows the "appears below" link; scrolls/focuses the table. */
   onViewUniverse?: () => void;
 }
 
-export function RecommendAssetsCard({ onViewUniverse }: RecommendAssetsCardProps) {
+export function RecommendAssetsCard({ universe, onViewUniverse }: RecommendAssetsCardProps) {
   const queryClient = useQueryClient();
   const createRun = useCreateRecommendationRun();
-  const { data: universeState } = useUniverseState();
+  const { data: universeState } = useUniverseState(universe);
   const isTargetSet = universeState != null && universeState.target_stocks !== null;
 
   const [count, setCount] = useState('5');
@@ -316,7 +320,7 @@ export function RecommendAssetsCard({ onViewUniverse }: RecommendAssetsCardProps
     e.preventDefault();
     if (!canSubmit) return;
     createRun.mutate(
-      { count: countValue, categories, model },
+      { count: countValue, categories, model, universe },
       { onSuccess: (created) => setRunId(created.id) },
     );
   };
@@ -503,6 +507,7 @@ export function RecommendAssetsCard({ onViewUniverse }: RecommendAssetsCardProps
         <CompletedSummary
           results={run.results}
           headingRef={resultHeadingRef}
+          universe={universe}
           onViewUniverse={onViewUniverse}
           onReset={reset}
         />
@@ -547,11 +552,13 @@ export function RecommendAssetsCard({ onViewUniverse }: RecommendAssetsCardProps
 function CompletedSummary({
   results,
   headingRef,
+  universe,
   onViewUniverse,
   onReset,
 }: {
   results: RecommendationCandidateResult[];
   headingRef: React.RefObject<HTMLHeadingElement | null>;
+  universe: UniverseKey;
   onViewUniverse?: () => void;
   onReset: () => void;
 }) {
@@ -611,7 +618,7 @@ function CompletedSummary({
             onClick={onViewUniverse}
             className="text-emerald-700 hover:text-emerald-800 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-1"
           >
-            Asset universe
+            {UNIVERSE_NAMES[universe]} universe
           </button>{' '}
           below.
         </p>

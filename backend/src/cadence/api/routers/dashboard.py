@@ -22,6 +22,7 @@ from cadence.api.schemas import (
     DashboardOverview,
     DashboardPortfolioAiCostRead,
 )
+from cadence.assets.category import UniverseKey
 from cadence.broker import Broker
 from cadence.dashboard.constants import DashboardRange
 from cadence.dashboard.service import (
@@ -40,10 +41,15 @@ BrokerDep = Annotated[Broker, Depends(get_caller_read_broker)]
 
 
 @router.get("/metrics", response_model=DashboardMetrics)
-def read_dashboard_metrics(db: DbSession, account: CurrentAccount) -> DashboardMetrics:
-    """Return aggregate overview metrics over the caller's own data."""
+def read_dashboard_metrics(
+    db: DbSession, account: CurrentAccount, universe: UniverseKey | None = None
+) -> DashboardMetrics:
+    """Return aggregate overview metrics over the caller's own data.
+
+    ``universe`` limits the asset figures to one universe; without it they cover all.
+    """
     return DashboardMetrics.model_validate(
-        get_dashboard_metrics(db, owner_ids={account.user_id})
+        get_dashboard_metrics(db, owner_ids={account.user_id}, universe=universe)
     )
 
 

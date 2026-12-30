@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import {
   ASSET_PAGE_SIZES,
@@ -17,9 +17,13 @@ import { CategoryBadge, CATEGORY_STYLES } from '../../components/CategoryBadge';
 import { SectorBadge, SECTOR_STYLES } from '../../components/SectorBadge';
 import { BreakdownTile } from '../../components/dashboard/BreakdownTile';
 import { useDashboardMetrics } from '../../api/dashboard';
+import { describeRequestError } from '../../api/errors';
+import { useUniverses } from '../../api/universe';
+import { inList, parseUniverseKey, UNIVERSE_NAMES } from '../../lib/universes';
 import { RecommendAssetsCard } from './RecommendAssetsCard';
 import { MonthlyUpdateCard } from './MonthlyUpdateCard';
 import { UniverseEvaluationPanel } from './UniverseEvaluationPanel';
+import { UniverseSwitch } from './UniverseSwitch';
 import type {
   Asset,
   AssetCategory,
@@ -27,6 +31,7 @@ import type {
   AssetSortField,
   CriterionResult,
   Sector,
+  UniverseKey,
 } from '../../types/api';
 import { RequireRole } from '../../auth/RequireRole';
 
@@ -73,11 +78,11 @@ function criterionLabel(c: CriterionResult): string {
 }
 
 /** Map an axios error from POST /assets to a user-facing message. */
-function addErrorMessage(error: unknown): string {
+function addErrorMessage(error: unknown, universe: UniverseKey): string {
   if (axios.isAxiosError(error)) {
     switch (error.response?.status) {
       case 409:
-        return 'That asset already exists in your universe.';
+        return `That asset already exists in the ${UNIVERSE_NAMES[universe]} universe.`;
       case 422: {
         // 422 now covers several distinct reasons (unknown ticker, unsupported
         // category, non-US listing that Alpaca can't trade). Prefer the API's
@@ -143,14 +148,91 @@ function NotTradableBadge({ asset }: { asset: Asset }) {
   );
 }
 
-function AssetRow({ asset }: { asset: Asset }) {
+/** What happens to an asset that is removed from `universe`. */
+function removalConsequence(asset: Asset, universe: UniverseKey): string {
+  if (asset.category === 'crypto') return 'It is in every universe and will be deleted from all.';
+  const others = asset.lists.filter((entry) => entry.list !== universe);
+  if (others.length === 0) return 'It is in no other list and will be deleted.';
+  return `It stays ${others.map((entry) => inList(entry.list)).join(' and ')}.`;
+}
+
+/** Removes an asset from the shown universe after saying what happens to it. */
+function DeleteControl({
+  asset,
+  universe,
+}: {
+  readonly asset: Asset;
+  readonly universe: UniverseKey;
+}) {
   const deleteAsset = useDeleteAsset();
+  const [isConfirming, setIsConfirming] = useState(false);
+
+  if (!isConfirming) {
+    return (
+      <button
+        type="button"
+        onClick={() => setIsConfirming(true)}
+        className="rounded border border-red-300 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
+        aria-label={`Delete ${asset.ticker}`}
+      >
+        Delete
+      </button>
+    );
+  }
+  return (
+    <div
+      role="group"
+      aria-label={`Delete ${asset.ticker}`}
+      className="ml-auto flex w-56 flex-col items-end gap-2 text-xs"
+    >
+      <p className="text-slate-700">
+        {asset.category === 'crypto'
+          ? `Delete ${asset.ticker}?`
+          : `Remove ${asset.ticker} from the ${UNIVERSE_NAMES[universe]} universe?`}{' '}
+        {removalConsequence(asset, universe)}
+      </p>
+      <div className="flex gap-2">
+        <button
+          type="button"
+          autoFocus
+          onClick={() => setIsConfirming(false)}
+          disabled={deleteAsset.isPending}
+          className="rounded border border-slate-300 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            deleteAsset.mutate(
+              { id: asset.id, list: universe },
+              { onSuccess: () => setIsConfirming(false) },
+            )
+          }
+          disabled={deleteAsset.isPending}
+          className="rounded bg-red-600 px-2.5 py-1 font-medium text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {deleteAsset.isPending ? 'Removing…' : 'Remove'}
+        </button>
+      </div>
+      {deleteAsset.isError && (
+        <p role="alert" className="text-red-700">
+          Could not remove it. {describeRequestError(deleteAsset.error).message}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function AssetRow({ asset, universe }: { asset: Asset; universe: UniverseKey }) {
+  const entry = asset.lists.find(({ list }) => list === universe);
 
   return (
     <tr className="border-b border-slate-100 hover:bg-slate-50">
       <td className="px-4 py-3 font-semibold">
         <Link
           to={`/assets/${asset.ticker}`}
+          state={{ from: 'assets', universe }}
           className="text-emerald-700 hover:text-emerald-800 hover:underline focus:outline-none focus:ring-1 focus:ring-emerald-500"
         >
           {asset.ticker}
@@ -176,21 +258,13 @@ function AssetRow({ asset }: { asset: Asset }) {
         <div className="flex flex-wrap items-center gap-1.5">
           <EligibilityBadge asset={asset} />
           <NotTradableBadge asset={asset} />
-          {asset.is_pinned && <PinnedBadge />}
-          {asset.removal_requested_at !== null && <BeingRemovedBadge />}
+          {entry?.is_pinned && <PinnedBadge />}
+          {entry && entry.removal_requested_at !== null && <BeingRemovedBadge />}
         </div>
       </td>
       <td className="px-4 py-3 text-right">
         <RequireRole role="admin">
-          <button
-            type="button"
-            onClick={() => deleteAsset.mutate(asset.id)}
-            disabled={deleteAsset.isPending}
-            className="rounded border border-red-300 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
-            aria-label={`Delete ${asset.ticker}`}
-          >
-            {deleteAsset.isPending ? 'Deleting…' : 'Delete'}
-          </button>
+          <DeleteControl asset={asset} universe={universe} />
         </RequireRole>
       </td>
     </tr>
@@ -359,8 +433,25 @@ function readStoredPageSize(): AssetPageSize {
 }
 
 export function AssetsPage() {
+  const [searchParams] = useSearchParams();
+  const universe = parseUniverseKey(searchParams.get('universe'));
+  return (
+    <section className="flex flex-col gap-6">
+      <h1 className="text-2xl font-bold tracking-tight text-slate-900">Assets</h1>
+      <UniverseSwitch shown={universe} />
+      {/* The key drops entered values and messages that belong to the other universe. */}
+      <UniverseAssets key={universe} universe={universe} />
+    </section>
+  );
+}
+
+/** Everything on the page that refers to one universe. */
+function UniverseAssets({ universe }: { readonly universe: UniverseKey }) {
+  const name = UNIVERSE_NAMES[universe];
   const addAsset = useAddAsset();
-  const { data: metrics } = useDashboardMetrics();
+  const { data: metrics } = useDashboardMetrics(universe);
+  const { data: universes } = useUniverses();
+  const isWithoutStocks = universes?.find(({ key }) => key === universe)?.current_stocks === 0;
 
   const [ticker, setTicker] = useState('');
   const [search, setSearch] = useState('');
@@ -394,6 +485,7 @@ export function AssetsPage() {
     direction,
     categories,
     sectors,
+    lists: [universe],
   });
 
   const handleSort = (field: AssetSortField) => {
@@ -474,14 +566,16 @@ export function AssetsPage() {
     e.preventDefault();
     const trimmed = ticker.trim();
     if (!trimmed) return;
-    addAsset.mutate(trimmed, {
-      onSuccess: () => setTicker(''),
-    });
+    addAsset.mutate({ ticker: trimmed, universe }, { onSuccess: () => setTicker('') });
   };
 
   return (
-    <section className="flex flex-col gap-6">
-      <h1 className="text-2xl font-bold tracking-tight text-slate-900">Assets</h1>
+    <>
+      {isWithoutStocks && (
+        <p className="rounded border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
+          The {name} universe has no stocks yet. Setting a target for the monthly update fills it.
+        </p>
+      )}
 
       {/* Composition donuts — equal-sized tiles, sourced from the metrics read. */}
       {metrics?.assets && (
@@ -500,9 +594,9 @@ export function AssetsPage() {
       )}
 
       {/* AI assessment of the whole universe, directly below the donuts. */}
-      <UniverseEvaluationPanel />
+      <UniverseEvaluationPanel universe={universe} />
 
-      <MonthlyUpdateCard />
+      <MonthlyUpdateCard universe={universe} />
 
       {/* Add / Recommend — two-column grid (stacks on mobile, equal height ≥ md).
           Both change the shared universe, so they are admin-only. */}
@@ -512,7 +606,8 @@ export function AssetsPage() {
         <div className="flex h-full flex-col rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
           <h2 className="text-lg font-semibold text-slate-900">Add an asset</h2>
           <p className="mt-1 text-sm text-slate-500">
-            Enter a ticker symbol to fetch its market data and evaluate eligibility.
+            Enter a ticker symbol to fetch its market data, evaluate eligibility and add it to the{' '}
+            {name} universe. Crypto is added to every universe.
           </p>
           <form onSubmit={handleAdd} className="mt-4 flex items-start gap-2">
             <div className="flex-1">
@@ -542,7 +637,7 @@ export function AssetsPage() {
               role="alert"
               className="mt-3 rounded border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800"
             >
-              {addErrorMessage(addAsset.error)}
+              {addErrorMessage(addAsset.error, universe)}
             </p>
           )}
           <p className="mt-auto pt-6 text-xs text-slate-500">
@@ -552,7 +647,7 @@ export function AssetsPage() {
         </div>
 
         {/* Recommend-assets section */}
-        <RecommendAssetsCard onViewUniverse={focusUniverse} />
+        <RecommendAssetsCard universe={universe} onViewUniverse={focusUniverse} />
       </div>
       </RequireRole>
 
@@ -565,7 +660,7 @@ export function AssetsPage() {
               tabIndex={-1}
               className="text-lg font-semibold text-slate-900 focus:outline-none"
             >
-              Asset universe
+              {name} universe
             </h2>
             {!isPending && !isError && total > 0 && (
               <span className="text-sm text-slate-500" aria-live="polite">
@@ -681,7 +776,7 @@ export function AssetsPage() {
               </thead>
               <tbody>
                 {assets.map((asset) => (
-                  <AssetRow key={asset.id} asset={asset} />
+                  <AssetRow key={asset.id} asset={asset} universe={universe} />
                 ))}
               </tbody>
             </table>
@@ -701,7 +796,7 @@ export function AssetsPage() {
           </div>
         )}
       </div>
-    </section>
+    </>
   );
 }
 

@@ -20,7 +20,7 @@ from tests.fakes import FakeBroker, FakeMarketDataProvider
 from cadence.ai_portfolio.constants import EventStatus, EventType
 from cadence.ai_portfolio.models import AIPortfolioEvent
 from cadence.assets import service as assets_service
-from cadence.assets.category import AssetMembership
+from cadence.assets.category import AssetList
 from cadence.assets.market_data import AssetInfo, HistoryBar
 from cadence.broker.base import ConnectionError as BrokerConnectionError
 from cadence.broker.stub import StubBroker
@@ -186,9 +186,7 @@ def test_overview_empty_system_is_zeroed(db_session: Session) -> None:
     assert overview.recent_activity == []
     assert overview.universe_performers.best == []
     assert overview.universe_performers.worst == []
-    assert overview.universe_balance.total == 0
-    assert overview.universe_balance.top_sector_key is None
-    assert overview.universe_balance.top_sector_share == 0.0
+    assert overview.universe_balances == []
     assert overview.automation.latest_run is None
     assert overview.automation.in_flight is False
     assert overview.automation.failed_in_range == 0
@@ -515,7 +513,7 @@ def test_universe_balance_reflects_current_composition(db_session: Session) -> N
         now=_NOW,
     )
 
-    balance = overview.universe_balance
+    [balance] = overview.universe_balances
     assert balance.total == 3
     assert balance.eligible == 3
     assert balance.ineligible == 0
@@ -532,10 +530,10 @@ def test_universe_balance_leaves_out_watchlist_assets(db_session: Session) -> No
         "WATCH",
         _provider(sector_key="energy"),
         _broker(),
-        membership=AssetMembership.WATCHLIST,
+        asset_list=AssetList.WATCHLIST,
     )
 
-    balance = _overview(db_session).universe_balance
+    [balance] = _overview(db_session).universe_balances
 
     assert (balance.total, balance.eligible, balance.ineligible) == (3, 3, 0)
     assert balance.sectors_count == 3
@@ -552,7 +550,7 @@ def test_universe_balance_is_range_independent(db_session: Session) -> None:
         db_session, range_=DashboardRange.YEAR, broker=StubBroker(), today=_TODAY
     )
 
-    assert month.universe_balance == year.universe_balance
+    assert month.universe_balances == year.universe_balances
 
 
 def test_performers_ranked_and_exclude_insufficient_history(
@@ -893,7 +891,7 @@ def test_overview_endpoint_returns_payload(
     # The since-inception benchmark value is serialised per session (nullable).
     assert all("benchmark_value" in s for s in body["sessions"])
     assert "automation" in body
-    assert "universe_balance" in body
+    assert "universe_balances" in body
     assert "universe_performers" in body
     # Every catalog benchmark is present for the combined-equity overlay.
     assert isinstance(body["benchmark_series"], list)

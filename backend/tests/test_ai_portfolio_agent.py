@@ -35,10 +35,17 @@ from cadence.ai_portfolio.agent import (
     _summarize_recent_outcomes,
     rebalance_ai_portfolio,
 )
+from cadence.assets.category import UniverseKey
 from cadence.config import settings
 from cadence.credentials import context
 from cadence.credentials.context import run_keys
 from cadence.credentials.service import KeySet, WebSearchKey
+
+SP500_BLOCK = """
+## Stock universe
+This portfolio picks its stocks from the S&P 500 universe, which follows the S&P 500 index. \
+Prefer members of that index when you propose a new stock.
+"""
 
 
 @pytest.fixture(autouse=True)
@@ -201,6 +208,18 @@ def test_rebalance_result_cash_pct_bounds_enforced(bad: float) -> None:
         AIRebalanceResult(
             evaluation_summary="ok", portfolio_health="healthy", cash_pct=bad
         )
+
+
+def test_prompt_names_the_universe_and_its_index() -> None:
+    prompt = agent_module._build_rebalance_input(
+        "frozen", [], {}, [], "balanced", universe=UniverseKey.SP_MIDCAP_400
+    )
+
+    assert (
+        "picks its stocks from the S&P MidCap 400 universe, "
+        "which follows the S&P MidCap 400 index" in prompt
+    )
+    assert "S&P 500" not in prompt
 
 
 def test_build_rebalance_input_appends_cash_block_to_frozen_prompt() -> None:
@@ -404,7 +423,9 @@ Candidate universe (JSON):
 {candidates_json}
 """
     # The run-wide cash block is appended after the frozen v1 rendering.
-    assert rebalance_input == f"{expected_input}\n{agent_module._cash_block()}"
+    assert rebalance_input == (
+        f"{expected_input}\n{SP500_BLOCK}\n{agent_module._cash_block()}"
+    )
 
 
 # The company-fundamentals block the v4 seed inserts verbatim before "Requirements:"
@@ -519,7 +540,7 @@ def test_rebalance_ai_portfolio_returns_final_output(
     # The versioned input template is rendered and handed to the Runner.
     assert captured["prompt"] == (
         'rebalance balanced: [\n  {\n    "ticker": "NVDA"\n  }\n]'
-        f"\n{agent_module._cash_block()}"
+        f"\n{SP500_BLOCK}\n{agent_module._cash_block()}"
     )
     # With no gateway configured, the run calls OpenAI directly with the run's key
     # (a per-run provider) and carries no spend-log metadata.

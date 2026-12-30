@@ -35,7 +35,9 @@ from pydantic import BaseModel, Field
 
 from cadence.agents import build_agent, log_agent_run, run_config_for
 from cadence.agents.tools import web_search, web_search_budget
+from cadence.assets.category import UniverseKey
 from cadence.config import settings
+from cadence.universe.constants import UNIVERSES
 
 REBALANCE_TIMEOUT_SECONDS = 300
 
@@ -273,6 +275,16 @@ def _run_context_block(run_date: date) -> str:
     )
 
 
+def _universe_block(universe: UniverseKey) -> str:
+    """The universe and its index, appended to every run whatever the frozen prompt version."""
+    name, index = UNIVERSES[universe].name, UNIVERSES[universe].index
+    return (
+        "\n## Stock universe\n"
+        f"This portfolio picks its stocks from the {name} universe, which follows the "
+        f"{index} index. Prefer members of that index when you propose a new stock.\n"
+    )
+
+
 def _cash_block() -> str:
     """How to hold cash, appended to every run whatever the frozen prompt version.
 
@@ -297,6 +309,7 @@ def _build_rebalance_input(
     guardrails: GuardrailInstruction | None = None,
     recent_outcomes: list[dict[str, Any]] | None = None,
     run_date: date | None = None,
+    universe: UniverseKey = UniverseKey.SP500,
 ) -> str:
     """Render the versioned rebalance ``input_template`` with the run's values.
 
@@ -319,7 +332,7 @@ def _build_rebalance_input(
         summary = _summarize_recent_outcomes(recent_outcomes)
         if summary:
             rendered = f"{rendered}\n{_recent_outcomes_block(summary)}"
-    rendered = f"{rendered}\n{_cash_block()}"
+    rendered = f"{rendered}\n{_universe_block(universe)}\n{_cash_block()}"
     if run_date is not None:
         rendered = f"{rendered}\n{_run_context_block(run_date)}"
     return rendered
@@ -341,6 +354,7 @@ def rebalance_ai_portfolio(
     recent_outcomes: list[dict[str, Any]] | None = None,
     model: str | None = None,
     run_date: date | None = None,
+    universe: UniverseKey = UniverseKey.SP500,
 ) -> AIRebalanceResult:
     """Run the rebalance agent and return its validated :class:`AIRebalanceResult`.
 
@@ -365,6 +379,7 @@ def rebalance_ai_portfolio(
             recent_outcomes=recent_outcomes,
             model=model,
             run_date=run_date,
+            universe=universe,
         )
     )
 
@@ -380,6 +395,7 @@ async def _run_rebalance(
     recent_outcomes: list[dict[str, Any]] | None = None,
     model: str | None = None,
     run_date: date | None = None,
+    universe: UniverseKey = UniverseKey.SP500,
 ) -> AIRebalanceResult:
     agent = build_agent(
         name="AIRebalanceEvaluatorAgent",
@@ -409,6 +425,7 @@ async def _run_rebalance(
                     guardrails,
                     recent_outcomes,
                     run_date,
+                    universe,
                 ),
                 max_turns=settings.AI_PORTFOLIO_MAX_TURNS,
                 run_config=run_config_for(str(agent.model)),
@@ -445,6 +462,7 @@ class AIPortfolioAgent(Protocol):
         recent_outcomes: list[dict[str, Any]] | None = None,
         model: str | None = None,
         run_date: date | None = None,
+        universe: UniverseKey = UniverseKey.SP500,
     ) -> AIRebalanceResult:
         """Return the agent's structured rebalance target weights.
 
@@ -474,6 +492,7 @@ class OpenAIAIPortfolioAgent:
         recent_outcomes: list[dict[str, Any]] | None = None,
         model: str | None = None,
         run_date: date | None = None,
+        universe: UniverseKey = UniverseKey.SP500,
     ) -> AIRebalanceResult:
         return rebalance_ai_portfolio(
             holdings=holdings,
@@ -486,4 +505,5 @@ class OpenAIAIPortfolioAgent:
             recent_outcomes=recent_outcomes,
             model=model,
             run_date=run_date,
+            universe=universe,
         )

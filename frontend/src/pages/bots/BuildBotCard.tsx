@@ -6,7 +6,7 @@ import {
 } from '../../api/bots';
 import { useBenchmarks } from '../../api/paperTrading';
 import { AssetPicker } from '../../components/AssetPicker';
-import type { BotPreset, BotSessionCreateRequest } from '../../types/api';
+import type { BotPreset, BotSessionCreateRequest, UniverseKey } from '../../types/api';
 
 /** Default benchmark id preselected in the build form (S&P 500). */
 const DEFAULT_BENCHMARK = 'SP500';
@@ -195,7 +195,7 @@ export function BuildBotCard() {
 
   const [strategyKey, setStrategyKey] = useState(DEFAULT_STRATEGY_KEY);
   const [tickers, setTickers] = useState<string[]>([]);
-  const [wholeUniverse, setWholeUniverse] = useState(false);
+  const [wholeUniverse, setWholeUniverse] = useState<UniverseKey | null>(null);
   const [capital, setCapital] = useState('10000');
   const [benchmark, setBenchmark] = useState<string>(DEFAULT_BENCHMARK);
   const [label, setLabel] = useState('');
@@ -541,7 +541,7 @@ export function BuildBotCard() {
   const capitalValid = Number.isFinite(capitalValue) && capitalValue >= 1000;
 
   // Either an explicit symbol set or the whole-universe flag must be chosen.
-  const symbolsValid = wholeUniverse || tickers.length > 0;
+  const symbolsValid = wholeUniverse !== null || tickers.length > 0;
 
   const isMaCrossover = strategyKey === 'ma_crossover';
   const isRsi = strategyKey === 'rsi_mean_reversion';
@@ -1150,8 +1150,8 @@ export function BuildBotCard() {
     const request: BotSessionCreateRequest = {
       strategy_key: strategyKey,
       preset_key: appliedPresetKey,
-      tickers: wholeUniverse ? null : tickers,
-      whole_universe: wholeUniverse,
+      tickers: wholeUniverse === null ? tickers : null,
+      whole_universe: wholeUniverse ?? undefined,
       initial_capital: capitalValue,
       benchmark,
       strategy_params: strategyParams,
@@ -1288,8 +1288,8 @@ export function BuildBotCard() {
                 Tickers
               </span>
               <p className="mt-0.5 text-xs text-slate-500">
-                Pick one or more eligible universe equities, or trade the whole
-                universe.
+                Pick one or more eligible stocks of any universe, or trade all
+                eligible stocks of one universe.
               </p>
               <div className="mt-2">
                 <AssetPicker

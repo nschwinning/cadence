@@ -1,6 +1,9 @@
-"""The downgrade of the migration that lets bots outlive their assets."""
+"""The migrations of the universe updates and of the asset lists, down and up again."""
+
+from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 from alembic.config import Config
@@ -9,17 +12,30 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from tests.asset_list_fixtures import MARKED_AT, add_portfolio, entry_in, mark
+from tests.backtest_fixtures import add_stock
 from tests.test_strategy_bots_service import _add_asset, _create
 
+from cadence.assets.category import UniverseKey
+from cadence.assets.models import AssetUniverseEvaluation
 from cadence.assets.service import delete_asset
+from cadence.platform_settings.service import get_universe_target, set_universe_target
+from cadence.recommendations.models import RecommendationRun
+from cadence.universe.models import UniverseUpdate
 
 _ALEMBIC_INI = Path(__file__).parents[1] / "alembic.ini"
 
 
-def _migrate(session: Session, direction: str) -> None:
-    script = ScriptDirectory.from_config(Config(str(_ALEMBIC_INI))).get_revision("c6e8a0b2d4f7")
+_BOTS_OUTLIVE_ASSETS = "c6e8a0b2d4f7"
+_ASSET_LISTS = "d8f0b2c4e6a9"
+
+
+def _migrate(session: Session, direction: str, *revisions: str) -> None:
+    scripts = ScriptDirectory.from_config(Config(str(_ALEMBIC_INI)))
+    session.flush()
     with Operations.context(MigrationContext.configure(session.connection())):
-        getattr(script.module, direction)()
+        for revision in revisions:
+            getattr(scripts.get_revision(revision).module, direction)()
 
 
 def test_downgrade_names_the_deleted_assets_of_bots_and_changes_nothing(
@@ -29,8 +45,9 @@ def test_downgrade_names_the_deleted_assets_of_bots_and_changes_nothing(
     _create(db_session, tickers=["OLD"])
     delete_asset(db_session, asset.id)
 
+    _migrate(db_session, "downgrade", _ASSET_LISTS)
     with pytest.raises(RuntimeError, match=r"bot_symbols refers to deleted assets \(OLD\)"):
-        _migrate(db_session, "downgrade")
+        _migrate(db_session, "downgrade", _BOTS_OUTLIVE_ASSETS)
 
     assert db_session.scalars(text("SELECT ticker FROM bot_symbols")).all() == ["OLD"]
     assert db_session.scalars(text("SELECT count(*) FROM universe_updates")).one() == 0
@@ -40,7 +57,93 @@ def test_downgrade_and_upgrade_keep_the_bots(db_session: Session) -> None:
     asset = _add_asset(db_session, "AAPL")
     _create(db_session, tickers=["AAPL"])
 
-    _migrate(db_session, "downgrade")
-    _migrate(db_session, "upgrade")
+    _migrate(db_session, "downgrade", _ASSET_LISTS, _BOTS_OUTLIVE_ASSETS)
+    _migrate(db_session, "upgrade", _BOTS_OUTLIVE_ASSETS, _ASSET_LISTS)
 
     assert db_session.scalars(text("SELECT asset_id FROM bot_symbols")).all() == [asset.id]
+
+
+def _rows(session: Session, statement: str) -> list[tuple[Any, ...]]:
+    return [tuple(row) for row in session.execute(text(statement))]
+
+
+_LISTS = (
+    "SELECT ticker, list, asset_lists.is_pinned, asset_lists.removal_requested_at "
+    "FROM asset_lists JOIN assets ON assets.id = asset_id ORDER BY ticker, list"
+)
+_OLD_COLUMNS = (
+    "SELECT ticker, membership, is_pinned, removal_requested_at FROM assets ORDER BY ticker"
+)
+
+
+def _store_one_asset_of_each_kind(session: Session) -> None:
+    for ticker in ("KEEP", "LEAVE", "PIN"):
+        add_stock(session, ticker)
+    entry_in(session, "PIN").is_pinned = True
+    mark(session, "LEAVE")
+    add_stock(session, "WATCH", "watchlist")
+    _add_asset(session, "BTC-USD", category="crypto")
+
+
+def test_every_asset_is_carried_over_in_both_directions(db_session: Session) -> None:
+    _store_one_asset_of_each_kind(db_session)
+
+    _migrate(db_session, "downgrade", _ASSET_LISTS)
+    assert _rows(db_session, _OLD_COLUMNS) == [
+        ("BTC-USD", "universe", False, None),
+        ("KEEP", "universe", False, None),
+        ("LEAVE", "universe", False, MARKED_AT),
+        ("PIN", "universe", True, None),
+        ("WATCH", "watchlist", False, None),
+    ]
+
+    _migrate(db_session, "upgrade", _ASSET_LISTS)
+    assert _rows(db_session, _LISTS) == [
+        ("KEEP", "sp500", False, None),
+        ("LEAVE", "sp500", False, MARKED_AT),
+        ("PIN", "sp500", True, None),
+        ("WATCH", "watchlist", False, None),
+    ]
+
+
+def test_everything_from_before_belongs_to_the_sp500(db_session: Session) -> None:
+    set_universe_target(db_session, UniverseKey.SP500, 130, updated_by=None)
+    add_portfolio(db_session)
+    db_session.add_all(
+        [
+            UniverseUpdate(status="succeeded", started_at=MARKED_AT, target_stocks=130),
+            RecommendationRun(model="gpt-5.6-luna", requested_count=5, requested_categories=[]),
+            AssetUniverseEvaluation(
+                narrative="Fine.", strengths=[], concerns=[], suggestions=[], fingerprint="x"
+            ),
+        ]
+    )
+
+    _migrate(db_session, "downgrade", _ASSET_LISTS)
+    _migrate(db_session, "upgrade", _ASSET_LISTS)
+
+    for table in (
+        "universe_updates",
+        "asset_universe_evaluation",
+        "recommendation_run",
+        "paper_trading_sessions",
+    ):
+        assert _rows(db_session, f"SELECT universe FROM {table}") == [("sp500",)], table
+    db_session.expire_all()
+    target = get_universe_target(db_session, UniverseKey.SP500)
+    assert target is not None and target.stocks == 130
+
+
+@pytest.mark.parametrize("kind", ["stock", "portfolio"])
+def test_downgrade_is_refused_while_the_midcap_universe_is_used(
+    db_session: Session, kind: str
+) -> None:
+    if kind == "stock":
+        add_stock(db_session, "WSM", "sp_midcap_400")
+    else:
+        add_portfolio(db_session, universe=UniverseKey.SP_MIDCAP_400)
+
+    with pytest.raises(RuntimeError, match="the S&P MidCap 400 universe has"):
+        _migrate(db_session, "downgrade", _ASSET_LISTS)
+
+    assert db_session.scalars(text("SELECT count(*) FROM asset_lists")).one() == (kind == "stock")

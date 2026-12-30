@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from cadence.agents import llm_trace
-from cadence.assets.category import AssetCategory, AssetMembership
+from cadence.assets.category import AssetCategory, AssetList, UniverseKey
 from cadence.assets.errors import (
     DuplicateAssetError,
     MarketDataUnavailableError,
@@ -20,6 +20,7 @@ from cadence.assets.errors import (
     UntradeableTickerError,
 )
 from cadence.assets.fundamentals import FundamentalsProvider
+from cadence.assets.lists import entry_of
 from cadence.assets.market_data import MarketDataProvider
 from cadence.assets.models import Asset
 from cadence.assets.service import (
@@ -89,7 +90,9 @@ def start_update(session: Session, *, now: datetime) -> WatchlistUpdate:
     record = WatchlistUpdate(
         started_at=now,
         status=UpdateStatus.RUNNING.value,
-        target_size=target_size(target.percent, count_assets(session)),
+        target_size=target_size(
+            target.percent, count_assets(session, lists=[AssetList.SP500])
+        ),
     )
     session.add(record)
     session.commit()
@@ -216,20 +219,28 @@ def _rated_assets(
 
 
 def _excluded_tickers(session: Session, now: datetime) -> list[str]:
-    tracked = {asset.ticker for asset in list_assets(session, membership=None)}
-    excluded = tracked | _recently_removed(session, WatchlistUpdate, now)
-    if get_universe_target(session) is not None:
-        excluded |= _recently_removed(session, UniverseUpdate, now)
+    tracked = {
+        asset.ticker
+        for asset in list_assets(session, lists=[AssetList.SP500, AssetList.WATCHLIST])
+    }
+    since = now - READD_BLOCK
+    excluded = tracked | _tickers(
+        session.scalars(select(WatchlistUpdate.removed).where(WatchlistUpdate.started_at > since))
+    )
+    if get_universe_target(session, UniverseKey.SP500) is not None:
+        excluded |= _tickers(
+            session.scalars(
+                select(UniverseUpdate.removed).where(
+                    UniverseUpdate.universe == UniverseKey.SP500.value,
+                    UniverseUpdate.started_at > since,
+                )
+            )
+        )
         excluded.update(latest_index_symbols(session))
     return sorted(excluded)
 
 
-def _recently_removed(
-    session: Session, updates: type[WatchlistUpdate | UniverseUpdate], now: datetime
-) -> set[str]:
-    removed = session.scalars(
-        select(updates.removed).where(updates.started_at > now - READD_BLOCK)
-    )
+def _tickers(removed: Iterable[list[ChangedStock]]) -> set[str]:
     return {stock["ticker"] for stocks in removed for stock in stocks}
 
 
@@ -266,7 +277,7 @@ def _add_if_valid(session: Session, ticker: str, sources: UpdateSources) -> Asse
             sources.market_data,
             sources.broker,
             allowed_categories={AssetCategory.STOCK},
-            membership=AssetMembership.WATCHLIST,
+            asset_list=AssetList.WATCHLIST,
             fundamentals=sources.fundamentals,
         )
     except (
@@ -278,6 +289,13 @@ def _add_if_valid(session: Session, ticker: str, sources: UpdateSources) -> Asse
     ) as exc:
         logger.info("watchlist update: %s is not added: %s", ticker, exc)
         return None
+    was_stored = len(asset.lists) > 1
+    if was_stored:
+        current = refresh_evaluation(session, asset, sources.market_data, sources.broker)
+        if not current.is_tradable:
+            logger.info("watchlist update: %s is not added: not tradable", ticker)
+            delete_asset(session, asset.id, AssetList.WATCHLIST)
+            return None
     failed = [
         criterion["name"]
         for criterion in asset.criteria_results
@@ -285,7 +303,7 @@ def _add_if_valid(session: Session, ticker: str, sources: UpdateSources) -> Asse
     ]
     if failed:
         logger.info("watchlist update: %s is not added: fails %s", ticker, ", ".join(failed))
-        delete_asset(session, asset.id)
+        delete_asset(session, asset.id, AssetList.WATCHLIST)
         return None
     return asset
 
@@ -298,9 +316,10 @@ def _mark_for_removal(
     removed: list[ChangedStock] = []
     for asset_id, reason in reasons.items():
         asset = assets.get(asset_id)
-        if asset is None:
+        entry = entry_of(asset, AssetList.WATCHLIST) if asset else None
+        if asset is None or entry is None:
             continue
-        asset.removal_requested_at = now
+        entry.removal_requested_at = now
         removed.append(
             ChangedStock(ticker=asset.ticker, name=asset.name or asset.ticker, reason=reason)
         )

@@ -31,7 +31,13 @@ from cadence.ai_portfolio.executor import (
 )
 from cadence.ai_portfolio.models import AIPortfolioEvent
 from cadence.assets import service as assets_service
-from cadence.assets.category import AssetCategory, AssetScope, scope_categories
+from cadence.assets.category import (
+    AssetCategory,
+    AssetList,
+    AssetScope,
+    UniverseKey,
+    scope_categories,
+)
 from cadence.assets.fundamentals import FundamentalsStatus
 from cadence.assets.market_data import MarketDataProvider
 from cadence.assets.models import Asset, AssetFundamentals
@@ -59,6 +65,12 @@ _ORDER_ACTION = {
 
 def _order_action(side: str) -> OrderSide:
     return _ORDER_ACTION.get(side, OrderSide.BUY)
+
+
+def lists_of(portfolio: PaperTradingSession) -> tuple[AssetList, ...]:
+    """The lists the portfolio may buy from."""
+    own_universe = AssetList(portfolio.universe)
+    return (own_universe, AssetList.WATCHLIST) if portfolio.include_watchlist else (own_universe,)
 
 
 def _asset_class_map(assets: list[Asset]) -> dict[str, AssetClass]:
@@ -512,8 +524,9 @@ def _add_discovered_assets(
     broker: Broker,
     scope: str = AssetScope.BOTH.value,
     excluded_categories: frozenset[AssetCategory] = frozenset(),
+    universe: UniverseKey = UniverseKey.SP500,
 ) -> list[str]:
-    """Best-effort add of newly-proposed tickers to the universe (capped).
+    """Best-effort add of newly-proposed tickers to the portfolio's universe (capped).
 
     Adds at most :data:`settings.AI_PORTFOLIO_MAX_NEW_ASSETS` tickers. Any add that
     fails (unknown ticker, market data unavailable, duplicate, not tradable on the
@@ -532,6 +545,7 @@ def _add_discovered_assets(
                 provider,
                 broker,
                 allowed_categories=allowed_categories,
+                asset_list=AssetList(universe.value),
             )
             added.append(ticker)
         except Exception as exc:  # noqa: BLE001 - discovery-add is best-effort

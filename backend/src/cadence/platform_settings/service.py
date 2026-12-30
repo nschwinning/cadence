@@ -1,10 +1,10 @@
 """Read and change platform settings.
 
-The **watchlist target** is the size of the watchlist as a percentage of the universe;
-without a stored value the watchlist is not updated automatically.
+The **watchlist target** is the size of the watchlist as a percentage of the S&P 500
+universe; without a stored value the watchlist is not updated automatically.
 
-The **universe target** is the number of universe stocks; without a stored value the
-universe is not updated automatically.
+Each universe has its own **universe target**, the number of its stocks; without a stored
+value that universe is not updated automatically.
 
 The **recommender model** is the model every platform AI feature without a
 caller-chosen model runs on. The effective value is the stored setting when present
@@ -22,6 +22,7 @@ from enum import StrEnum
 
 from sqlalchemy.orm import Session
 
+from cadence.assets.category import UniverseKey
 from cadence.config import settings
 from cadence.database import SessionLocal
 from cadence.paper_trading.constants import RETIRED_AI_MODELS, AIModel, is_retired_model
@@ -36,7 +37,14 @@ class SettingKey(StrEnum):
 
     RECOMMENDER_MODEL = "recommender_model"
     WATCHLIST_TARGET_PERCENT = "watchlist_target_percent"
-    UNIVERSE_TARGET_STOCKS = "universe_target_stocks"
+    UNIVERSE_TARGET_STOCKS_SP500 = "universe_target_stocks_sp500"
+    UNIVERSE_TARGET_STOCKS_SP_MIDCAP_400 = "universe_target_stocks_sp_midcap_400"
+
+
+_UNIVERSE_TARGET_KEYS: dict[UniverseKey, SettingKey] = {
+    UniverseKey.SP500: SettingKey.UNIVERSE_TARGET_STOCKS_SP500,
+    UniverseKey.SP_MIDCAP_400: SettingKey.UNIVERSE_TARGET_STOCKS_SP_MIDCAP_400,
+}
 
 
 class SettingSource(StrEnum):
@@ -136,7 +144,7 @@ def _store(db: Session, key: SettingKey, value: str, *, updated_by: uuid.UUID | 
 
 @dataclass(frozen=True)
 class WatchlistTarget:
-    """The target size in percent of the universe, and the administrator who set it."""
+    """The target size in percent of the S&P 500 universe, and the administrator who set it."""
 
     percent: int
     set_by: uuid.UUID | None
@@ -157,18 +165,20 @@ def set_watchlist_target(
 
 @dataclass(frozen=True)
 class UniverseTarget:
-    """The target number of universe stocks, and the administrator who set it."""
+    """The target number of stocks of a universe, and the administrator who set it."""
 
     stocks: int
     set_by: uuid.UUID | None
 
 
-def get_universe_target(db: Session) -> UniverseTarget | None:
-    """The stored target, or ``None`` while automatic updates are off."""
-    row = db.get(AppSetting, SettingKey.UNIVERSE_TARGET_STOCKS.value)
+def get_universe_target(db: Session, universe: UniverseKey) -> UniverseTarget | None:
+    """The universe's stored target, or ``None`` while its automatic updates are off."""
+    row = db.get(AppSetting, _UNIVERSE_TARGET_KEYS[universe].value)
     return None if row is None else UniverseTarget(int(row.value), row.updated_by)
 
 
-def set_universe_target(db: Session, stocks: int | None, *, updated_by: uuid.UUID | None) -> None:
-    """Store the target, or turn automatic updates off with ``None``."""
-    _store_or_clear(db, SettingKey.UNIVERSE_TARGET_STOCKS, stocks, updated_by=updated_by)
+def set_universe_target(
+    db: Session, universe: UniverseKey, stocks: int | None, *, updated_by: uuid.UUID | None
+) -> None:
+    """Store the universe's target, or turn its automatic updates off with ``None``."""
+    _store_or_clear(db, _UNIVERSE_TARGET_KEYS[universe], stocks, updated_by=updated_by)

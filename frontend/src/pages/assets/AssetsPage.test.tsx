@@ -4,9 +4,17 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
+import type { AxiosRequestConfig } from 'axios';
 import { AssetsPage } from './AssetsPage';
 import { apiClient } from '../../api/client';
-import type { Asset, AssetPage, DashboardMetrics, UniverseState } from '../../types/api';
+import { EMPTY_MIDCAP, listEntry, MIDCAP, SP500, UNIVERSES_URL } from '../../lib/universeFixtures';
+import type {
+  Asset,
+  AssetPage,
+  DashboardMetrics,
+  Universe,
+  UniverseState,
+} from '../../types/api';
 
 vi.mock('../../api/client', () => ({
   apiClient: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
@@ -14,6 +22,7 @@ vi.mock('../../api/client', () => ({
 
 const mockedGet = vi.mocked(apiClient.get);
 const mockedPost = vi.mocked(apiClient.post);
+const mockedDelete = vi.mocked(apiClient.delete);
 
 /** Minimal IntersectionObserver stub so the infinite-scroll effect is inert. */
 class NoopIntersectionObserver {
@@ -30,16 +39,18 @@ function page(items: Asset[], total = items.length): { data: AssetPage } {
 }
 
 const UNIVERSE_OFF: UniverseState = {
+  universe: 'sp500',
   baseline_index: 'S&P 500',
   target_stocks: null,
   current_stocks: 1,
   last_update: null,
 };
 
-function routeAssets(assets: { data: AssetPage }) {
-  mockedGet.mockImplementation((url: string) =>
-    Promise.resolve(url === '/api/v1/universe/update' ? { data: UNIVERSE_OFF } : assets),
-  );
+function routeAssets(assets: { data: AssetPage }, universes: readonly Universe[] = [SP500, MIDCAP]) {
+  mockedGet.mockImplementation((url: string) => {
+    if (url === UNIVERSES_URL) return Promise.resolve({ data: universes });
+    return Promise.resolve(url === '/api/v1/universe/update' ? { data: UNIVERSE_OFF } : assets);
+  });
 }
 
 const apple: Asset = {
@@ -54,12 +65,10 @@ const apple: Asset = {
   market_cap_usd: 2_500_000_000_000,
   avg_daily_turnover_usd: 8_000_000_000,
   history_years: 20,
-  membership: 'universe',
+  lists: [listEntry('sp500')],
   is_eligible: true,
   criteria_results: [],
   created_at: '2026-08-01T00:00:00Z',
-  removal_requested_at: null,
-  is_pinned: false,
   fundamentals: null,
 };
 
@@ -70,15 +79,16 @@ const bitcoin: Asset = {
   name: 'Bitcoin',
   category: 'crypto',
   sector: null,
+  lists: [],
 };
 
-function renderWithClient(ui: ReactNode) {
+function renderWithClient(ui: ReactNode, address = '/assets') {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>{ui}</MemoryRouter>
+      <MemoryRouter initialEntries={[address]}>{ui}</MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -124,13 +134,13 @@ describe('AssetsPage', () => {
   });
 
   it('marks pinned stocks and stocks being removed', async () => {
-    const pinned = { ...apple, id: 3, ticker: 'ASML', name: 'ASML Holding', is_pinned: true };
+    const pinned = { ...apple, id: 3, ticker: 'ASML', name: 'ASML Holding', lists: [listEntry('sp500', { is_pinned: true })] };
     const leaving = {
       ...apple,
       id: 4,
       ticker: 'AES',
       name: 'AES Corp',
-      removal_requested_at: '2026-12-28T15:10:00Z',
+      lists: [listEntry('sp500', { removal_requested_at: '2026-12-28T15:10:00Z' })],
     };
     routeAssets(page([apple, pinned, leaving]));
 
@@ -147,7 +157,7 @@ describe('AssetsPage', () => {
     renderWithClient(<AssetsPage />);
 
     expect(await screen.findByRole('heading', { name: 'Monthly update' })).toBeInTheDocument();
-    expect(await screen.findByText('S&P 500')).toBeInTheDocument();
+    expect(await screen.findByText(/Baseline index:/)).toHaveTextContent('Baseline index: S&P 500');
   });
 
   it('offers only stock and crypto in the category filter', async () => {
@@ -248,7 +258,7 @@ describe('AssetsPage', () => {
     await user.click(screen.getByRole('button', { name: 'Add' }));
 
     expect(
-      await screen.findByText('That asset already exists in your universe.'),
+      await screen.findByText('That asset already exists in the S&P 500 universe.'),
     ).toBeInTheDocument();
   });
 
@@ -271,6 +281,9 @@ describe('AssetsPage', () => {
       if (url.includes('/dashboard/metrics')) {
         return Promise.resolve({ data: metrics });
       }
+      if (url === UNIVERSES_URL) {
+        return Promise.resolve({ data: [SP500, MIDCAP] });
+      }
       if (url === '/api/v1/universe/update') {
         return Promise.resolve({ data: UNIVERSE_OFF });
       }
@@ -285,5 +298,129 @@ describe('AssetsPage', () => {
     // Each donut shows its breakdown total in the center (120 category, 40 sector).
     expect(screen.getByText('120')).toBeInTheDocument();
     expect(screen.getByText('40')).toBeInTheDocument();
+  });
+
+  describe('with several universes', () => {
+    /** The `universe` or `list` each request for a section carries, by address. */
+    function requestedUniverses(url: string): unknown[] {
+      return mockedGet.mock.calls
+        .filter(([requested]) => requested === url)
+        .map(([, config]: [string, AxiosRequestConfig?]) => {
+          return config?.params?.universe ?? config?.params?.list;
+        });
+    }
+
+    it('links each universe with its index and number of stocks', async () => {
+      renderWithClient(<AssetsPage />);
+
+      const links = within(await screen.findByRole('navigation', { name: 'Universe' }));
+      expect(await links.findByRole('link', { name: /^S&P 500.*131 stocks/ })).toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+      const midcap = links.getByRole('link', { name: /^S&P MidCap 400.*55 stocks/ });
+      expect(midcap).not.toHaveAttribute('aria-current');
+      expect(midcap).toHaveAttribute('href', '/assets?universe=sp_midcap_400');
+    });
+
+    it('loads every section for the universe chosen with the switch', async () => {
+      renderWithClient(<AssetsPage />);
+      await screen.findByText('Apple Inc.');
+      mockedGet.mockClear();
+
+      await userEvent.click(await screen.findByRole('link', { name: /^S&P MidCap 400/ }));
+
+      expect(
+        await screen.findByRole('heading', { name: 'S&P MidCap 400 universe' }),
+      ).toBeInTheDocument();
+      await screen.findByText('Apple Inc.');
+      for (const url of [
+        '/api/v1/universe/update',
+        '/api/v1/dashboard/metrics',
+        '/api/v1/assets/universe-evaluation',
+      ]) {
+        expect(new Set(requestedUniverses(url))).toEqual(new Set(['sp_midcap_400']));
+      }
+      expect(requestedUniverses('/api/v1/assets')).toEqual([['sp_midcap_400']]);
+    });
+
+    it('shows the universe named in the address, as after a reload', async () => {
+      renderWithClient(<AssetsPage />, '/assets?universe=sp_midcap_400');
+
+      expect(
+        await screen.findByRole('heading', { name: 'S&P MidCap 400 universe' }),
+      ).toBeInTheDocument();
+      expect(await screen.findByRole('link', { name: /^S&P MidCap 400/ })).toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+    });
+
+    it('adds a ticker to the shown universe', async () => {
+      mockedPost.mockResolvedValue({ data: apple });
+      renderWithClient(<AssetsPage />, '/assets?universe=sp_midcap_400');
+
+      await userEvent.type(await screen.findByLabelText('Ticker symbol'), 'WSM');
+      await userEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+      expect(mockedPost).toHaveBeenCalledWith('/api/v1/assets', {
+        ticker: 'WSM',
+        universe: 'sp_midcap_400',
+      });
+    });
+
+    it('says that a universe has no stocks and requests no evaluation', async () => {
+      routeAssets(page([bitcoin]), [SP500, EMPTY_MIDCAP]);
+      renderWithClient(<AssetsPage />, '/assets?universe=sp_midcap_400');
+
+      expect(
+        await screen.findByText(/The S&P MidCap 400 universe has no stocks yet\. Setting a target/),
+      ).toBeInTheDocument();
+      expect(await screen.findByText('Bitcoin')).toBeInTheDocument();
+      expect(requestedUniverses('/api/v1/assets/universe-evaluation')).toEqual([]);
+    });
+  });
+
+  describe('removing an asset', () => {
+    it.each<{ readonly asset: Asset; readonly consequence: string }>([
+      { asset: apple, consequence: 'It is in no other list and will be deleted.' },
+      {
+        asset: { ...apple, lists: [listEntry('sp500'), listEntry('watchlist')] },
+        consequence: 'It stays on the watchlist.',
+      },
+      {
+        asset: { ...apple, lists: [listEntry('sp500'), listEntry('sp_midcap_400')] },
+        consequence: 'It stays in the S&P MidCap 400 universe.',
+      },
+      {
+        asset: bitcoin,
+        consequence: 'It is in every universe and will be deleted from all.',
+      },
+    ])('says "$consequence" and removes it from the shown universe', async (example) => {
+      routeAssets(page([example.asset]));
+      mockedDelete.mockResolvedValue({ data: undefined });
+      renderWithClient(<AssetsPage />);
+
+      const name = `Delete ${example.asset.ticker}`;
+      await userEvent.click(await screen.findByRole('button', { name }));
+      const group = screen.getByRole('group', { name });
+      expect(group).toHaveTextContent(example.consequence);
+      expect(mockedDelete).not.toHaveBeenCalled();
+      await userEvent.click(within(group).getByRole('button', { name: 'Remove' }));
+
+      expect(mockedDelete).toHaveBeenCalledWith(`/api/v1/assets/${example.asset.id}`, {
+        params: { list: 'sp500' },
+      });
+    });
+
+    it('removes nothing after "Cancel"', async () => {
+      renderWithClient(<AssetsPage />);
+
+      await userEvent.click(await screen.findByRole('button', { name: 'Delete AAPL' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+      expect(screen.getByRole('button', { name: 'Delete AAPL' })).toBeInTheDocument();
+      expect(mockedDelete).not.toHaveBeenCalled();
+    });
   });
 });

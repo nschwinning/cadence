@@ -7,9 +7,9 @@ rebalance**.
 
 ## What it does
 
-- **Asset universe** — a managed list of stocks and crypto with metadata, market
+- **Asset universes** — managed lists of stocks and crypto with metadata, market
   data, and SEC EDGAR fundamentals; an AI recommender proposes additions and a
-  periodic AI evaluation reviews the universe.
+  periodic AI evaluation reviews each universe. See *Universes and watchlist* below.
 - **AI paper-trading sessions** — build a portfolio and the AI runs it as paper
   trades on Alpaca with a daily rebalance (plus a weekend crypto-only rebalance).
   A build creates an empty shell; the opening allocation runs as the session's
@@ -97,6 +97,25 @@ outside the repository:
 ./scripts/analyse-dump.py cadence-qa-2026-12-22.dump --out /tmp/qa-report.md
 ```
 
+## Universes and watchlist
+
+| Universe | Follows | Target size | Benchmark | Fund for the second list and for portfolio backtests |
+|---|---|---|---|---|
+| S&P 500 | S&P 500 | 55–400 stocks | S&P 500 | SPY |
+| S&P MidCap 400 | S&P MidCap 400 | 55–300 stocks | S&P MidCap 400 | MDY |
+
+- Each universe has its own target, pins, evaluation and monthly update. The S&P MidCap 400 is empty
+  until an admin sets a target on the Assets page.
+- A stock can be in several lists. Its prices and fundamentals are stored once. It is deleted when it is
+  in no list any more. Crypto belongs to every universe.
+- A portfolio uses exactly one universe, chosen when it is built and fixed afterwards. Portfolios from
+  before this choice use the S&P 500. Crypto-only portfolios have none.
+- A portfolio sells a stock that left a universe only if none of the portfolio's own lists still has it.
+- There is **one watchlist** for all portfolios, and its **reference index is the S&P 500**: its size is a
+  percentage of the S&P 500 universe, and a watchlist stock that joins the S&P 500 moves to that universe.
+  Portfolios of the S&P MidCap 400 that include the watchlist then sell the stock.
+- Trading bots can use stocks of both universes, or all stocks of one. Orchestrators use the S&P 500.
+
 ## Rules-based portfolios
 
 With `RULES_PORTFOLIOS_ENABLED=true`, "New portfolio" asks who manages the portfolio. The choice is
@@ -119,8 +138,8 @@ variant, *without indicators* the variant of that name.
 - **Watchlist:** with "Include watchlist assets" (off, fixed after the build) the rules also rank the
   watchlist stocks that pass the price, turnover and market cap criteria. The history criterion does
   not matter, but a stock needs about a year of prices to be ranked. This also applies to universe
-  stocks, so a young stock that moves from the watchlist to the universe is not sold for its age.
-  Backtests use eligible universe stocks only.
+  stocks, so a young stock that moves from the watchlist to the portfolio's universe is not sold for
+  its age. Backtests use eligible universe stocks only.
 - **Prices:** split-adjusted SIP closes from Alpaca up to the trading day before. If they cannot be
   loaded, or fewer than 80% of the eligible universe stocks can be ranked, the run fails without any
   order and the portfolio stays due. Watchlist stocks do not count in this share.
@@ -168,8 +187,8 @@ is hidden and `/api/v1/backtests` answers 404.
 ### Portfolio backtests
 
 A portfolio backtest answers one question: would portfolios that follow technical indicators instead
-of an AI have done well enough to offer them? It uses daily prices of all stocks that are eligible
-today, at least 30. Decisions are made after the last close of each month, and orders fill at the
+of an AI have done well enough to offer them? It uses daily prices of all stocks of one universe that
+are eligible today, at least 30. Decisions are made after the last close of each month, and orders fill at the
 next open. The rules live in `backend/src/cadence/portfolio_rules/rules.py`:
 
 1. **Rank** the stocks by their return from 252 to 21 trading days ago. The portfolio aims for 10% of
@@ -188,8 +207,8 @@ portfolios. There is no take-profit, stop-loss or drawdown stop.
 
 Each run simulates four fixed variants: *main* (the rules above), *broader* (20% of the ranked
 stocks), *shorter look-back* (return from 126 trading days ago) and *without indicators* (only the
-ranking decides). They are compared with equal weights of all stocks and with SPY. Main and equal
-weights are also simulated at 10 bps slippage.
+ranking decides). They are compared with equal weights of all stocks and with SPY, or with MDY for the
+S&P MidCap 400. Main and equal weights are also simulated at 10 bps slippage.
 
 For comparison, *main* and *without indicators* are also simulated with **weekly** decisions (after
 the last close of each calendar week) and **daily** ones (after every close), and with every schedule
@@ -203,7 +222,7 @@ The result shows six **decision checks**. The rules should
 
 1. return more than equal weights over the whole period,
 2. return more than equal weights in both halves of the period,
-3. return more than SPY over the whole period,
+3. return more than SPY (MDY for the S&P MidCap 400) over the whole period,
 4. have a largest drawdown at most 10 percentage points deeper than that of equal weights,
 5. return more than equal weights when both pay 10 bps slippage,
 6. return more than equal weights in the broader and in the shorter look-back variant too.
@@ -281,31 +300,37 @@ Configured via the root `.env` (see `.env.example`):
   invested at the portfolio's next scheduled rebalance; idempotent per due date)
 - Weekly watchlist update: `WATCHLIST_UPDATE_SCHEDULE` (default `30 10-15 * * 1-5` —
   hourly from 10:30 to 15:30 ET on weekdays; the sidecar POSTs `/watchlist/update-due`).
-  An admin sets the target size on the Watchlist page (1–50% of the universe, off by
-  default). The first run in a calendar week with an open market removes stocks that
+  An admin sets the target size on the Watchlist page (1–50% of the S&P 500 universe, off
+  by default). The first run in a calendar week with an open market removes stocks that
   fail the price or turnover criteria or can no longer be traded, reaches the target
   size, and replaces up to 20% of it with better stocks. A removed stock is not added
   again for 90 days. All portfolios holding a removed stock sell it right away, whatever
-  their rebalance schedule; the stock is deleted once nobody holds it. The later runs
-  only retry sales that were not possible before, and a failed update on the next day.
+  their rebalance schedule; the stock is deleted once nobody holds it. A successful
+  update of the S&P 500 universe is followed by one more watchlist update at the next run,
+  because stocks move from the watchlist to the universe. The other runs only retry sales
+  that were not possible before, and a failed update on the next day.
   Every update is listed on the Runs page with the added and removed stocks and the
   reasons. While a target size is set, "Discover emerging companies" is disabled
 - Monthly universe update: `UNIVERSE_UPDATE_SCHEDULE` (default `15 10-15 * * 1-5` —
   hourly from 10:15 to 15:15 ET on weekdays; the sidecar POSTs `/universe/update-due`).
-  An admin sets the target number of stocks on the Assets page (55–400, off by default)
-  after a preview of the changes. The first run in a calendar month with an open market
-  aligns the universe with its baseline index, the S&P 500: it removes stocks that are
-  not in the index, moves watchlist stocks that are in it to the universe, and fills each
+  An admin sets the target number of stocks of each universe on the Assets page (S&P 500
+  55–400, S&P MidCap 400 55–300, off by default) after a preview of the changes. Each run
+  carries out at most one update, the S&P 500 first, so with both due the S&P MidCap 400
+  follows an hour later. The first run in a calendar month with an open market aligns the
+  universe with its index: it removes stocks that are not in the index and fills each
   sector with the largest eligible companies up to its share. The shares follow the
   number of companies per sector in the index, with at least 5 stocks each. Sectors above
   their share lose at most 5% of the target per update. A pinned stock is never removed;
-  stocks added by hand while a target is set are pinned. Crypto is not changed. All
-  portfolios holding a removed stock sell it right away, as for the watchlist; trading
-  bots keep their stocks. The members come from the list on Wikipedia and the holdings
-  file of the SPY fund. If one of them cannot be loaded or they differ too much, nothing
+  stocks added by hand while a target is set are pinned. Crypto is not changed. A
+  watchlist stock moves to the universe when it is in the S&P 500; one that is in the
+  S&P MidCap 400 stays on the watchlist and can be in both. Portfolios holding a removed
+  stock sell it right away unless another of their lists still has it; trading bots keep
+  their stocks. The members come from the lists on Wikipedia and the holdings files of the
+  SPY and MDY funds. If one of them cannot be loaded or they differ too much, nothing
   changes and the update is tried again on the next trading day. Every update is listed
-  on the Runs page. While a target is set, "Recommend assets" and AI portfolios can only
-  add crypto to the universe, and the watchlist update skips stocks that are in the index
+  on the Runs page. While a universe has a target, "Recommend assets" and AI portfolios
+  can only add crypto to it. While the S&P 500 has one, the watchlist update skips stocks
+  that are in that index
 - Quarterly fundamentals refresh: `FUNDAMENTALS_SCHEDULE` (default
   `0 6 1 1,4,7,10 *` — 06:00 ET on the 1st of Jan/Apr/Jul/Oct; the sidecar POSTs
   `/assets/fundamentals/refresh` to re-fetch SEC EDGAR fundamentals for **every

@@ -39,6 +39,7 @@ from cadence.backtests.report import (
     utc,
     write_csv,
 )
+from cadence.universe.constants import UNIVERSES
 
 _FIGURE_COLUMNS = (
     "series",
@@ -86,6 +87,7 @@ _SERIES_NAMES = {
     PortfolioSeries.WITHOUT_INDICATORS: "Without indicators",
     PortfolioSeries.EQUAL_WEIGHT: "Equal weights",
     PortfolioSeries.SPY: "SPY",
+    PortfolioSeries.MDY: "MDY",
     PortfolioSeries.MAIN_10BPS: "Main at 10 bps slippage",
     PortfolioSeries.EQUAL_WEIGHT_10BPS: "Equal weights at 10 bps slippage",
 }
@@ -200,6 +202,7 @@ def _summary(
         "",
         "## Settings",
         "",
+        f"- Universe: {UNIVERSES[settings.universe].name}",
         f"- Period: {settings.start} to {settings.end}",
         f"- Price feed: {settings.feed.upper()}",
         f"- Starting capital: {settings.initial_capital:,.2f} USD",
@@ -263,7 +266,8 @@ def _summary(
         "| Positions | Cash | Turnover | Orders | Costs |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|",
     )
-    for series in SHOWN_SERIES:
+    shown_series = [series for series in SHOWN_SERIES if series in figures]
+    for series in shown_series:
         row = figures[series]
         cells = [
             _SERIES_NAMES[series],
@@ -294,7 +298,7 @@ def _summary(
             f"| {_SERIES_NAMES[series]} | "
             + " | ".join(percent(year.total_return) for year in figures[series].years)
             + " |"
-            for series in SHOWN_SERIES
+            for series in shown_series
         ),
         "",
         "## Missing price data",

@@ -26,7 +26,7 @@ from sqlalchemy import Enum as SQLEnum
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from cadence.assets.category import AssetCategory, AssetMembership
+from cadence.assets.category import AssetCategory, UniverseKey
 from cadence.assets.sector import Sector
 from cadence.database import Base
 
@@ -80,27 +80,6 @@ class Asset(Base):
     exchange: Mapped[str | None] = mapped_column(String, nullable=True)
     # Native trading currency (ISO code).
     currency: Mapped[str] = mapped_column(String, nullable=False)
-    # Which bucket the asset belongs to: the tradable ``universe`` (default) or
-    # the ``watchlist`` of emerging candidates. Stored as the enum's string value
-    # (non-native enum, like ``category``). Non-nullable with a ``universe``
-    # default so every existing row and every manual/universe-recommendation add
-    # is a universe member; only watchlist-targeted runs set ``watchlist``.
-    # Indexed because every asset-list and universe read filters on it.
-    membership: Mapped[str] = mapped_column(
-        SQLEnum(AssetMembership, native_enum=False, values_callable=lambda enum: [
-            member.value for member in enum
-        ]),
-        nullable=False,
-        server_default=AssetMembership.UNIVERSE.value,
-        index=True,
-    )
-    # Set when an update removed the stock from the universe or the watchlist: nobody may
-    # buy it any more, and it is deleted once every portfolio has sold it.
-    removal_requested_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    # A pinned universe stock is never removed by the monthly update.
-    is_pinned: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
     # Stable company-profile fields, captured from the provider at add time and
     # refreshed when the asset is re-added. All nullable: any field the provider
     # omits (and every asset added before this change) is stored as NULL. Unlike
@@ -121,6 +100,14 @@ class Asset(Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
+    # A crypto asset is in no list (it belongs to every universe); a stock is in at least one.
+    lists: Mapped[list[AssetListEntry]] = relationship(
+        back_populates="asset",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="AssetListEntry.list",
+        lazy="selectin",
+    )
     snapshots: Mapped[list[AssetDailySnapshot]] = relationship(
         back_populates="asset",
         cascade="all, delete-orphan",
@@ -134,6 +121,31 @@ class Asset(Base):
         passive_deletes=True,
         uselist=False,
     )
+
+
+class AssetListEntry(Base):
+    """That a stock is in a list, with its pin and its removal in that list only."""
+
+    __tablename__ = "asset_lists"
+    __table_args__ = (UniqueConstraint("asset_id", "list", name="uq_asset_lists_asset_list"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    asset_id: Mapped[int] = mapped_column(
+        ForeignKey("assets.id", ondelete="CASCADE"), nullable=False
+    )
+    # One of cadence.assets.category.AssetList values.
+    list: Mapped[str] = mapped_column(String, nullable=False, index=True)
+    # A pinned universe stock is never removed by the monthly update.
+    is_pinned: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    # Set when an update removed the stock from this list: it leaves the list once every
+    # portfolio that must sell it has done so.
+    removal_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    asset: Mapped[Asset] = relationship(back_populates="lists")
 
 
 class AssetDailySnapshot(Base):
@@ -220,9 +232,9 @@ class AssetFundamentals(Base):
 
 
 class AssetUniverseEvaluation(Base):
-    """The single current AI-authored evaluation of the whole asset universe.
+    """The current AI-authored evaluation of one asset universe.
 
-    At most one row exists: generating a new evaluation replaces the previous
+    At most one row exists per universe: generating a new evaluation replaces the previous
     record (no history). ``narrative`` holds the markdown prose; ``strengths``,
     ``concerns``, and ``suggestions`` each hold a JSONB array of bullet strings.
     ``fingerprint`` is a content hash of the universe captured at generation
@@ -231,8 +243,15 @@ class AssetUniverseEvaluation(Base):
     """
 
     __tablename__ = "asset_universe_evaluation"
+    __table_args__ = (UniqueConstraint("universe", name="uq_asset_universe_evaluation_universe"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    universe: Mapped[str] = mapped_column(
+        String,
+        nullable=False,
+        default=UniverseKey.SP500.value,
+        server_default=UniverseKey.SP500.value,
+    )
     narrative: Mapped[str] = mapped_column(Text, nullable=False)
     strengths: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
     concerns: Mapped[list[str]] = mapped_column(JSONB, nullable=False)

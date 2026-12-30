@@ -290,9 +290,9 @@ export function DashboardPage() {
             </ScopeBand>
           )}
 
-          <ScopeBand title="Universe">
+          <ScopeBand title="Universes">
             <UniverseSection
-              balance={data.universe_balance}
+              balances={data.universe_balances}
               performers={data.universe_performers}
               range={range}
             />

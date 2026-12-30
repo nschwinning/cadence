@@ -6,6 +6,7 @@ import { Card, TH_CLASS } from '../../components/Card';
 import { QueryErrorState } from '../../components/QueryErrorState';
 import { EChart } from '../../components/charts/EChart';
 import { formatCurrency, formatPercent, formatTooltipDate } from '../../lib/format';
+import { UNIVERSE_NAMES } from '../../lib/universes';
 import type {
   PortfolioBacktestRun,
   PortfolioDecisionCheck,
@@ -14,10 +15,11 @@ import type {
   PortfolioMeasure,
   PortfolioScheduleFigures,
   PortfolioSeries,
+  UniverseKey,
 } from '../../types/api';
 import { BackToBacktests, Fact, ResultLimits, RunHeader } from './backtestRunParts';
 import { SignedReturn } from './backtestUi';
-import { PORTFOLIO_SERIES_NAMES } from './portfolioBacktestUi';
+import { PORTFOLIO_SERIES_NAMES, UNIVERSE_FUNDS } from './portfolioBacktestUi';
 import { buildPortfolioValueOption } from './portfolioValueOption';
 
 const NUMBER_CELL_CLASS = 'whitespace-nowrap px-3 py-2 text-right tabular-nums text-slate-900';
@@ -337,7 +339,13 @@ function YearsCard({ series }: { series: readonly PortfolioSeries[] }) {
   );
 }
 
-function ValuesCard({ series }: { series: readonly PortfolioSeries[] }) {
+function ValuesCard({
+  series,
+  universe,
+}: {
+  series: readonly PortfolioSeries[];
+  universe: UniverseKey;
+}) {
   const option = useMemo(() => buildPortfolioValueOption(series), [series]);
   return (
     <Card title="Value over time">
@@ -345,7 +353,7 @@ function ValuesCard({ series }: { series: readonly PortfolioSeries[] }) {
         <EChart
           option={option}
           height={400}
-          ariaLabel="Value of the variants, equal weights and SPY over time"
+          ariaLabel={`Value of the variants, equal weights and ${UNIVERSE_FUNDS[universe]} over time`}
         />
         <p className="mt-2 text-sm text-slate-500">
           The two series at 10 bps slippage run close to their originals and are only in the tables.
@@ -360,7 +368,8 @@ function RunDetails({ run }: { run: PortfolioBacktestRun }) {
   return (
     <>
       <RunHeader title="Portfolio backtest" run={run}>
-        <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-5">
+          <Fact label="Universe">{UNIVERSE_NAMES[run.universe]}</Fact>
           <Fact label="Period">
             {formatTooltipDate(run.start)} – {formatTooltipDate(run.end)}
           </Fact>
@@ -383,7 +392,7 @@ function RunDetails({ run }: { run: PortfolioBacktestRun }) {
           <SchedulesCard schedules={result.schedules} />
           <FiguresCard series={result.series} />
           <YearsCard series={result.series} />
-          <ValuesCard series={result.series} />
+          <ValuesCard series={result.series} universe={run.universe} />
         </>
       )}
     </>

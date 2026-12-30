@@ -14,6 +14,7 @@ from cadence.ai_portfolio.agent import (
     AIRebalanceResult,
     AITargetAllocation,
 )
+from cadence.assets.category import UniverseKey
 from cadence.assets.fundamentals import (
     SOURCE_SEC_EDGAR,
     Fundamentals,
@@ -227,9 +228,10 @@ class FakeRecommenderAgent:
         composition: UniverseComposition,
         exclude_tickers: list[str],
         target: RunTarget = RunTarget.UNIVERSE,
+        universe: UniverseKey = UniverseKey.SP500,
     ) -> str:
         return build_prompt_for_target(
-            categories, count, criteria, composition, exclude_tickers, target
+            categories, count, criteria, composition, exclude_tickers, target, universe
         )
 
     def recommend(
@@ -241,6 +243,7 @@ class FakeRecommenderAgent:
         exclude_tickers: list[str],
         target: RunTarget = RunTarget.UNIVERSE,
         model: str | None = None,
+        universe: UniverseKey = UniverseKey.SP500,
     ) -> RecommendationResult:
         self.recommend_calls.append((list(categories), count))
         self.exclude_calls.append(list(exclude_tickers))
@@ -494,6 +497,7 @@ class FakeAIPortfolioAgent:
         recent_outcomes: Any = None,
         model: str | None = None,
         run_date: Any = None,
+        universe: Any = None,
     ) -> AIRebalanceResult:
         self.rebalance_calls.append(
             {
@@ -507,6 +511,7 @@ class FakeAIPortfolioAgent:
                 "recent_outcomes": recent_outcomes,
                 "model": model,
                 "run_date": run_date,
+                "universe": universe,
                 # The spend-log run config active during this call, so tests can
                 # assert the flow threaded the trace/session/portfolio metadata.
                 "trace_run_config": run_config_for_trace(),

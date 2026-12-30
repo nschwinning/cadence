@@ -45,6 +45,7 @@ const session: PaperTradingSession = {
   rebalance_prompt_version: 1,
   benchmark: 'SP500',
   asset_types: 'both',
+  universe: 'sp500',
   use_technical_indicators: false,
   stop_loss_enabled: false,
   stop_loss_pct: null,
@@ -294,6 +295,43 @@ describe('PaperTradingSessionPage', () => {
 
     const label = await screen.findByText('Watchlist assets');
     expect(label.nextElementSibling).toHaveTextContent(text);
+  });
+
+  it.each<{ readonly manager: string; readonly change: Partial<PaperTradingSession> }>([
+    { manager: 'AI-managed', change: { strategy_key: 'ai_buy_hold' } },
+    { manager: 'rules-based', change: { strategy_key: 'technical_rules', model: null } },
+  ])('names the universe of a portfolio that is $manager', async ({ change }) => {
+    installGet(() => 'running', KPIS, { ...session, ...change, universe: 'sp_midcap_400' });
+
+    renderPage(<PaperTradingSessionPage />);
+
+    const label = await screen.findByText('Universe');
+    expect(label.nextElementSibling).toHaveTextContent('S&P MidCap 400');
+  });
+
+  it('names no universe for a crypto-only portfolio', async () => {
+    installGet(() => 'running', KPIS, { ...session, asset_types: 'crypto' });
+
+    renderPage(<PaperTradingSessionPage />);
+
+    await screen.findByText('Watchlist assets');
+    expect(screen.queryByText('Universe')).not.toBeInTheDocument();
+  });
+
+  it('names the index of the watchlist only when the portfolio includes it', async () => {
+    const midcap: PaperTradingSession = { ...session, universe: 'sp_midcap_400' };
+    installGet(() => 'running', KPIS, { ...midcap, include_watchlist: true });
+    const { unmount } = renderPage(<PaperTradingSessionPage />);
+
+    expect(await screen.findByText(/The watchlist refers to the S&P 500/)).toHaveTextContent(
+      'This portfolio then sells it, because it uses the S&P MidCap 400 universe.',
+    );
+
+    unmount();
+    installGet(() => 'running', KPIS, midcap);
+    renderPage(<PaperTradingSessionPage />);
+    await screen.findByText('Watchlist assets');
+    expect(screen.queryByText(/The watchlist refers to/)).not.toBeInTheDocument();
   });
 
   it('keeps the AI settings of an AI-managed session', async () => {

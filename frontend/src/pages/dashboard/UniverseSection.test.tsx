@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { UniverseSection } from './UniverseSection';
 import { makeOverview } from './fixtures';
+import type { DashboardUniverseBalance } from '../../types/api';
 
 describe('UniverseSection', () => {
   it('renders the balance summary and best/worst performers', () => {
@@ -10,7 +11,7 @@ describe('UniverseSection', () => {
     render(
       <MemoryRouter>
         <UniverseSection
-          balance={o.universe_balance}
+          balances={o.universe_balances}
           performers={o.universe_performers}
           range="1M"
         />
@@ -27,6 +28,41 @@ describe('UniverseSection', () => {
     expect(screen.getByText('FIN')).toBeInTheDocument();
   });
 
+  it('shows a named balance summary for each universe', () => {
+    const overview = makeOverview();
+    const balances: DashboardUniverseBalance[] = [
+      ...overview.universe_balances,
+      {
+        universe: 'sp_midcap_400',
+        name: 'S&P MidCap 400',
+        total: 75,
+        eligible: 72,
+        ineligible: 3,
+        sectors_count: 11,
+        top_sector_key: 'industrials',
+        top_sector_share: 0.24,
+        top_category_key: 'stock',
+        top_category_share: 0.73,
+      },
+    ];
+    render(
+      <MemoryRouter>
+        <UniverseSection
+          balances={balances}
+          performers={overview.universe_performers}
+          range="1M"
+        />
+      </MemoryRouter>,
+    );
+
+    const sp500 = within(screen.getByRole('region', { name: 'S&P 500 composition' }));
+    expect(sp500.getByText('90')).toBeInTheDocument();
+    const midcap = within(screen.getByRole('region', { name: 'S&P MidCap 400 composition' }));
+    expect(midcap.getByText('72')).toBeInTheDocument();
+    expect(midcap.getByText('industrials')).toBeInTheDocument();
+    expect(screen.getAllByText('Market performers')).toHaveLength(1);
+  });
+
   it('shows a per-list empty state when there are no performers', () => {
     const o = makeOverview({
       universe_performers: { best: [], worst: [] },
@@ -34,7 +70,7 @@ describe('UniverseSection', () => {
     render(
       <MemoryRouter>
         <UniverseSection
-          balance={o.universe_balance}
+          balances={o.universe_balances}
           performers={o.universe_performers}
           range="1M"
         />
@@ -50,7 +86,7 @@ describe('UniverseSection', () => {
     const { rerender } = render(
       <MemoryRouter>
         <UniverseSection
-          balance={o.universe_balance}
+          balances={o.universe_balances}
           performers={o.universe_performers}
           range="1M"
         />
@@ -64,7 +100,7 @@ describe('UniverseSection', () => {
     rerender(
       <MemoryRouter>
         <UniverseSection
-          balance={o.universe_balance}
+          balances={o.universe_balances}
           performers={o.universe_performers}
           range="YTD"
         />

@@ -14,7 +14,7 @@ from tests.fakes import (
 )
 
 from cadence.assets import service as assets_service
-from cadence.assets.category import AssetMembership
+from cadence.assets.category import UNIVERSE_LISTS
 from cadence.assets.fundamentals import (
     SOURCE_SEC_EDGAR,
     Fundamentals,
@@ -203,7 +203,7 @@ def test_execute_run_prompt_reflects_universe_composition(
 
 
 def _tickers(db_session: Session) -> set[str]:
-    return {a.ticker for a in assets_service.list_assets(db_session)}
+    return {a.ticker for a in assets_service.list_assets(db_session, lists=UNIVERSE_LISTS)}
 
 
 def test_ineligible_candidate_not_persisted_and_recorded(
@@ -410,10 +410,10 @@ def test_watchlist_run_adds_ineligible_stock_with_fundamentals(
 
     emerg = next(
         a
-        for a in assets_service.list_assets(db_session, membership=None)
+        for a in assets_service.list_assets(db_session, lists=None)
         if a.ticker == "EMERG"
     )
-    assert emerg.membership == AssetMembership.WATCHLIST.value
+    assert [entry.list for entry in emerg.lists] == ["watchlist"]
     assert emerg.is_eligible is False
     # Fundamentals were recorded for the watchlist member.
     assert emerg.fundamentals is not None
@@ -470,10 +470,10 @@ def test_watchlist_run_skips_existing_ticker(db_session: Session) -> None:
     # The pre-existing universe asset is unchanged (still a universe member).
     dup = next(
         a
-        for a in assets_service.list_assets(db_session, membership=None)
+        for a in assets_service.list_assets(db_session, lists=None)
         if a.ticker == "DUP"
     )
-    assert dup.membership == AssetMembership.UNIVERSE.value
+    assert [entry.list for entry in dup.lists] == ["sp500"]
 
 
 def test_universe_run_adds_member_and_fetches_fundamentals(
@@ -492,10 +492,10 @@ def test_universe_run_adds_member_and_fetches_fundamentals(
     assert agent.target_calls == [RunTarget.UNIVERSE]
     uni = next(
         a
-        for a in assets_service.list_assets(db_session, membership=None)
+        for a in assets_service.list_assets(db_session, lists=None)
         if a.ticker == "UNI"
     )
-    assert uni.membership == AssetMembership.UNIVERSE.value
+    assert [entry.list for entry in uni.lists] == ["sp500"]
     # Fundamentals were fetched and persisted for the universe member.
     assert provider.fetch_calls == ["UNI"]
     assert uni.fundamentals is not None

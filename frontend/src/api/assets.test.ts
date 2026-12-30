@@ -37,6 +37,7 @@ function baseParams() {
     direction: 'asc' as const,
     categories: [],
     sectors: [],
+    lists: ['sp500' as const],
   };
 }
 
@@ -52,6 +53,7 @@ describe('assetKeys factory', () => {
       direction: 'asc' as const,
       categories: ['stock' as const],
       sectors: ['technology' as const],
+      lists: ['sp_midcap_400' as const],
     };
     expect(assetKeys.list(listParams)).toEqual(['assets', 'list', listParams]);
   });
@@ -111,6 +113,7 @@ describe('listAssets URL + param serialization', () => {
           search: 'apple',
           category: ['stock', 'etf'],
           sector: ['technology'],
+          list: ['sp500'],
         }),
       }),
     );
@@ -137,7 +140,7 @@ describe('asset mutations refresh the composition donuts', () => {
     const { wrapper, invalidateSpy } = wrapperWithClient();
 
     const { result } = renderHook(() => useAddAsset(), { wrapper });
-    result.current.mutate('AAPL');
+    result.current.mutate({ ticker: 'AAPL', universe: 'sp500' });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: assetKeys.all });
@@ -149,7 +152,7 @@ describe('asset mutations refresh the composition donuts', () => {
     const { wrapper, invalidateSpy } = wrapperWithClient();
 
     const { result } = renderHook(() => useDeleteAsset(), { wrapper });
-    result.current.mutate(1);
+    result.current.mutate({ id: 1, list: 'sp500' });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: assetKeys.all });

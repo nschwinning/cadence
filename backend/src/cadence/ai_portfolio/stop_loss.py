@@ -102,7 +102,7 @@ def scan_stop_losses(
     if not targets:
         return []
 
-    universe = assets_service.list_assets(session)
+    universe = assets_service.list_assets(session, lists=None)
     asset_classes = _asset_class_map(universe)
     market_open = broker.is_market_open()
 

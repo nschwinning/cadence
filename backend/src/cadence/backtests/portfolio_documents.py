@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 
+from cadence.assets.category import UniverseKey
 from cadence.backtests.documents import Document, Stock
 from cadence.backtests.metrics import Costs
 from cadence.backtests.portfolio_simulator import TradingLimits
@@ -15,6 +16,8 @@ from cadence.strategy_bots.constants import MarketDataFeed
 class PortfolioSettings(Document):
     """Everything that determines a portfolio run's results."""
 
+    #: Runs from before there were several universes do not name it.
+    universe: UniverseKey = UniverseKey.SP500
     stocks: list[Stock]
     start: date
     end: date

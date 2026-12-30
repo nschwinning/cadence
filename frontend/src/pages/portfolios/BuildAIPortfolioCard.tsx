@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useBuildAIPortfolio } from '../../api/aiPortfolio';
 import { useUsableModels } from '../../api/credentials';
+import { UniverseChoice } from '../../components/UniverseChoice';
+import { UNIVERSE_NAMES } from '../../lib/universes';
 import { BuildOutcome } from './BuildOutcome';
 import {
   BenchmarkSelect,
@@ -11,6 +13,7 @@ import {
   SELECT_CLASS,
   SavingsPlanControlCard,
   StopLossCard,
+  WatchlistIndexHint,
   useSharedBuildSettings,
 } from './buildFormControls';
 
@@ -173,6 +176,12 @@ export function BuildAIPortfolioCard({
     );
   };
 
+  const changeAssetTypes = (scope: AssetScope) => {
+    setAssetTypes(scope);
+    // Crypto belongs to every universe, so there is nothing to choose.
+    if (scope === 'crypto') shared.setUniverse('sp500');
+  };
+
   const reset = () => {
     setEventId(null);
     build.reset();
@@ -195,9 +204,12 @@ export function BuildAIPortfolioCard({
       {eventId === null && (
         <form onSubmit={handleSubmit} className="mt-4 flex flex-col gap-4">
           <p className="rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-            No need to pick tickers — the AI allocates across the app&apos;s
-            entire asset universe automatically, deciding each asset&apos;s
-            weight and researching new assets as it sees fit.
+            No need to pick tickers — the AI allocates across{' '}
+            {assetTypes === 'crypto'
+              ? 'all crypto assets'
+              : `the stocks of the ${UNIVERSE_NAMES[shared.universe]} universe`}
+            {assetTypes === 'both' && ' and crypto'} automatically, deciding
+            each asset&apos;s weight and researching new assets as it sees fit.
           </p>
 
           {/* Horizontal layout: portfolio basics on the left, advanced / risk
@@ -251,7 +263,7 @@ export function BuildAIPortfolioCard({
                   <select
                     id="ai-asset-types"
                     value={assetTypes}
-                    onChange={(e) => setAssetTypes(e.target.value as AssetScope)}
+                    onChange={(e) => changeAssetTypes(e.target.value as AssetScope)}
                     className={SELECT_CLASS}
                   >
                     {ASSET_SCOPES.map((scope) => (
@@ -294,6 +306,15 @@ export function BuildAIPortfolioCard({
                   )}
                 </div>
               </div>
+
+              {assetTypes !== 'crypto' && (
+                <UniverseChoice
+                  name="ai-universe"
+                  value={shared.universe}
+                  onChange={shared.setUniverse}
+                  note="This choice cannot be changed later."
+                />
+              )}
 
               {/*
                 Enrollment cadence is a required choice — exactly one must be
@@ -449,13 +470,15 @@ export function BuildAIPortfolioCard({
                       type="checkbox"
                       checked={includeWatchlist}
                       onChange={(e) => setIncludeWatchlist(e.target.checked)}
+                      aria-describedby="ai-watchlist-hint"
                       className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
                     />
                     Include watchlist assets
                   </label>
-                  <p className="text-xs text-slate-500">
+                  <p id="ai-watchlist-hint" className="text-xs text-slate-500">
                     When enabled, the build and every rebalance also consider your
-                    watchlist assets as candidates, not just the tradable universe.
+                    watchlist assets as candidates, not just the tradable universe.{' '}
+                    <WatchlistIndexHint universe={shared.universe} />
                   </p>
                 </div>
 

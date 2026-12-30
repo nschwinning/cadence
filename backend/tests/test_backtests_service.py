@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, date, datetime
+from datetime import date
 from typing import Any
 
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from tests.asset_list_fixtures import mark
 from tests.backtest_fixtures import (
     KEYS,
     OTHER_PRESET,
@@ -21,7 +22,6 @@ from tests.backtest_fixtures import (
 )
 
 from cadence.accounts.models import LEGACY_OWNER_ID, User
-from cadence.assets.models import Asset
 from cadence.backtests import service
 from cadence.backtests.constants import BacktestBarSize, BacktestSegment, BacktestStatus
 from cadence.backtests.documents import BacktestSettings
@@ -59,7 +59,7 @@ def test_a_run_is_queued_with_one_combination_per_preset_and_bar_size(db_session
 
 
 def test_the_whole_universe_means_the_stocks_eligible_now(db_session: Session) -> None:
-    add_stock(db_session, "WATCHED", membership="watchlist")
+    add_stock(db_session, "WATCHED", "watchlist")
     run = create_run(db_session, tickers=None)
     add_stock(db_session, "NVDA")
     stored = BacktestSettings.model_validate(run.settings)
@@ -70,9 +70,7 @@ def test_the_whole_universe_means_the_stocks_eligible_now(db_session: Session) -
 
 
 def test_a_stock_being_removed_is_not_available(db_session: Session) -> None:
-    leaving = db_session.scalars(select(Asset).where(Asset.ticker == "BRK-B")).one()
-    leaving.removal_requested_at = datetime(2026, 1, 5, tzinfo=UTC)
-    db_session.flush()
+    mark(db_session, "BRK-B")
 
     run = create_run(db_session, tickers=None)
 

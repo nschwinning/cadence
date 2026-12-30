@@ -1,9 +1,8 @@
 """Membership isolation: watchlist assets never leak into universe reads.
 
 The watchlist shares the ``assets`` table with the tradable universe, separated
-only by the ``membership`` column. Every trading/analytics read must default to
-``UNIVERSE`` so a watchlist candidate is invisible to build/rebalance/evaluation
-while remaining directly readable by id/ticker.
+only by its lists. Every trading/analytics read names the lists it needs, so that a
+watchlist candidate is invisible to build/rebalance/evaluation while remaining directly readable by id/ticker.
 """
 
 from __future__ import annotations
@@ -15,7 +14,7 @@ from sqlalchemy.orm import Session
 from tests.fakes import FakeBroker, FakeMarketDataProvider
 
 from cadence.assets import service
-from cadence.assets.category import AssetMembership
+from cadence.assets.category import UNIVERSE_LISTS, AssetList, UniverseKey
 from cadence.assets.market_data import AssetInfo, HistoryBar
 from cadence.assets.models import Asset
 
@@ -49,42 +48,41 @@ def _seed(db_session: Session) -> None:
         "WATCH",
         _provider(),
         _broker(),
-        membership=AssetMembership.WATCHLIST,
+        asset_list=AssetList.WATCHLIST,
     )
 
 
-def test_list_assets_defaults_to_universe_only(db_session: Session) -> None:
+def test_list_assets_of_the_universes_leaves_out_the_watchlist(db_session: Session) -> None:
     _seed(db_session)
-    # The default (no membership arg) is exactly what build/rebalance call.
-    assert [a.ticker for a in service.list_assets(db_session)] == ["UNI"]
-    assert service.count_assets(db_session) == 1
+    assert [a.ticker for a in service.list_assets(db_session, lists=UNIVERSE_LISTS)] == ["UNI"]
+    assert service.count_assets(db_session, lists=UNIVERSE_LISTS) == 1
 
 
-def test_list_assets_membership_none_returns_all(db_session: Session) -> None:
+def test_list_assets_without_lists_returns_all(db_session: Session) -> None:
     _seed(db_session)
-    tickers = {a.ticker for a in service.list_assets(db_session, membership=None)}
+    tickers = {a.ticker for a in service.list_assets(db_session, lists=None)}
     assert tickers == {"UNI", "WATCH"}
-    assert service.count_assets(db_session, membership=None) == 2
+    assert service.count_assets(db_session, lists=None) == 2
 
 
-def test_list_assets_membership_watchlist_returns_only_watchlist(
+def test_list_assets_of_the_watchlist_returns_only_watchlist(
     db_session: Session,
 ) -> None:
     _seed(db_session)
     assert [
         a.ticker
         for a in service.list_assets(
-            db_session, membership=AssetMembership.WATCHLIST
+            db_session, lists=[AssetList.WATCHLIST]
         )
     ] == ["WATCH"]
     assert (
-        service.count_assets(db_session, membership=AssetMembership.WATCHLIST) == 1
+        service.count_assets(db_session, lists=[AssetList.WATCHLIST]) == 1
     )
 
 
 def test_get_universe_assets_excludes_watchlist(db_session: Session) -> None:
     _seed(db_session)
-    assert [a.ticker for a in service.get_universe_assets(db_session)] == ["UNI"]
+    assert [a.ticker for a in service.get_universe_assets(db_session, UniverseKey.SP500)] == ["UNI"]
 
 
 def test_watchlist_asset_absent_from_candidates_but_readable_directly(
@@ -92,10 +90,10 @@ def test_watchlist_asset_absent_from_candidates_but_readable_directly(
 ) -> None:
     _seed(db_session)
     # Absent from the candidate read the AI build/rebalance flows use.
-    universe = {a.ticker for a in service.list_assets(db_session)}
+    universe = {a.ticker for a in service.list_assets(db_session, lists=UNIVERSE_LISTS)}
     assert "WATCH" not in universe
     # Still a real row, directly readable by ticker.
     watch = db_session.scalars(
         select(Asset).where(Asset.ticker == "WATCH")
     ).one()
-    assert watch.membership == AssetMembership.WATCHLIST.value
+    assert [entry.list for entry in watch.lists] == ["watchlist"]

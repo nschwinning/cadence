@@ -35,18 +35,27 @@ SUPPORTED_CATEGORIES: frozenset[AssetCategory] = frozenset(
 )
 
 
-class AssetMembership(StrEnum):
-    """Which bucket an asset belongs to within the ``assets`` table.
+class UniverseKey(StrEnum):
+    """A stock universe, named by the index it follows. Values are part of the API contract."""
 
-    ``UNIVERSE`` assets are the curated, tradable universe; ``WATCHLIST`` assets
-    are emerging, tracked-but-not-traded candidates. Membership is orthogonal to
-    eligibility and is the default (``UNIVERSE``) for every manual add, every
-    universe-recommendation add, and every row that predates this column. Values
-    are part of the API contract.
+    SP500 = "sp500"
+    SP_MIDCAP_400 = "sp_midcap_400"
+
+
+class AssetList(StrEnum):
+    """A list a stock can belong to: a universe or the watchlist of emerging companies.
+
+    Being in a list is independent of eligibility. Crypto assets belong to no list and
+    are part of every universe.
     """
 
-    UNIVERSE = "universe"
+    SP500 = UniverseKey.SP500.value
+    SP_MIDCAP_400 = UniverseKey.SP_MIDCAP_400.value
     WATCHLIST = "watchlist"
+
+
+#: The lists that are universes, i.e. every list but the watchlist.
+UNIVERSE_LISTS: tuple[AssetList, ...] = tuple(AssetList(key.value) for key in UniverseKey)
 
 
 class AssetScope(StrEnum):

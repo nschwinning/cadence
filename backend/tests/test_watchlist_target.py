@@ -6,13 +6,14 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
 from sqlalchemy.orm import Session
+from tests.asset_list_fixtures import mark
 from tests.backtest_fixtures import add_stock
 from tests.test_auth import _bearer, _token, auth_on  # noqa: F401
 
-from cadence.assets.models import Asset
+from cadence.assets.category import UniverseKey
 from cadence.platform_settings.service import get_watchlist_target, set_watchlist_target
+from cadence.universe.models import UniverseUpdate
 from cadence.watchlist import service
 from cadence.watchlist.constants import UpdateStatus
 from cadence.watchlist.models import WatchlistUpdate
@@ -39,7 +40,7 @@ def test_target_size_is_the_rounded_share_of_the_universe(
 
 def test_state_without_a_target(client: TestClient, db_session: Session) -> None:
     add_stock(db_session, "AAPL")
-    add_stock(db_session, "NEW", membership="watchlist")
+    add_stock(db_session, "NEW", "watchlist")
 
     assert client.get(UPDATE_URL).json() == {
         "target_percent": None,
@@ -95,15 +96,13 @@ def test_only_admins_set_the_target_and_everyone_reads_it(
 def test_stocks_being_removed_are_marked_and_not_counted(
     client: TestClient, db_session: Session
 ) -> None:
-    add_stock(db_session, "KEEP", membership="watchlist")
-    add_stock(db_session, "LEAVE", membership="watchlist")
-    leaving = db_session.scalars(select(Asset).where(Asset.ticker == "LEAVE")).one()
-    leaving.removal_requested_at = MONDAY
-    db_session.flush()
+    add_stock(db_session, "KEEP", "watchlist")
+    add_stock(db_session, "LEAVE", "watchlist")
+    mark(db_session, "LEAVE", asset_list="watchlist")
 
     assert client.get(UPDATE_URL).json()["current_size"] == 1
-    items = client.get("/api/v1/assets", params={"membership": "watchlist"}).json()["items"]
-    marks = {item["ticker"]: item["removal_requested_at"] for item in items}
+    items = client.get("/api/v1/assets", params={"list": "watchlist"}).json()["items"]
+    marks = {item["ticker"]: item["lists"][0]["removal_requested_at"] for item in items}
     assert marks["KEEP"] is None
     assert marks["LEAVE"] is not None
 
@@ -143,6 +142,77 @@ def test_one_success_per_week_and_one_attempt_per_day(
     _record(db_session, status, started_at)
 
     assert service.is_update_due(db_session, now=now) is is_due
+
+
+def _record_universe_update(
+    session: Session,
+    finished_at: datetime,
+    *,
+    status: UpdateStatus = UpdateStatus.SUCCEEDED,
+    universe: UniverseKey = UniverseKey.SP500,
+) -> None:
+    session.add(
+        UniverseUpdate(
+            universe=universe.value,
+            status=status.value,
+            started_at=finished_at - timedelta(minutes=5),
+            finished_at=finished_at,
+            target_stocks=150,
+        )
+    )
+    session.flush()
+
+
+@pytest.mark.parametrize("finished_at", [MONDAY + timedelta(minutes=50), TUESDAY])
+def test_sp500_update_makes_one_more_update_due_in_the_same_week(
+    db_session: Session, finished_at: datetime
+) -> None:
+    set_watchlist_target(db_session, 20, updated_by=None)
+    _record(db_session, UpdateStatus.SUCCEEDED, MONDAY)
+    _record_universe_update(db_session, finished_at)
+    next_run = finished_at + timedelta(minutes=10)
+
+    assert service.is_update_due(db_session, now=next_run)
+
+    _record(db_session, UpdateStatus.SUCCEEDED, next_run)
+    assert not service.is_update_due(db_session, now=next_run + timedelta(hours=1))
+
+
+def test_sp500_update_before_the_weekly_update_causes_no_second_one(db_session: Session) -> None:
+    set_watchlist_target(db_session, 20, updated_by=None)
+    _record_universe_update(db_session, MONDAY - timedelta(minutes=10))
+    _record(db_session, UpdateStatus.SUCCEEDED, MONDAY)
+
+    assert not service.is_update_due(db_session, now=MONDAY + timedelta(hours=1))
+
+
+def test_failed_update_after_an_sp500_update_is_tried_again_the_next_day(
+    db_session: Session,
+) -> None:
+    set_watchlist_target(db_session, 20, updated_by=None)
+    _record(db_session, UpdateStatus.SUCCEEDED, MONDAY)
+    _record_universe_update(db_session, TUESDAY - timedelta(minutes=10))
+    _record(db_session, UpdateStatus.FAILED, TUESDAY)
+
+    assert not service.is_update_due(db_session, now=TUESDAY + timedelta(hours=1))
+    assert service.is_update_due(db_session, now=TUESDAY + timedelta(days=1))
+
+
+@pytest.mark.parametrize(
+    ("status", "universe"),
+    [
+        (UpdateStatus.FAILED, UniverseKey.SP500),
+        (UpdateStatus.SUCCEEDED, UniverseKey.SP_MIDCAP_400),
+    ],
+)
+def test_failed_and_other_universe_updates_cause_no_watchlist_update(
+    db_session: Session, status: UpdateStatus, universe: UniverseKey
+) -> None:
+    set_watchlist_target(db_session, 20, updated_by=None)
+    _record(db_session, UpdateStatus.SUCCEEDED, MONDAY)
+    _record_universe_update(db_session, TUESDAY, status=status, universe=universe)
+
+    assert not service.is_update_due(db_session, now=TUESDAY + timedelta(hours=1))
 
 
 def test_first_target_in_the_middle_of_a_week_is_due_at_once(db_session: Session) -> None:

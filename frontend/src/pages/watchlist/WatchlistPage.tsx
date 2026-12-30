@@ -15,7 +15,7 @@ import {
   SECTOR_OPTIONS,
   SortableHeader,
 } from '../assets/AssetsPage';
-import { BeingRemovedBadge } from '../../components/AssetMarks';
+import { BeingRemovedBadge, UniverseBadge } from '../../components/AssetMarks';
 import { Card } from '../../components/Card';
 import { CategoryBadge } from '../../components/CategoryBadge';
 import { SectorBadge } from '../../components/SectorBadge';
@@ -27,6 +27,7 @@ import {
 import { describeRequestError } from '../../api/errors';
 import { useModels } from '../../api/paperTrading';
 import { useWatchlistState } from '../../api/watchlist';
+import { WATCHLIST_INDEX_NAME } from '../../lib/universes';
 import type {
   Asset,
   AssetCategory,
@@ -297,6 +298,9 @@ function WatchlistRecommendCard({
 
 /** A single watchlist table row: ticker (linked to detail), name, badges. */
 function WatchlistRow({ asset }: { asset: Asset }) {
+  const isBeingRemoved = asset.lists.some(
+    (entry) => entry.list === 'watchlist' && entry.removal_requested_at !== null,
+  );
   return (
     <tr className="border-b border-slate-100 hover:bg-slate-50">
       <td className="px-4 py-3 font-semibold">
@@ -334,7 +338,10 @@ function WatchlistRow({ asset }: { asset: Asset }) {
               Below universe bar
             </span>
           )}
-          {asset.removal_requested_at !== null && <BeingRemovedBadge />}
+          {asset.lists.map(
+            ({ list }) => list !== 'watchlist' && <UniverseBadge key={list} universe={list} />,
+          )}
+          {isBeingRemoved && <BeingRemovedBadge />}
         </div>
       </td>
     </tr>
@@ -393,7 +400,7 @@ export function WatchlistPage() {
     direction,
     categories,
     sectors,
-    membership: 'watchlist',
+    lists: ['watchlist'],
   });
 
   const handleSort = (field: AssetSortField) => {
@@ -474,6 +481,15 @@ export function WatchlistPage() {
       <h1 className="text-2xl font-bold tracking-tight text-slate-900">
         Watchlist
       </h1>
+
+      <div className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-700 shadow-sm">
+        <p className="font-semibold text-slate-900">Reference index: {WATCHLIST_INDEX_NAME}</p>
+        <p className="mt-1">
+          There is one watchlist for all universes. Its size is a percentage of the{' '}
+          {WATCHLIST_INDEX_NAME} universe, and a stock leaves it when it joins the{' '}
+          {WATCHLIST_INDEX_NAME}. Joining another index does not change the watchlist.
+        </p>
+      </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <WeeklyUpdateCard />

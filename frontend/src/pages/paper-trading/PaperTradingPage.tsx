@@ -12,6 +12,7 @@ import { NewPortfolioForm } from '../portfolios/NewPortfolioForm';
 import { Modal } from '../../components/Modal';
 import { RequireRole } from '../../auth/RequireRole';
 import { AllUsersToggle, ownerLabel } from '../../components/AllUsersToggle';
+import { UNIVERSE_NAMES } from '../../lib/universes';
 import { QueryErrorState } from '../../components/QueryErrorState';
 
 /**
@@ -90,7 +91,10 @@ function SessionRow({
           </span>
         )}
         <span className="mt-0.5 block text-xs font-normal text-slate-500">
-          {managerLabel(session.strategy_key)}
+          <span>{managerLabel(session.strategy_key)}</span>
+          {session.asset_types !== 'crypto' && (
+            <span> · {UNIVERSE_NAMES[session.universe]}</span>
+          )}
         </span>
       </td>
       <td className="px-4 py-3">

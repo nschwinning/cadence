@@ -32,7 +32,8 @@ from cadence import database
 from cadence.accounts.models import LEGACY_OWNER_ID
 from cadence.agents import llm_trace
 from cadence.assets import service as assets_service
-from cadence.assets.category import AssetCategory, AssetMembership
+from cadence.assets.category import UNIVERSE_LISTS, AssetCategory, AssetList, UniverseKey
+from cadence.assets.lists import is_kept
 from cadence.assets.models import Asset
 from cadence.broker.base import Broker, BrokerError
 from cadence.broker.models import AssetClass, OrderSide
@@ -123,6 +124,7 @@ from cadence.strategy_bots.summary_agent import (
     BotSessionSummaryAgent,
     get_bot_summary_model,
 )
+from cadence.universe.constants import UNIVERSES
 
 _logger = logging.getLogger(__name__)
 
@@ -341,32 +343,19 @@ def _resolve_equity_asset(session: Session, ticker: str) -> Asset:
     """Resolve an eligible equity in the universe by ticker, or reject it."""
     normalized = assets_service.normalize_ticker(ticker)
     matches = assets_service.list_assets(
-        session, search=normalized, membership=AssetMembership.UNIVERSE
+        session, search=normalized, lists=UNIVERSE_LISTS
     )
     asset = next((a for a in matches if a.ticker == normalized), None)
     if (
         asset is None
         or not asset.is_eligible
-        or asset.removal_requested_at is not None
+        or not is_kept(asset, UNIVERSE_LISTS)
         or asset.category != AssetCategory.STOCK.value
     ):
         raise IneligibleAssetError(
             f"{ticker!r} is not an eligible equity in the universe"
         )
     return asset
-
-
-def resolve_universe_equities(session: Session) -> list[Asset]:
-    """Every eligible universe equity that is not being removed (the whole-universe traded set)."""
-    assets = assets_service.list_assets(
-        session,
-        membership=AssetMembership.UNIVERSE,
-        categories=[AssetCategory.STOCK.value],
-        limit=None,
-    )
-    return [
-        asset for asset in assets if asset.is_eligible and asset.removal_requested_at is None
-    ]
 
 
 def create_bot_session(
@@ -376,7 +365,7 @@ def create_bot_session(
     initial_capital: float,
     benchmark: str,
     tickers: list[str] | None = None,
-    whole_universe: bool = False,
+    whole_universe: UniverseKey | None = None,
     strategy_params: dict[str, object] | None | Literal[_Unset.TOKEN] = UNSET,
     label: str | None = None,
     take_profit_pct: float | None | Literal[_Unset.TOKEN] = UNSET,
@@ -401,8 +390,8 @@ def create_bot_session(
     its own id.
 
     The traded set is either the given ``tickers`` (each validated as an eligible
-    universe equity) or, when ``whole_universe`` is set, the currently eligible universe
-    equities resolved at creation. ``initial_capital`` becomes the session's shared cash
+    universe equity) or, when ``whole_universe`` names a universe, its stocks that are
+    eligible at creation. ``initial_capital`` becomes the session's shared cash
     pool and hard budget. Raises ``UnknownStrategyError`` for an unregistered strategy,
     ``InvalidStrategyParamsError`` for bad params, ``InvalidBotBenchmarkError`` for an
     unknown benchmark, ``IneligibleAssetError`` for a non-eligible / non-equity asset,
@@ -464,11 +453,11 @@ def create_bot_session(
         ) from exc
 
     # Resolve the traded set (deduped, deterministic by ticker).
-    if whole_universe:
-        assets = resolve_universe_equities(session)
+    if whole_universe is not None:
+        assets = assets_service.list_eligible_stocks(session, [AssetList(whole_universe.value)])
         if not assets:
             raise InvalidBotConfigError(
-                "the eligible universe has no equities to trade"
+                f"The {UNIVERSES[whole_universe].name} universe has no eligible stocks yet."
             )
     else:
         if not tickers:

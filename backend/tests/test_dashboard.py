@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from tests.fakes import FakeBroker, FakeMarketDataProvider
 
 from cadence.assets import service as assets_service
-from cadence.assets.category import AssetMembership
+from cadence.assets.category import AssetList, UniverseKey
 from cadence.assets.market_data import AssetInfo, HistoryBar
 from cadence.broker.models import AssetClass, OrderSide
 from cadence.dashboard import service
@@ -188,8 +188,8 @@ def test_metrics_leave_out_watchlist_assets(db_session: Session) -> None:
         "WATCH",
         _provider(sector_key="energy"),
         _broker(),
-        membership=AssetMembership.WATCHLIST,
+        asset_list=AssetList.WATCHLIST,
     )
 
     assert service.get_dashboard_metrics(db_session).assets == before
-    assert service.get_universe_composition(db_session).total == 4
+    assert service.get_universe_composition(db_session, UniverseKey.SP500).total == 4

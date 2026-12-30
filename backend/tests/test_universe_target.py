@@ -8,9 +8,11 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from tests.asset_list_fixtures import mark
 from tests.backtest_fixtures import add_stock
 from tests.test_auth import _bearer, _token, auth_on  # noqa: F401
 
+from cadence.assets.category import UniverseKey
 from cadence.assets.models import Asset
 from cadence.platform_settings.service import get_universe_target, set_universe_target
 from cadence.universe import service
@@ -30,9 +32,10 @@ NEXT_MONTH = datetime(2026, 4, 1, 15, 15, tzinfo=UTC)
 
 def test_state_without_a_target_names_the_index(client: TestClient, db_session: Session) -> None:
     add_stock(db_session, "AAPL")
-    add_stock(db_session, "NEW", membership="watchlist")
+    add_stock(db_session, "NEW", "watchlist")
 
     assert client.get(UPDATE_URL).json() == {
+        "universe": "sp500",
         "baseline_index": "S&P 500",
         "target_stocks": None,
         "current_stocks": 1,
@@ -45,9 +48,9 @@ def test_crypto_and_stocks_being_removed_are_not_counted(
 ) -> None:
     for ticker in ("AAPL", "LEAVE", "BTC-USD"):
         add_stock(db_session, ticker)
-    assets = {asset.ticker: asset for asset in db_session.scalars(select(Asset))}
-    assets["LEAVE"].removal_requested_at = MONDAY
-    assets["BTC-USD"].category = "crypto"
+    mark(db_session, "LEAVE")
+    coin = db_session.scalars(select(Asset).where(Asset.ticker == "BTC-USD")).one()
+    coin.category, coin.lists = "crypto", []
     db_session.flush()
 
     assert client.get(UPDATE_URL).json()["current_stocks"] == 1
@@ -76,7 +79,7 @@ def test_target_can_be_turned_off(client: TestClient, db_session: Session) -> No
     client.put(TARGET_URL, json={"stocks": 130})
 
     assert client.put(TARGET_URL, json={"stocks": None}).json()["target_stocks"] is None
-    assert get_universe_target(db_session) is None
+    assert get_universe_target(db_session, UniverseKey.SP500) is None
 
 
 def test_only_admins_set_the_target_and_everyone_reads_it(
@@ -89,7 +92,7 @@ def test_only_admins_set_the_target_and_everyone_reads_it(
 
     state = client.get(UPDATE_URL, headers=viewer).json()
     assert (state["target_stocks"], state["baseline_index"]) == (130, "S&P 500")
-    target = get_universe_target(db_session)
+    target = get_universe_target(db_session, UniverseKey.SP500)
     assert target is not None and target.set_by is not None
 
 
@@ -101,7 +104,7 @@ def _record(session: Session, status: UpdateStatus, started_at: datetime) -> Uni
 
 
 def test_no_update_is_due_without_a_target(db_session: Session) -> None:
-    assert not service.is_update_due(db_session, now=MONDAY)
+    assert not service.is_update_due(db_session, UniverseKey.SP500, now=MONDAY)
 
 
 @pytest.mark.parametrize(
@@ -124,28 +127,28 @@ def test_one_success_per_month_and_one_attempt_per_day(
     now: datetime,
     is_due: bool,
 ) -> None:
-    set_universe_target(db_session, 130, updated_by=None)
+    set_universe_target(db_session, UniverseKey.SP500, 130, updated_by=None)
     _record(db_session, status, started_at)
 
-    assert service.is_update_due(db_session, now=now) is is_due
+    assert service.is_update_due(db_session, UniverseKey.SP500, now=now) is is_due
 
 
 def test_first_target_in_the_middle_of_a_month_is_due_at_once(db_session: Session) -> None:
-    set_universe_target(db_session, 130, updated_by=None)
+    set_universe_target(db_session, UniverseKey.SP500, 130, updated_by=None)
 
-    assert service.is_update_due(db_session, now=MONDAY + timedelta(days=15))
+    assert service.is_update_due(db_session, UniverseKey.SP500, now=MONDAY + timedelta(days=15))
 
 
 def test_running_update_blocks_a_second_one_until_it_counts_as_failed(
     db_session: Session,
 ) -> None:
-    set_universe_target(db_session, 130, updated_by=None)
+    set_universe_target(db_session, UniverseKey.SP500, 130, updated_by=None)
     row = _record(db_session, UpdateStatus.RUNNING, MONDAY)
 
-    assert not service.is_update_due(db_session, now=MONDAY + timedelta(minutes=59))
+    assert not service.is_update_due(db_session, UniverseKey.SP500, now=MONDAY + timedelta(minutes=59))
     assert row.status == UpdateStatus.RUNNING.value
 
-    assert service.is_update_due(db_session, now=TUESDAY)
+    assert service.is_update_due(db_session, UniverseKey.SP500, now=TUESDAY)
     db_session.refresh(row)
     assert row.status == UpdateStatus.FAILED.value
     assert row.error is not None

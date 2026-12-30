@@ -66,7 +66,7 @@ function renderCard(state: WatchlistState) {
 }
 
 function targetField() {
-  return screen.findByLabelText('Target size in % of the universe');
+  return screen.findByLabelText('Target size in % of the S&P 500 universe');
 }
 
 beforeEach(() => {
@@ -79,7 +79,9 @@ describe('WeeklyUpdateCard', () => {
     renderCard(ON);
 
     expect(
-      await screen.findByText('Target: 10% of the universe, 14 stocks. Current size: 14 stocks.'),
+      await screen.findByText(
+        'Target: 14 stocks, 10% of the S&P 500 universe. Current size: 14 stocks.',
+      ),
     ).toBeInTheDocument();
     expect(
       screen.getByText(`Last update: ${new Date(UPDATE.started_at).toLocaleString()}`),
@@ -96,17 +98,27 @@ describe('WeeklyUpdateCard', () => {
     );
   });
 
+  it('says that an update of the S&P 500 universe is followed by a watchlist update', async () => {
+    signedIn.isAdmin = false;
+    renderCard(ON);
+
+    expect(
+      await screen.findByText(/also updated after each monthly update of the S&P 500 universe/),
+    ).toBeInTheDocument();
+  });
+
   it('says that the update is off when no target is set', async () => {
     renderCard(OFF);
 
     expect(await screen.findByText(/The weekly update is off\./)).toBeInTheDocument();
+    expect(screen.queryByText(/also updated after each monthly update/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Turn off' })).not.toBeInTheDocument();
   });
 
   it.each([
-    { percent: '10', universe: 135, meaning: '10% of 135 universe assets means 14 stocks.' },
-    { percent: '9', universe: 135, meaning: '9% of 135 universe assets means 12 stocks.' },
-    { percent: '1', universe: 12, meaning: '1% of 12 universe assets means 1 stock.' },
+    { percent: '10', universe: 135, meaning: '10% of the 135 stocks in the S&P 500 universe means 14 stocks.' },
+    { percent: '9', universe: 135, meaning: '9% of the 135 stocks in the S&P 500 universe means 12 stocks.' },
+    { percent: '1', universe: 12, meaning: '1% of the 12 stocks in the S&P 500 universe means 1 stock.' },
   ])('shows that $percent% of $universe is a number of stocks', async (example) => {
     renderCard({ ...OFF, universe_size: example.universe });
 
@@ -132,7 +144,7 @@ describe('WeeklyUpdateCard', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     expect(mockedPut).toHaveBeenCalledWith('/api/v1/watchlist/target', { percent: 10 });
-    expect(await screen.findByText(/Target: 10% of the universe/)).toBeInTheDocument();
+    expect(await screen.findByText(/10% of the S&P 500 universe\./)).toBeInTheDocument();
   });
 
   it('turns the update off', async () => {
@@ -169,7 +181,7 @@ describe('WeeklyUpdateCard', () => {
     signedIn.isAdmin = false;
     renderCard(ON);
 
-    expect(await screen.findByText(/Target: 10% of the universe/)).toBeInTheDocument();
+    expect(await screen.findByText(/10% of the S&P 500 universe\./)).toBeInTheDocument();
     expect(screen.getByText('2 added, 1 removed.')).toBeInTheDocument();
     expect(screen.queryByLabelText(/Target size/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();

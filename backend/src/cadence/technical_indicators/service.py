@@ -22,8 +22,9 @@ from datetime import UTC, date, datetime
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from cadence.assets.category import AssetMembership
+from cadence.assets.category import AssetList
 from cadence.assets.errors import AssetNotFoundError
+from cadence.assets.lists import in_lists
 from cadence.assets.market_data import MarketDataProvider
 from cadence.assets.models import Asset
 from cadence.assets.service import normalize_ticker
@@ -406,7 +407,7 @@ def get_watchlist_indicators(
 ) -> list[WatchlistIndicatorSnapshot]:
     """Return the short-window technical profile for every watchlist asset.
 
-    Lists watchlist-membership assets (ticker-ordered) left-joined to their
+    Lists watchlist assets (ticker-ordered) left-joined to their
     stored indicator snapshot, projecting each into the short-window view with
     the insufficient-history floor applied. Universe assets are never included —
     this read is watchlist-only by design.
@@ -414,7 +415,7 @@ def get_watchlist_indicators(
     assets = list(
         session.execute(
             select(Asset)
-            .where(Asset.membership == AssetMembership.WATCHLIST.value)
+            .where(in_lists([AssetList.WATCHLIST]))
             .order_by(Asset.ticker)
         ).scalars()
     )

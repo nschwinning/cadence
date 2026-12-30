@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 from enum import StrEnum
 
+from cadence.assets.category import UniverseKey
 from cadence.strategy_bots.constants import MarketDataFeed
 
 
@@ -32,6 +33,7 @@ class PortfolioSeries(StrEnum):
     WITHOUT_INDICATORS = "without_indicators"
     EQUAL_WEIGHT = "equal_weight"
     SPY = "spy"
+    MDY = "mdy"
     MAIN_10BPS = "main_10bps"
     EQUAL_WEIGHT_10BPS = "equal_weight_10bps"
     MAIN_WEEKLY = "main_weekly"
@@ -53,9 +55,22 @@ SHOWN_SERIES = (
     PortfolioSeries.WITHOUT_INDICATORS,
     PortfolioSeries.EQUAL_WEIGHT,
     PortfolioSeries.SPY,
+    PortfolioSeries.MDY,
     PortfolioSeries.MAIN_10BPS,
     PortfolioSeries.EQUAL_WEIGHT_10BPS,
 )
+
+#: The index fund a portfolio run is compared with.
+MARKET_SERIES = {
+    UniverseKey.SP500: PortfolioSeries.SPY,
+    UniverseKey.SP_MIDCAP_400: PortfolioSeries.MDY,
+}
+
+
+def series_of(universe: UniverseKey) -> list[PortfolioSeries]:
+    """The simulations of a portfolio run on this universe, in their fixed order."""
+    others = set(MARKET_SERIES.values()) - {MARKET_SERIES[universe]}
+    return [series for series in PortfolioSeries if series not in others]
 
 
 class BacktestStatus(StrEnum):
@@ -105,7 +120,7 @@ PORTFOLIO_MIN_STOCKS = 30
 #: Slippage of the additional simulations with higher costs.
 PORTFOLIO_HIGHER_SLIPPAGE_BPS = 10.0
 
-#: The market comparison; loaded with every run, never traded by it.
+#: The market comparison of a bot run; loaded with it, never traded by it.
 MARKET_SYMBOL = "SPY"
 
 #: Shown with every run and copied into its report.
@@ -132,7 +147,7 @@ RESULT_LIMITS = (
 PORTFOLIO_RESULT_LIMITS = (
     ("Today's stock list is used for the whole period. This favours stocks that did well, and it "
     "flatters the ranking in particular. The comparison with equal weights of the same stocks is "
-    "therefore fairer than the one with SPY."),
+    "therefore fairer than the one with the index fund."),
     "Dividends are missing on all sides, and cash earns no interest.",
     ("The period can reject the rules, but it cannot prove them. It contains only a few "
     "independent market phases."),

@@ -57,6 +57,7 @@ from cadence.logging_config import configure_logging
 from cadence.portfolio_rules.rules import read_market
 from cadence.strategy_bots import registry
 from cadence.strategy_bots.market_data import lookback_days
+from cadence.universe.constants import UNIVERSES
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +109,7 @@ class _Job[Settings: (BacktestSettings, PortfolioSettings)](ABC):
         self._run_id = run_id
         self._settings: Settings = settings
         self._stock_tickers = {stock.symbol: stock.ticker for stock in settings.stocks}
+        self._market_symbol = MARKET_SYMBOL
 
     @abstractmethod
     def process(self, source: HistoricalBars) -> None:
@@ -139,7 +141,7 @@ class _Job[Settings: (BacktestSettings, PortfolioSettings)](ABC):
         self.report(step=f"Checking stored prices ({bar_size})")
         self._store(bar_size).ensure(
             source,
-            [*self._stock_tickers, MARKET_SYMBOL],
+            [*self._stock_tickers, self._market_symbol],
             start,
             self._settings.end,
             on_progress=lambda done, total: self.report(
@@ -278,16 +280,17 @@ class _BotJob(_Job[BacktestSettings]):
 class _PortfolioJob(_Job[PortfolioSettings]):
     def process(self, source: HistoricalBars) -> None:
         settings = self._settings
+        market_symbol = self._market_symbol = UNIVERSES[settings.universe].fund
         history_start = max(
             settings.start - timedelta(days=_PORTFOLIO_HISTORY_DAYS), EARLIEST_START
         )
         self._load_prices(source, {BacktestBarSize.ONE_DAY: history_start})
         self.report(step="Reading prices")
         prices = self._daily_prices(self._stock_tickers, history_start)
-        market_prices = self._daily_prices({MARKET_SYMBOL: MARKET_SYMBOL}, history_start)
+        market_prices = self._daily_prices({market_symbol: market_symbol}, history_start)
         days = trading_days(settings.start, settings.end)
-        if days[0] not in market_prices.opens[MARKET_SYMBOL]:
-            raise NoPriceDataError(f"{MARKET_SYMBOL} has no price on {days[0]}")
+        if days[0] not in market_prices.opens[market_symbol]:
+            raise NoPriceDataError(f"{market_symbol} has no price on {days[0]}")
 
         history = trading_days(history_start, settings.end)
 

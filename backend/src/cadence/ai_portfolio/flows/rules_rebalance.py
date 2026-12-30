@@ -23,6 +23,7 @@ from cadence.ai_portfolio._helpers import (
     _exclude_unexecutable_candidates,
     _finish_event,
     _fractionable_map,
+    lists_of,
 )
 from cadence.ai_portfolio.agent import AITargetAllocation
 from cadence.ai_portfolio.constants import EventStatus
@@ -30,8 +31,9 @@ from cadence.ai_portfolio.executor import AIPortfolioExecutor
 from cadence.ai_portfolio.models import AIPortfolioEvent
 from cadence.ai_portfolio.notifications import _notify_safely, _rebalance_success_message
 from cadence.ai_portfolio.rules_decision import decide_live
-from cadence.assets.category import AssetCategory
+from cadence.assets.category import AssetCategory, AssetList
 from cadence.assets.evaluation import CRITERION_HISTORY
+from cadence.assets.lists import is_kept
 from cadence.assets.models import Asset
 from cadence.backtests.bars import HistoricalBars
 from cadence.backtests.service import as_stock, eligible_stocks
@@ -58,8 +60,7 @@ def _bar_source(session: Session, owner: uuid.UUID) -> HistoricalBars:
 def _is_rankable_young_company(asset: Asset) -> bool:
     """Emerging companies often lack the history; the rules need only about a year of prices."""
     return (
-        asset.removal_requested_at is None
-        and asset.category == AssetCategory.STOCK
+        asset.category == AssetCategory.STOCK
         and bool(asset.criteria_results)
         and all(
             result["passed"] or result["name"] == CRITERION_HISTORY
@@ -75,7 +76,7 @@ def run_rules_rebalance(
     broker: Broker,
     notifier: Notifier | None,
     *,
-    universe: list[Asset],
+    assets: list[Asset],
     ledger: Sequence[SessionPosition],
     valuation: SessionValuation,
     blocked: frozenset[str],
@@ -84,19 +85,21 @@ def run_rules_rebalance(
     started: float,
 ) -> None:
     owner = session_owner_id(session, session_row.id)
-    asset_classes = _asset_class_map(universe)
-    stocks = eligible_stocks(session)
+    own_lists = lists_of(session_row)
+    asset_classes = _asset_class_map(assets)
+    stocks = eligible_stocks(session, [AssetList(session_row.universe)])
     eligible = {stock.ticker for stock in stocks}
     young_companies = [
         as_stock(asset)
-        for asset in universe
+        for asset in assets
         if session_row.include_watchlist
         and asset.ticker not in eligible
+        and is_kept(asset, own_lists)
         and _is_rankable_young_company(asset)
     ]
     tickers = eligible | {stock.ticker for stock in young_companies}
     _, untradable = _exclude_unexecutable_candidates(
-        [asset for asset in universe if asset.ticker in tickers], asset_classes, broker
+        [asset for asset in assets if asset.ticker in tickers], asset_classes, broker
     )
     live = decide_live(
         _bar_source(session, owner),
@@ -110,7 +113,7 @@ def run_rules_rebalance(
     )
 
     weights = live.decision.weights
-    names = {asset.ticker: asset.name for asset in universe}
+    names = {asset.ticker: asset.name for asset in assets}
     reasons = {item.ticker: item.reason for item in live.decision.decisions}
     executor = AIPortfolioExecutor(
         broker,
@@ -140,7 +143,7 @@ def run_rules_rebalance(
         market_open=market_open,
         base_capital=valuation.total_value,
         unallocated_cash=valuation.cash_value,
-        fractionable=_fractionable_map(universe),
+        fractionable=_fractionable_map(assets),
         blocked=blocked,
         cash_fraction=max(0.0, 1.0 - sum(weights.values())),
         churn=_churn_control(session_row),

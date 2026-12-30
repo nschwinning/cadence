@@ -60,12 +60,20 @@ export type Sector =
   | 'utilities'
   | 'communication-services';
 
-/**
- * Which bucket an asset belongs to. `universe` assets are the tradable set used
- * for portfolio build/rebalance; `watchlist` assets are emerging candidates that
- * only portfolios including the watchlist trade. Mirrors the backend `AssetMembership` enum.
- */
-export type AssetMembership = 'universe' | 'watchlist';
+/** A universe of stocks that follows one index. Mirrors the backend `UniverseKey` enum. */
+export type UniverseKey = 'sp500' | 'sp_midcap_400';
+
+/** A list a stock can be in. Mirrors the backend `AssetList` enum. */
+export type AssetList = UniverseKey | 'watchlist';
+
+/** That a stock is in a list, with its pin and removal there. Mirrors `AssetListRead`. */
+export interface AssetListEntry {
+  readonly list: AssetList;
+  /** Whether the monthly update has to keep the stock in this universe. */
+  readonly is_pinned: boolean;
+  /** Set while an update is removing the stock from this list. */
+  readonly removal_requested_at: string | null;
+}
 
 /**
  * Whether company fundamentals were successfully fetched. `available` — core
@@ -129,18 +137,14 @@ export interface Asset {
   sector: Sector | null;
   exchange: string | null;
   currency: string;
-  /** The bucket the asset belongs to: the tradable `universe` or the `watchlist`. */
-  membership: AssetMembership;
+  /** The universes and the watchlist a stock is in; empty for crypto, which is in all. */
+  lists: readonly AssetListEntry[];
   market_cap_usd: number | null;
   avg_daily_turnover_usd: number | null;
   history_years: number | null;
   is_eligible: boolean;
   criteria_results: CriterionResult[];
   created_at: string;
-  /** When an automatic update removed the stock; it stays until no portfolio holds it. */
-  removal_requested_at: string | null;
-  /** Whether the monthly universe update has to keep the stock. */
-  is_pinned: boolean;
   /**
    * Company fundamentals (SEC EDGAR), when fetched — populated for watchlist
    * assets. `null` for assets that have no fundamentals row.
@@ -200,8 +204,9 @@ export interface WatchlistState {
   readonly last_update: WatchlistUpdate | null;
 }
 
-/** One automatic update of the universe's stocks. Mirrors the backend `UniverseUpdateRead`. */
+/** One automatic update of a universe's stocks. Mirrors the backend `UniverseUpdateRead`. */
 export interface UniverseUpdate extends AutomaticUpdate {
+  readonly universe: UniverseKey;
   readonly target_stocks: number;
   /** Stocks that joined the index and moved here from the watchlist. */
   readonly moved: readonly ChangedStock[];
@@ -214,18 +219,38 @@ export interface UniverseUpdateListResponse {
 }
 
 /**
- * The universe's baseline index, target and last update. Mirrors the backend
+ * A universe with its index, limits and numbers of stocks, crypto and stocks being
+ * removed left out. Mirrors the backend `UniverseRead`.
+ */
+export interface Universe {
+  readonly key: UniverseKey;
+  readonly name: string;
+  /** The name of the index it follows. */
+  readonly index: string;
+  /** The benchmark id suggested for its portfolios. */
+  readonly benchmark: string;
+  readonly min_target_stocks: number;
+  readonly max_target_stocks: number;
+  readonly target_stocks: number | null;
+  readonly current_stocks: number;
+  readonly eligible_stocks: number;
+  readonly last_update: UniverseUpdate | null;
+}
+
+/**
+ * A universe's baseline index, target and last update. Mirrors the backend
  * `UniverseStateRead`; the target is `null` while automatic updates are off.
  */
 export interface UniverseState {
+  readonly universe: UniverseKey;
   readonly baseline_index: string;
   readonly target_stocks: number | null;
   readonly current_stocks: number;
   readonly last_update: UniverseUpdate | null;
 }
 
-/** A stock an update would remove, and how many active portfolios hold it. */
-export interface UniverseRemovalPreview extends ChangedStock {
+/** A stock leaving a list, and how many active portfolios have to sell it. */
+export interface UniverseSalePreview extends ChangedStock {
   readonly asset_id: number;
   readonly portfolios: number;
 }
@@ -244,14 +269,15 @@ export interface UniversePreview {
   readonly current_stocks: number;
   readonly planned_stocks: number;
   readonly added: readonly ChangedStock[];
-  readonly removed: readonly UniverseRemovalPreview[];
-  readonly moved: readonly ChangedStock[];
+  readonly removed: readonly UniverseSalePreview[];
+  readonly moved: readonly UniverseSalePreview[];
   readonly sectors: readonly UniverseSectorPreview[];
 }
 
 /** Request body for `POST /api/v1/assets`. */
 export interface AssetCreate {
-  ticker: string;
+  readonly ticker: string;
+  readonly universe: UniverseKey;
 }
 
 /**
@@ -312,9 +338,8 @@ export interface AssetDetail {
   avg_volume: number | null;
   price_history: AssetDetailHistoryPoint[];
   snapshot_date: string;
-  membership: AssetMembership;
-  is_pinned: boolean;
-  removal_requested_at: string | null;
+  /** The universes and the watchlist a stock is in; empty for crypto, which is in all. */
+  lists: readonly AssetListEntry[];
   /**
    * The asset's SEC EDGAR fundamentals when a record exists (populated for
    * watchlist assets today), or `null` when none has been fetched. Surfacing it
@@ -401,6 +426,8 @@ export interface RecommendationRunCreate {
    * target rejects any non-stock category (422).
    */
   target?: RunTarget;
+  /** The universe a `universe` run adds stocks to; the S&P 500 when omitted. */
+  universe?: UniverseKey;
   /**
    * AI model (a shared-catalog model id) to run on. Omit to use the configured
    * default recommender model; an id outside the catalog is rejected (422).
@@ -505,6 +532,8 @@ export interface PaperTradingSession {
    * scope read as `'both'`. Narrowing this liquidates now-out-of-scope holdings.
    */
   asset_types: 'stocks' | 'crypto' | 'both';
+  /** The universe whose stocks the session trades, fixed at build time. */
+  universe: UniverseKey;
   /**
    * Whether this session opted into the technical-indicator trend strategy
    * (frozen at build time). False for sessions built before this option existed.
@@ -873,7 +902,7 @@ export type AIEventStatus =
 
 /**
  * Request body for `POST /api/v1/ai-portfolio/build`. Every build allocates
- * across the app's ENTIRE asset universe automatically — the AI decides each
+ * across the chosen universe (and crypto) automatically — the AI decides each
  * asset's weight (long-only, no caps) and may research and add new assets — so
  * callers no longer supply tickers or a position count. Backend defaults:
  * `allocated_capital` 10000, `risk_profile` "balanced", `asset_types` "both".
@@ -884,6 +913,8 @@ export interface AIPortfolioBuildRequest {
   risk_profile?: string;
   /** Which asset categories the portfolio may hold. Defaults to `both`. */
   asset_types?: 'stocks' | 'crypto' | 'both';
+  /** The universe whose stocks the portfolio trades. Defaults to the S&P 500. */
+  universe?: UniverseKey;
   /**
    * How often the session rebalances, frozen at build time. One of `daily`,
    * `weekly`, or `monthly`. Defaults to `daily`; a value outside this set is
@@ -998,6 +1029,7 @@ export interface RulesPortfolioBuildRequest {
   readonly rule_version: RuleVersion;
   readonly rebalance_cadence: RebalanceCadence;
   readonly allocated_capital: number;
+  readonly universe: UniverseKey;
   readonly benchmark: string;
   readonly stop_loss_enabled: boolean;
   /** Fraction (0.15 = 15%); `null` while the stop-loss is off. */
@@ -1390,8 +1422,10 @@ export interface DashboardActivityEntry {
   created_at: string; // ISO datetime
 }
 
-/** Current composition of the asset universe (range-independent). */
+/** Current composition of one universe (range-independent). */
 export interface DashboardUniverseBalance {
+  universe: UniverseKey;
+  name: string;
   total: number;
   eligible: number;
   ineligible: number;
@@ -1441,7 +1475,8 @@ export interface DashboardOverview {
   sessions: DashboardSessionPerformance[];
   automation: DashboardAutomationSummary;
   recent_activity: DashboardActivityEntry[];
-  universe_balance: DashboardUniverseBalance;
+  /** One entry per universe that has stocks. */
+  universe_balances: DashboardUniverseBalance[];
   universe_performers: DashboardUniversePerformers;
   benchmark_series: DashboardBenchmarkSeries[];
   /** Whether the US equity market is currently open (default-open on clock failure). */
@@ -1944,7 +1979,8 @@ export interface BotSessionCreateRequest {
   /** Start from this preset; omitted params / risk fields take the preset's values. */
   preset_key?: string | null;
   tickers?: string[] | null;
-  whole_universe?: boolean;
+  /** Trade every eligible stock of this universe. */
+  whole_universe?: UniverseKey;
   initial_capital: number;
   benchmark: string;
   strategy_params?: Record<string, unknown> | null;
@@ -2386,8 +2422,9 @@ export type BacktestSegment = 'selection' | 'test';
 export interface BacktestCreateRequest {
   readonly preset_keys: readonly string[];
   readonly bar_sizes: readonly BacktestBarSize[];
-  /** null = every stock eligible now. */
+  /** null = every stock of `universe` eligible now. */
   readonly tickers: readonly string[] | null;
+  readonly universe?: UniverseKey;
   readonly start: string;
   readonly end: string;
   readonly initial_capital: number;
@@ -2398,6 +2435,7 @@ export interface BacktestCreateRequest {
 }
 
 export interface PortfolioBacktestCreateRequest {
+  readonly universe: UniverseKey;
   readonly start: string;
   readonly end: string;
   readonly initial_capital: number;
@@ -2492,6 +2530,7 @@ export interface BacktestRunSummary extends BacktestRunBase {
 /** A portfolio run in the list. */
 export interface PortfolioBacktestSummary extends BacktestRunBase {
   readonly kind: 'portfolio';
+  readonly universe: UniverseKey;
 }
 
 export type BacktestListItem = BacktestRunSummary | PortfolioBacktestSummary;
@@ -2612,6 +2651,7 @@ export type PortfolioSeriesKey =
   | 'without_indicators'
   | 'equal_weight'
   | 'spy'
+  | 'mdy'
   | 'main_10bps'
   | 'equal_weight_10bps';
 

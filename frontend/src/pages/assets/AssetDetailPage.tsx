@@ -10,7 +10,13 @@ import { CategoryBadge } from '../../components/CategoryBadge';
 import { SectorBadge } from '../../components/SectorBadge';
 import { FundamentalsPanel } from '../../components/FundamentalsPanel';
 import { TechnicalPanel } from '../../components/TechnicalPanel';
-import type { AssetDetail, AssetDetailHistoryPoint } from '../../types/api';
+import { assetsPath, parseUniverseKey, UNIVERSE_NAMES } from '../../lib/universes';
+import type {
+  AssetDetail,
+  AssetDetailHistoryPoint,
+  AssetListEntry,
+  UniverseKey,
+} from '../../types/api';
 
 /**
  * Format a monetary value in the asset's native currency using the browser
@@ -131,12 +137,23 @@ function PriceSparkline({
  * `state` so the back link returns to the originating list. Defaults to the
  * assets page when unknown (direct load, refresh, or any other entry point).
  */
-type DetailOrigin = 'watchlist' | 'assets';
+type DetailOrigin =
+  | { readonly page: 'watchlist' }
+  | { readonly page: 'assets'; readonly universe: UniverseKey };
+
+function parseOrigin(state: unknown): DetailOrigin {
+  if (typeof state !== 'object' || state === null) return { page: 'assets', universe: 'sp500' };
+  if ('from' in state && state.from === 'watchlist') return { page: 'watchlist' };
+  return {
+    page: 'assets',
+    universe: parseUniverseKey('universe' in state ? state.universe : null),
+  };
+}
 
 function backTarget(from: DetailOrigin): { to: string; label: string } {
-  return from === 'watchlist'
+  return from.page === 'watchlist'
     ? { to: '/watchlist', label: 'Back to watchlist' }
-    : { to: '/assets', label: 'Back to assets' };
+    : { to: assetsPath(from.universe), label: 'Back to assets' };
 }
 
 function BackLink({ from }: { from: DetailOrigin }) {
@@ -210,9 +227,11 @@ function TechnicalSection({ ticker }: { ticker: string }) {
 /** Pins a universe stock, so that the monthly update keeps it, or unpins it. */
 function PinControl({
   assetId,
+  universe,
   isPinned,
 }: {
   readonly assetId: number;
+  readonly universe: UniverseKey;
   readonly isPinned: boolean;
 }) {
   const pin = useSetAssetPinned();
@@ -222,7 +241,8 @@ function PinControl({
         type="button"
         className={BUTTON_CLASS}
         disabled={pin.isPending}
-        onClick={() => pin.mutate({ id: assetId, isPinned: !isPinned })}
+        aria-label={`${isPinned ? 'Unpin' : 'Pin'} in the ${UNIVERSE_NAMES[universe]} universe`}
+        onClick={() => pin.mutate({ id: assetId, universe, isPinned: !isPinned })}
       >
         {isPinned ? 'Unpin' : 'Pin'}
       </button>
@@ -237,6 +257,52 @@ function PinControl({
         </p>
       )}
     </div>
+  );
+}
+
+function ListEntry({
+  assetId,
+  entry,
+}: {
+  readonly assetId: number;
+  readonly entry: AssetListEntry;
+}) {
+  return (
+    <li className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0">
+      <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-slate-900">
+        {entry.list === 'watchlist' ? 'Watchlist' : `${UNIVERSE_NAMES[entry.list]} universe`}
+        {entry.is_pinned && <PinnedBadge />}
+        {entry.removal_requested_at !== null && <BeingRemovedBadge />}
+      </div>
+      {entry.list !== 'watchlist' && entry.removal_requested_at === null && (
+        <RequireRole role="admin">
+          <PinControl assetId={assetId} universe={entry.list} isPinned={entry.is_pinned} />
+        </RequireRole>
+      )}
+    </li>
+  );
+}
+
+/** Every list the asset belongs to; crypto belongs to all universes. */
+function Lists({ detail }: { readonly detail: AssetDetail }) {
+  return (
+    <section
+      aria-labelledby="asset-lists-heading"
+      className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm"
+    >
+      <h2 id="asset-lists-heading" className="text-lg font-semibold text-slate-900">
+        Lists
+      </h2>
+      {detail.category === 'crypto' ? (
+        <p className="mt-2 text-sm text-slate-700">Available in every universe.</p>
+      ) : (
+        <ul className="mt-3 divide-y divide-slate-100">
+          {detail.lists.map((entry) => (
+            <ListEntry key={entry.list} assetId={detail.id} entry={entry} />
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -262,8 +328,6 @@ function DetailView({
           </h1>
           <CategoryBadge category={detail.category} />
           <SectorBadge sector={detail.sector} />
-          {detail.is_pinned && <PinnedBadge />}
-          {detail.removal_requested_at !== null && <BeingRemovedBadge />}
         </div>
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-500">
           <span className="font-semibold text-slate-700">{detail.ticker}</span>
@@ -276,14 +340,9 @@ function DetailView({
           <span aria-hidden="true">·</span>
           <span>{detail.currency}</span>
         </p>
-        {detail.category === 'stock' &&
-          detail.membership === 'universe' &&
-          detail.removal_requested_at === null && (
-            <RequireRole role="admin">
-              <PinControl assetId={detail.id} isPinned={detail.is_pinned} />
-            </RequireRole>
-          )}
       </header>
+
+      <Lists detail={detail} />
 
       {/* Price + change */}
       <div className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
@@ -398,9 +457,7 @@ function DetailView({
 
 export function AssetDetailPage() {
   const { ticker = '' } = useParams<{ ticker: string }>();
-  const location = useLocation();
-  const navState = location.state as { from?: string } | null;
-  const from: DetailOrigin = navState?.from === 'watchlist' ? 'watchlist' : 'assets';
+  const from = parseOrigin(useLocation().state);
   const { data, isPending, isError, error, refetch, isFetching } =
     useAssetDetail(ticker);
 
@@ -432,8 +489,8 @@ export function AssetDetailPage() {
           >
             <h1 className="text-xl font-bold text-slate-900">Asset not found</h1>
             <p className="mt-2 text-sm text-slate-600">
-              <span className="font-semibold">{ticker}</span> is not in your
-              universe. Add it from the assets page to view its details.
+              <span className="font-semibold">{ticker}</span> is in no
+              universe and not on the watchlist. Add it from the assets page to view its details.
             </p>
             <div className="mt-4">
               <Link

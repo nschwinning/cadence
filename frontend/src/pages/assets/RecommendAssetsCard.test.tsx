@@ -2,11 +2,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { AxiosRequestConfig } from 'axios';
 import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { MonthlyUpdateCard } from './MonthlyUpdateCard';
 import { RecommendAssetsCard } from './RecommendAssetsCard';
 import { apiClient } from '../../api/client';
+import { MIDCAP, SP500, UNIVERSES_URL } from '../../lib/universeFixtures';
 import type { UniversePreview, UniverseState } from '../../types/api';
 
 vi.mock('../../api/client', () => ({
@@ -24,6 +26,7 @@ const MODELS = [
 ];
 
 const TARGET_OFF: UniverseState = {
+  universe: 'sp500',
   baseline_index: 'S&P 500',
   target_stocks: null,
   current_stocks: 131,
@@ -44,6 +47,7 @@ const STOCK_DISABLED =
 
 function routeWithUniverse(state: UniverseState) {
   mockedGet.mockImplementation((url: string) => {
+    if (url === UNIVERSES_URL) return Promise.resolve({ data: [SP500, MIDCAP] });
     if (url === '/api/v1/universe/update') return Promise.resolve({ data: state });
     if (url === '/api/v1/universe/update/preview') return Promise.resolve({ data: PREVIEW });
     return routeGet(url);
@@ -53,8 +57,8 @@ function routeWithUniverse(state: UniverseState) {
 function renderBothCards() {
   renderWithClient(
     <MemoryRouter>
-      <MonthlyUpdateCard />
-      <RecommendAssetsCard />
+      <MonthlyUpdateCard universe="sp500" />
+      <RecommendAssetsCard universe="sp500" />
     </MemoryRouter>,
   );
 }
@@ -82,7 +86,7 @@ describe('RecommendAssetsCard', () => {
   });
 
   it('offers only stock and crypto as category choices', () => {
-    renderWithClient(<RecommendAssetsCard />);
+    renderWithClient(<RecommendAssetsCard universe="sp500" />);
 
     const chips = screen.getAllByRole('checkbox');
     const labels = chips.map((chip) => chip.textContent?.trim());
@@ -98,7 +102,7 @@ describe('RecommendAssetsCard', () => {
     mockedPost.mockResolvedValue({ data: { id: 1 } });
     const user = userEvent.setup();
 
-    renderWithClient(<RecommendAssetsCard />);
+    renderWithClient(<RecommendAssetsCard universe="sp500" />);
 
     // The selector defaults to the configured default recommender model.
     const select = await screen.findByLabelText('AI model');
@@ -120,7 +124,7 @@ describe('RecommendAssetsCard', () => {
   it('recommends only crypto while a universe target is set', async () => {
     routeWithUniverse(TARGET_SET);
     mockedPost.mockResolvedValue({ data: { id: 1 } });
-    renderWithClient(<RecommendAssetsCard />);
+    renderWithClient(<RecommendAssetsCard universe="sp500" />);
 
     expect(await screen.findByText(STOCK_DISABLED)).toBeInTheDocument();
     const stock = screen.getByRole('checkbox', { name: 'Stock' });
@@ -132,6 +136,29 @@ describe('RecommendAssetsCard', () => {
     expect(mockedPost).toHaveBeenCalledWith(
       '/api/v1/recommendations',
       expect.objectContaining({ categories: ['crypto'] }),
+    );
+  });
+
+  it('adds stocks to a universe without a target while the S&P 500 has one', async () => {
+    mockedGet.mockImplementation((url: string, config?: AxiosRequestConfig) => {
+      if (url !== '/api/v1/universe/update') return routeGet(url);
+      return Promise.resolve({
+        data:
+          config?.params?.universe === 'sp500'
+            ? TARGET_SET
+            : { ...TARGET_OFF, universe: 'sp_midcap_400' },
+      });
+    });
+    mockedPost.mockResolvedValue({ data: { id: 1 } });
+    renderWithClient(<RecommendAssetsCard universe="sp_midcap_400" />);
+
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Stock' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Recommend' }));
+
+    expect(screen.queryByText(STOCK_DISABLED)).not.toBeInTheDocument();
+    expect(mockedPost).toHaveBeenCalledWith(
+      '/api/v1/recommendations',
+      expect.objectContaining({ categories: ['stock'], universe: 'sp_midcap_400' }),
     );
   });
 

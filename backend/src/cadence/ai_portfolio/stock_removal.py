@@ -1,28 +1,32 @@
-"""Get rid of removed stocks: every active portfolio sells them, then they are deleted."""
+"""Get rid of removed stocks: portfolios that no longer keep them sell, then they leave the list."""
 
 from __future__ import annotations
 
 import logging
+import uuid
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from cadence.accounts.lookups import session_owner_id
+from cadence.ai_portfolio._helpers import lists_of
 from cadence.ai_portfolio.background import AIPortfolioJobRunner
 from cadence.ai_portfolio.constants import MANAGED_STRATEGY_KEYS
 from cadence.ai_portfolio.forced_exit import ExitCause, ForcedExit, sell_position
 from cadence.ai_portfolio.notifications import _notify_safely, _signed_money
-from cadence.assets.category import AssetMembership
-from cadence.assets.models import Asset
+from cadence.assets.category import AssetList, UniverseKey
+from cadence.assets.lists import is_kept
+from cadence.assets.models import Asset, AssetListEntry
 from cadence.assets.service import delete_asset
 from cadence.broker.models import AssetClass
 from cadence.broker.symbols import symbol_key
 from cadence.credentials.jobs import OwnerJobs
 from cadence.notify.base import Notifier
 from cadence.orders import journal
+from cadence.orders.models import OrderOwnerKind
 from cadence.paper_trading import service as paper_service
 from cadence.paper_trading.constants import (
     UNIVERSE_REMOVAL_RUN_TRIGGER,
@@ -32,6 +36,7 @@ from cadence.paper_trading.constants import (
     SessionStatus,
 )
 from cadence.paper_trading.models import PaperTradingSession
+from cadence.universe.constants import UNIVERSES
 
 logger = logging.getLogger(__name__)
 
@@ -40,41 +45,60 @@ logger = logging.getLogger(__name__)
 class RemovalList:
     """The list stocks are removed from, and the cause its sales are recorded with."""
 
-    membership: AssetMembership
+    asset_list: AssetList
+    name: str
     cause: ExitCause
-
-    @property
-    def name(self) -> str:
-        return self.membership.value
 
 
 FROM_WATCHLIST = RemovalList(
-    AssetMembership.WATCHLIST,
+    AssetList.WATCHLIST,
+    "watchlist",
     ExitCause(WATCHLIST_REMOVAL_SIGNAL_TYPE, WATCHLIST_REMOVAL_RUN_TRIGGER),
 )
-FROM_UNIVERSE = RemovalList(
-    AssetMembership.UNIVERSE,
-    ExitCause(UNIVERSE_REMOVAL_SIGNAL_TYPE, UNIVERSE_REMOVAL_RUN_TRIGGER),
-)
-
-
-def count_holders(session: Session) -> Counter[str]:
-    """How many active portfolios hold each stock, by symbol key."""
-    return Counter(
-        ticker
-        for portfolio in _active_portfolios(session)
-        for ticker in {symbol_key(ticker) for ticker in _held_tickers(session, portfolio)}
+FROM_UNIVERSES: dict[UniverseKey, RemovalList] = {
+    universe.key: RemovalList(
+        AssetList(universe.key.value),
+        f"{universe.name} universe",
+        ExitCause(UNIVERSE_REMOVAL_SIGNAL_TYPE, UNIVERSE_REMOVAL_RUN_TRIGGER),
     )
+    for universe in UNIVERSES.values()
+}
+
+
+def count_sellers(
+    session: Session, leaves: AssetList, *, joins: AssetList | None = None
+) -> Counter[str]:
+    """How many active portfolios would have to sell each stock of ``leaves`` if it left.
+
+    ``joins`` is the list the stocks move to, if any. The keys are symbol keys.
+    """
+    assets = _by_symbol_key(
+        session.scalars(select(Asset).join(AssetListEntry).where(AssetListEntry.list == leaves.value))
+    )
+    sellers: Counter[str] = Counter()
+    for portfolio in _active_portfolios(session):
+        own_lists = lists_of(portfolio)
+        if joins in own_lists:
+            continue
+        remaining = [asset_list for asset_list in own_lists if asset_list is not leaves]
+        sellers.update(
+            key
+            for key in set(map(symbol_key, _held_tickers(session, portfolio)))
+            if key in assets and not is_kept(assets[key], remaining)
+        )
+    return sellers
 
 
 def sell_marked_stocks(
     session: Session, removal: RemovalList, jobs: OwnerJobs, job_runner: AIPortfolioJobRunner
 ) -> int:
-    """Sell every marked stock active portfolios hold; return the number of orders sent.
+    """Sell the marked stocks in every active portfolio whose own lists do not keep them.
+
+    Return the number of orders sent.
 
     A portfolio that cannot sell now keeps the stock until a later call.
     """
-    marked = {symbol_key(asset.ticker) for asset in _marked_stocks(session, removal)}
+    marked = _by_symbol_key(_marked_stocks(session, removal))
     if not marked:
         return 0
     orders = 0
@@ -84,7 +108,7 @@ def sell_marked_stocks(
             tickers = [
                 ticker
                 for ticker in _held_tickers(session, portfolio)
-                if symbol_key(ticker) in marked
+                if _must_sell(portfolio, marked.get(symbol_key(ticker)))
             ]
             if tickers:
                 orders += len(_sell(session, removal, portfolio, tickers, jobs, job_runner))
@@ -97,7 +121,10 @@ def sell_marked_stocks(
 def delete_unused_stocks(
     session: Session, removal: RemovalList, job_runner: AIPortfolioJobRunner
 ) -> list[str]:
-    """Delete the marked stocks nobody holds, orders or could still buy; return their tickers."""
+    """Take the marked stocks off the list that no portfolio must sell any more.
+
+    Return their tickers. A stock that is in no other list is deleted.
+    """
     marked = _marked_stocks(session, removal)
     if not marked:
         return []
@@ -105,20 +132,45 @@ def delete_unused_stocks(
     if any(job_runner.is_rebalancing(session, portfolio.id) for portfolio in portfolios):
         logger.info("%s removal: a rebalance is running; deleting later", removal.name)
         return []
-    in_use = {symbol_key(order.ticker) for order in journal.list_unresolved(session)}
+    marked_by_key = _by_symbol_key(marked)
+    in_use: set[str] = set()
+    keepers: dict[str, set[uuid.UUID]] = {}
     for portfolio in portfolios:
-        in_use.update(map(symbol_key, _held_tickers(session, portfolio)))
-    unused = [asset for asset in marked if symbol_key(asset.ticker) not in in_use]
-    return [asset.ticker for asset in unused if _delete(session, removal, asset)]
+        held = set(map(symbol_key, _held_tickers(session, portfolio)))
+        for key, asset in marked_by_key.items():
+            if not _must_sell(portfolio, asset):
+                keepers.setdefault(key, set()).add(portfolio.id)
+            elif key in held:
+                in_use.add(key)
+    for order in journal.list_unresolved(session):
+        key = symbol_key(order.ticker)
+        is_keepers_order = (
+            order.owner_kind == OrderOwnerKind.AI_SESSION.value
+            and order.owner_id in keepers.get(key, set())
+        )
+        if not is_keepers_order:
+            in_use.add(key)
+    unused = [(asset, asset.ticker) for key, asset in marked_by_key.items() if key not in in_use]
+    return [ticker for asset, ticker in unused if _delete(session, removal, asset)]
+
+
+def _by_symbol_key(assets: Iterable[Asset]) -> dict[str, Asset]:
+    return {symbol_key(asset.ticker): asset for asset in assets}
+
+
+def _must_sell(portfolio: PaperTradingSession, asset: Asset | None) -> bool:
+    """Whether the portfolio must not hold this marked stock (``None``: it is not marked)."""
+    return asset is not None and not is_kept(asset, lists_of(portfolio))
 
 
 def _marked_stocks(session: Session, removal: RemovalList) -> list[Asset]:
     return list(
         session.scalars(
             select(Asset)
+            .join(AssetListEntry)
             .where(
-                Asset.membership == removal.membership.value,
-                Asset.removal_requested_at.is_not(None),
+                AssetListEntry.list == removal.asset_list.value,
+                AssetListEntry.removal_requested_at.is_not(None),
             )
             .order_by(Asset.ticker)
         )
@@ -205,7 +257,7 @@ def _sale_line(sale: ForcedExit) -> str:
 def _delete(session: Session, removal: RemovalList, asset: Asset) -> bool:
     ticker = asset.ticker
     try:
-        return delete_asset(session, asset.id)
+        return delete_asset(session, asset.id, removal.asset_list)
     except Exception:
         session.rollback()
         logger.exception("%s removal: deleting %s failed", removal.name, ticker)

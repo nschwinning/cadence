@@ -6,13 +6,14 @@ Cancelling, deleting and listing are the same for both kinds of runs, see :mod:`
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from cadence.ai_portfolio.params import AIBuildParams
+from cadence.assets.category import AssetList, UniverseKey
 from cadence.backtests import service
 from cadence.backtests.calendar import trading_days
 from cadence.backtests.constants import (
@@ -26,6 +27,7 @@ from cadence.backtests.constants import (
     PORTFOLIO_MIN_STOCKS,
     BacktestKind,
     PortfolioSeries,
+    series_of,
 )
 from cadence.backtests.errors import InvalidBacktestError
 from cadence.backtests.metrics import Costs
@@ -37,6 +39,7 @@ from cadence.credentials.constants import Provider
 from cadence.credentials.service import KeySet
 from cadence.portfolio_rules.rules import VARIANTS
 from cadence.strategy_bots.constants import MarketDataFeed
+from cadence.universe.constants import UNIVERSES
 
 #: Longer than any closure of the market.
 _MAX_CLOSED_DAYS = 10
@@ -51,6 +54,7 @@ class PortfolioRequest:
     initial_capital: float
     costs: Costs
     feed: MarketDataFeed
+    universe: UniverseKey = UniverseKey.SP500
 
 
 def default_request(today: date) -> PortfolioRequest:
@@ -77,12 +81,14 @@ def create_run(
     keys.require(Provider.ALPACA)
     today = today or service.market_today()
     _validate(request, today)
-    stocks = service.eligible_stocks(session)
+    stocks = service.eligible_stocks(session, [AssetList(request.universe.value)])
     if len(stocks) < PORTFOLIO_MIN_STOCKS:
         raise InvalidBacktestError(
-            f"Only {len(stocks)} stocks are eligible; at least {PORTFOLIO_MIN_STOCKS} are needed"
+            f"Only {len(stocks)} stocks of the {UNIVERSES[request.universe].name} universe are "
+            f"eligible; at least {PORTFOLIO_MIN_STOCKS} are needed"
         )
     run_settings = PortfolioSettings(
+        universe=request.universe,
         stocks=stocks,
         start=request.start,
         end=request.end,
@@ -96,14 +102,14 @@ def create_run(
             min_trade_usd=AIBuildParams.churn_min_trade_usd,
         ),
         variants=dict(VARIANTS),
-        is_default=request == default_request(today),
+        is_default=replace(default_request(today), universe=request.universe) == request,
     )
     return service.queue_run(
         session,
         BacktestKind.PORTFOLIO,
         run_settings,
         owner_user_id=owner_user_id,
-        simulations=len(PortfolioSeries),
+        simulations=len(series_of(request.universe)),
     )
 
 

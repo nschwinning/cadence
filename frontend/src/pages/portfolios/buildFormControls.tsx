@@ -1,6 +1,7 @@
 // Controls that the build forms of AI and rules-based portfolios share.
 import { useState } from 'react';
 import { useBenchmarks } from '../../api/paperTrading';
+import { useUniverses } from '../../api/universe';
 import { SavingsPlanFields } from '../../components/SavingsPlanFields';
 import {
   DEFAULT_CHURN_DRAFT,
@@ -17,7 +18,8 @@ import {
   draftToInput,
   type SavingsPlanDraft,
 } from '../../lib/savingsPlan';
-import type { RulesPortfolioBuildRequest } from '../../types/api';
+import { UNIVERSE_NAMES, WATCHLIST_INDEX_NAME } from '../../lib/universes';
+import type { RulesPortfolioBuildRequest, UniverseKey } from '../../types/api';
 
 /** Default benchmark id preselected in the build forms (S&P 500). */
 const DEFAULT_BENCHMARK = 'SP500';
@@ -146,6 +148,8 @@ interface SavingsPlanSettings {
 
 /** State of the shared controls and the part of the build request they describe. */
 export interface SharedBuildSettings {
+  readonly universe: UniverseKey;
+  readonly setUniverse: (universe: UniverseKey) => void;
   readonly benchmark: string;
   readonly setBenchmark: (benchmark: string) => void;
   readonly churn: ChurnSettings;
@@ -161,7 +165,9 @@ export interface SharedBuildSettings {
 export function useSharedBuildSettings(
   initialChurn: ChurnDraft = DEFAULT_CHURN_DRAFT,
 ): SharedBuildSettings {
-  const [benchmark, setBenchmark] = useState(DEFAULT_BENCHMARK);
+  const { data: universes } = useUniverses();
+  const [universe, setUniverse] = useState<UniverseKey>('sp500');
+  const [chosenBenchmark, setChosenBenchmark] = useState<string | null>(null);
   const [churnEnabled, setChurnEnabled] = useState(true);
   const [churnDraft, setChurnDraft] = useState(initialChurn);
   const [stopLossEnabled, setStopLossEnabled] = useState(false);
@@ -169,14 +175,21 @@ export function useSharedBuildSettings(
   const [savingsPlanEnabled, setSavingsPlanEnabled] = useState(false);
   const [savingsPlanDraft, setSavingsPlanDraft] = useState(EMPTY_SAVINGS_PLAN_DRAFT);
 
+  // The universe suggests its benchmark until the user chooses one.
+  const benchmark =
+    chosenBenchmark ??
+    universes?.find((candidate) => candidate.key === universe)?.benchmark ??
+    DEFAULT_BENCHMARK;
   const churnValues = churnEnabled ? churnDraftToValues(churnDraft) : null;
   const stopLossFraction = Number.parseFloat(stopLossPercent) / 100;
   const stopLossValid = !stopLossEnabled || (stopLossFraction > 0 && stopLossFraction < 1);
   const savingsPlanInput = savingsPlanEnabled ? draftToInput(savingsPlanDraft) : null;
 
   return {
+    universe,
+    setUniverse,
     benchmark,
-    setBenchmark,
+    setBenchmark: setChosenBenchmark,
     churn: {
       isEnabled: churnEnabled,
       setIsEnabled: setChurnEnabled,
@@ -202,6 +215,7 @@ export function useSharedBuildSettings(
       (!churnEnabled || churnValues !== null) &&
       (!savingsPlanEnabled || savingsPlanInput !== null),
     request: {
+      universe,
       benchmark,
       churn_control_enabled: churnEnabled,
       ...(churnValues
@@ -216,6 +230,18 @@ export function useSharedBuildSettings(
       ...(savingsPlanInput ? { savings_plan: savingsPlanInput } : {}),
     },
   };
+}
+
+/** Which index the watchlist refers to, and what that means for a portfolio of `universe`. */
+export function WatchlistIndexHint({ universe }: { readonly universe: UniverseKey }) {
+  return (
+    <>
+      The watchlist refers to the {WATCHLIST_INDEX_NAME}: a watchlist stock that joins the{' '}
+      {WATCHLIST_INDEX_NAME} moves from the watchlist to the {WATCHLIST_INDEX_NAME} universe.
+      {universe !== 'sp500' &&
+        ` This portfolio then sells it, because it uses the ${UNIVERSE_NAMES[universe]} universe.`}
+    </>
+  );
 }
 
 export function BenchmarkSelect({

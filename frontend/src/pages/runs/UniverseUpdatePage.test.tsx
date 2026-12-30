@@ -14,6 +14,7 @@ const mockedGet = vi.mocked(apiClient.get);
 
 const UPDATE: UniverseUpdate = {
   id: 8,
+  universe: 'sp500',
   started_at: '2026-12-28T15:10:00Z',
   finished_at: '2026-12-28T15:10:42Z',
   status: 'succeeded',
@@ -63,6 +64,16 @@ describe('UniverseUpdatePage', () => {
       'HOOD RobinhoodJoined the S&P 500.',
     ]);
     expect(screen.getByText('Moved from the watchlist')).toBeInTheDocument();
+  });
+
+  it.each([
+    { universe: 'sp500', title: 'Universe update: S&P 500' },
+    { universe: 'sp_midcap_400', title: 'Universe update: S&P MidCap 400' },
+  ])('is titled "$title"', async ({ universe, title }) => {
+    mockedGet.mockResolvedValue({ data: { ...UPDATE, universe } });
+    renderPage();
+
+    expect(await screen.findByRole('heading', { name: title })).toBeInTheDocument();
   });
 
   it('says when nothing changed', async () => {

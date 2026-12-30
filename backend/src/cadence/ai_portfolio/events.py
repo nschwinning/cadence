@@ -24,7 +24,13 @@ from cadence.ai_portfolio.errors import (
 from cadence.ai_portfolio.models import AIPortfolioEvent
 from cadence.ai_portfolio.params import AIBuildParams
 from cadence.assets import service as assets_service
-from cadence.assets.category import AssetCategory, AssetScope, scope_categories
+from cadence.assets.category import (
+    AssetCategory,
+    AssetList,
+    AssetScope,
+    UniverseKey,
+    scope_categories,
+)
 from cadence.broker.base import Broker
 from cadence.broker.models import AssetClass, Position
 from cadence.paper_trading import service as paper_service
@@ -32,6 +38,7 @@ from cadence.paper_trading.constants import TERMINAL_ORDER_STATUSES
 from cadence.paper_trading.models import PaperTradingSession
 from cadence.portfolios import service as portfolios_service
 from cadence.portfolios.models import Portfolio
+from cadence.universe.constants import UNIVERSES
 
 logger = logging.getLogger(__name__)
 
@@ -130,16 +137,20 @@ def create_build_event(
 ) -> AIPortfolioEvent:
     """Validate the request and insert a queued build event; return it.
 
-    The build allocates over the entire asset universe, so the only validation is
-    that the universe is non-empty.
-
     Raises:
-        AIPortfolioValidationError: if the asset universe is empty.
+        AIPortfolioValidationError: if a portfolio that may hold stocks would start on a
+            universe without an eligible one, or a crypto portfolio without any crypto asset.
     """
-    if not assets_service.list_assets(session, limit=1):
-        raise AIPortfolioValidationError(
-            "asset universe is empty; add assets before building"
-        )
+    universe = UniverseKey(params.universe)
+    if AssetCategory.STOCK in scope_categories(params.asset_types):
+        if not assets_service.list_eligible_stocks(session, [AssetList(universe.value)]):
+            raise AIPortfolioValidationError(
+                f"The {UNIVERSES[universe].name} universe has no eligible stocks yet."
+            )
+    elif not assets_service.list_assets(
+        session, lists=None, categories=[AssetCategory.CRYPTO.value], limit=1
+    ):
+        raise AIPortfolioValidationError("There are no crypto assets yet.")
 
     event = AIPortfolioEvent(
         event_type=EventType.BUILD.value,
@@ -310,7 +321,7 @@ def session_involves_crypto(
     ``any_crypto`` check: a session involves crypto iff any open position or any
     current portfolio target is classified crypto by the universe.
     """
-    asset_classes = _asset_class_map(assets_service.list_assets(session))
+    asset_classes = _asset_class_map(assets_service.list_assets(session, lists=None))
     positions = {
         entry.ticker: Position(
             symbol=entry.ticker,
@@ -337,7 +348,7 @@ def session_holds_crypto(
     while the equity market is closed (it holds no crypto) is skipped, regardless of
     its configured scope.
     """
-    asset_classes = _asset_class_map(assets_service.list_assets(session))
+    asset_classes = _asset_class_map(assets_service.list_assets(session, lists=None))
     return any(
         asset_classes.get(entry.ticker, AssetClass.EQUITY) is AssetClass.CRYPTO
         for entry in paper_service.list_open_positions(session, session_row.id)

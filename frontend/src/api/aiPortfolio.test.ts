@@ -109,6 +109,7 @@ describe('useBuildRulesPortfolio', () => {
       rebalance_cadence: 'weekly',
       allocated_capital: 10000,
       include_watchlist: true,
+      universe: 'sp500',
       benchmark: 'SP500',
       stop_loss_enabled: false,
       stop_loss_pct: null,

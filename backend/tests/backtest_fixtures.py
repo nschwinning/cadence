@@ -10,7 +10,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from cadence.accounts.models import LEGACY_OWNER_ID
-from cadence.assets.models import Asset
+from cadence.assets.models import Asset, AssetListEntry
 from cadence.backtests import service
 from cadence.backtests.constants import BacktestBarSize, BacktestSegment, BacktestStatus
 from cadence.backtests.metrics import Costs
@@ -24,8 +24,9 @@ KEYS = KeySet(owner=LEGACY_OWNER_ID, alpaca=AlpacaKeys(key_id="key-id-1", secret
 
 
 def add_stock(
-    session: Session, ticker: str, *, eligible: bool = True, membership: str = "universe"
+    session: Session, ticker: str, *lists: str, eligible: bool = True
 ) -> None:
+    """Store a stock that is in the given lists, by default in the S&P 500."""
     session.add(
         Asset(
             ticker=ticker,
@@ -35,7 +36,7 @@ def add_stock(
             currency="USD",
             is_eligible=eligible,
             criteria_results=[],
-            membership=membership,
+            lists=[AssetListEntry(list=name) for name in lists or ("sp500",)],
         )
     )
     session.flush()

@@ -1,4 +1,4 @@
-"""Universe resource router: the target size and the monthly update. Under ``/api/v1``."""
+"""Universe resource router: the universes, their targets and updates. Under ``/api/v1``."""
 
 from __future__ import annotations
 
@@ -18,82 +18,96 @@ from cadence.api.schemas import (
     ChangedStockRead,
     UniverseJobRead,
     UniversePreviewRead,
-    UniverseRemovalPreview,
+    UniverseRead,
+    UniverseSalePreview,
     UniverseSectorPreview,
     UniverseStateRead,
     UniverseTargetUpdate,
     UniverseUpdateListResponse,
     UniverseUpdateRead,
 )
+from cadence.assets.category import UniverseKey
 from cadence.database import get_db
 from cadence.platform_settings import service as platform_settings
 from cadence.universe import job, service
-from cadence.universe.constants import MAX_TARGET_STOCKS, MIN_TARGET_STOCKS
+from cadence.universe.constants import UNIVERSES
 from cadence.universe.index import IndexSource, IndexUnavailableError, WebIndexSource
+from cadence.universe.plan import PlannedChange
 from cadence.universe.update import load_index, plan_now
 from cadence.watchlist.constants import UpdateStatus
 
 router = APIRouter(prefix="/universe", tags=["universe"])
+universes_router = APIRouter(prefix="/universes", tags=["universe"])
 
 DbSession = Annotated[Session, Depends(get_db)]
 
 
 def get_index_source() -> IndexSource:
-    """Provide the lists of the baseline index. Overridden with a fake in tests."""
+    """Provide the lists of the indexes. Overridden with a fake in tests."""
     return WebIndexSource()
 
 
 Index = Annotated[IndexSource, Depends(get_index_source)]
 
 
+@universes_router.get("", response_model=list[UniverseRead])
+def list_universes(db: DbSession) -> list[UniverseRead]:
+    """Every universe with its index, limits, numbers of stocks and last automatic update."""
+    return [UniverseRead.model_validate(universe) for universe in service.list_universes(db)]
+
+
 @router.get("/update", response_model=UniverseStateRead)
-def get_universe_update(db: DbSession) -> UniverseStateRead:
-    """The baseline index, the target, the number of stocks and the last automatic update."""
-    return UniverseStateRead.model_validate(service.get_state(db))
+def get_universe_update(
+    db: DbSession, universe: UniverseKey = UniverseKey.SP500
+) -> UniverseStateRead:
+    """A universe's index, target, number of stocks and last automatic update."""
+    return UniverseStateRead.model_validate(service.get_state(db, universe))
 
 
 @router.get("/update/preview", response_model=UniversePreviewRead)
 def preview_universe_update(
     db: DbSession,
     source: Index,
-    target: Annotated[int, Query(ge=MIN_TARGET_STOCKS, le=MAX_TARGET_STOCKS)],
+    target: int,
+    universe: UniverseKey = UniverseKey.SP500,
 ) -> UniversePreviewRead:
     """What an update with this target would change now (admin only); changes nothing."""
+    settings = UNIVERSES[universe]
+    if not settings.allows_target(target):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=settings.target_range_text
+        )
     try:
-        index = load_index(source, now=datetime.now(UTC))
+        index = load_index(source, settings, now=datetime.now(UTC))
     except IndexUnavailableError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
-    plan = plan_now(db, index, target)
+    plan = plan_now(db, universe, index, target)
     added = [
         ChangedStockRead(ticker=stock.symbol, name=stock.name, reason=sector.addition_reason)
         for sector in plan.sectors
         for stock in sector.expected_additions
     ]
-    current_stocks = len(service.list_stocks(db))
+    current_stocks = len(service.list_stocks(db, universe))
     return UniversePreviewRead(
         target_stocks=target,
         current_stocks=current_stocks,
         planned_stocks=current_stocks + len(added) + len(plan.moves) - len(plan.removals),
         added=added,
-        removed=[
-            UniverseRemovalPreview(
-                ticker=change.stock.ticker,
-                name=change.stock.name,
-                reason=change.reason,
-                asset_id=change.stock.asset_id,
-                portfolios=change.stock.holders,
-            )
-            for change in plan.removals
-        ],
-        moved=[
-            ChangedStockRead(
-                ticker=change.stock.ticker, name=change.stock.name, reason=change.reason
-            )
-            for change in plan.moves
-        ],
+        removed=[_sale_preview(change) for change in plan.removals],
+        moved=[_sale_preview(change) for change in plan.moves],
         sectors=[UniverseSectorPreview.model_validate(sector) for sector in plan.sectors],
+    )
+
+
+def _sale_preview(change: PlannedChange) -> UniverseSalePreview:
+    return UniverseSalePreview(
+        ticker=change.stock.ticker,
+        name=change.stock.name,
+        reason=change.reason,
+        asset_id=change.stock.asset_id,
+        portfolios=change.stock.sellers,
     )
 
 
@@ -103,7 +117,7 @@ def list_universe_updates(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> UniverseUpdateListResponse:
-    """All automatic updates, newest first."""
+    """The automatic updates of all universes, newest first."""
     updates, total = service.list_updates(db, limit=limit, offset=offset)
     return UniverseUpdateListResponse(
         items=[UniverseUpdateRead.model_validate(update) for update in updates], total=total
@@ -126,9 +140,11 @@ def get_single_universe_update(update_id: int, db: DbSession) -> UniverseUpdateR
 def set_universe_target(
     payload: UniverseTargetUpdate, db: DbSession, account: CurrentAccount
 ) -> UniverseStateRead:
-    """Set the target number of universe stocks, or turn updates off (admin only)."""
-    platform_settings.set_universe_target(db, payload.stocks, updated_by=account.user_id)
-    return UniverseStateRead.model_validate(service.get_state(db))
+    """Set a universe's target number of stocks, or turn its updates off (admin only)."""
+    platform_settings.set_universe_target(
+        db, payload.universe, payload.stocks, updated_by=account.user_id
+    )
+    return UniverseStateRead.model_validate(service.get_state(db, payload.universe))
 
 
 @router.post("/update-due", response_model=UniverseJobRead)
@@ -141,7 +157,7 @@ def run_due_universe_update(
     provider: Provider,
     fundamentals: Fundamentals,
 ) -> UniverseJobRead:
-    """Update the universe if this month's update is due, then sell and delete removed stocks.
+    """Carry out the first due update of a universe, then sell and delete removed stocks.
 
     Guarded by the ``X-Cron-Token`` header. A failed update answers 502 after the sales, so
     that the scheduler reports the job as failed.

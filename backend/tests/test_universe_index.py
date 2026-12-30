@@ -8,8 +8,10 @@ from datetime import date, timedelta
 
 import httpx
 import pytest
-from tests.universe_fixtures import INDEX_DATE, FakeIndex
+from tests.universe_fixtures import INDEX_DATE, MIDCAP_SECTORS, FakeIndex
 
+from cadence.assets.category import UniverseKey
+from cadence.universe.constants import UNIVERSES, Universe
 from cadence.universe.index import (
     FundWeights,
     IndexUnavailableError,
@@ -19,6 +21,9 @@ from cadence.universe.index import (
     parse_fund_weights,
     parse_members,
 )
+
+SP500 = UNIVERSES[UniverseKey.SP500]
+MIDCAP = UNIVERSES[UniverseKey.SP_MIDCAP_400]
 
 MEMBERS_PAGE = """
 <html><head><style>table { color: red }</style></head><body>
@@ -97,6 +102,23 @@ FUND_HEADER: list[list[str | float]] = [
 ]
 
 
+def test_without_a_company_number_the_name_without_its_share_class_is_the_company() -> None:
+    page = """
+    <table id="constituents">
+    <tr><th>Symbol</th><th>Security</th><th>GICS Sector</th></tr>
+    <tr><td>AAA</td><td>Example Media (Class A)</td><td>Communication Services</td></tr>
+    <tr><td>AAB</td><td>Example Media (Series B)</td><td>Communication Services</td></tr>
+    <tr><td>ACI</td><td>Albertsons</td><td>Consumer Staples</td></tr>
+    </table>
+    """
+
+    assert [member.company_id for member in parse_members(page)] == [
+        "Example Media",
+        "Example Media",
+        "Albertsons",
+    ]
+
+
 def test_fund_weights_are_read_without_cash_and_notes() -> None:
     content = _fund_file(
         *FUND_HEADER,
@@ -107,7 +129,7 @@ def test_fund_weights_are_read_without_cash_and_notes() -> None:
         ["Past performance is not a reliable indicator of future performance."],
     )
 
-    assert parse_fund_weights(content) == FundWeights(
+    assert parse_fund_weights(content, "SPY fund") == FundWeights(
         as_of=date(2026, 12, 24), weights={"NVDA": 7.81, "BF.B": 0.012}
     )
 
@@ -123,7 +145,7 @@ def test_fund_weights_are_read_without_cash_and_notes() -> None:
 )
 def test_changed_fund_file_is_refused(content: bytes) -> None:
     with pytest.raises(IndexUnavailableError, match="SPY fund list has an unexpected format"):
-        parse_fund_weights(content)
+        parse_fund_weights(content, "SPY fund")
 
 
 def test_unreachable_source_is_reported_by_name(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -133,7 +155,7 @@ def test_unreachable_source_is_reported_by_name(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(httpx, "get", refuse)
 
     with pytest.raises(IndexUnavailableError, match="The Wikipedia list could not be loaded"):
-        WebIndexSource().load()
+        WebIndexSource().load(SP500)
 
 
 # --- When the lists are not believed ------------------------------------------------
@@ -181,12 +203,14 @@ def test_incomplete_fund_file_is_refused() -> None:
     _assert_checked(index, False, "SPY fund list has 300 stocks")
 
 
-def _assert_checked(index: FakeIndex, is_accepted: bool, message: str) -> None:
+def _assert_checked(
+    index: FakeIndex, is_accepted: bool, message: str, universe: Universe = SP500
+) -> None:
     if is_accepted:
-        assert check_lists(index.load(), today=INDEX_DATE).stocks
+        assert check_lists(index.load(universe), universe, today=INDEX_DATE).stocks
         return
     with pytest.raises(IndexUnavailableError, match=message):
-        check_lists(index.load(), today=INDEX_DATE)
+        check_lists(index.load(universe), universe, today=INDEX_DATE)
 
 
 def test_different_spelling_is_no_difference() -> None:
@@ -194,7 +218,35 @@ def test_different_spelling_is_no_difference() -> None:
     index.replace("FIN1", "BRK.B")
     index.weights["BRK-B"] = index.weights.pop("BRK.B")
 
-    checked = check_lists(index.load(), today=INDEX_DATE)
+    checked = check_lists(index.load(SP500), SP500, today=INDEX_DATE)
 
     assert len(checked.keys) == 503
     assert all(stock.weight is not None for stock in checked.stocks.values())
+
+
+@pytest.mark.parametrize(
+    ("stocks", "is_accepted"), [(379, False), (380, True), (420, True), (421, False)]
+)
+def test_believable_sizes_of_the_midcap_lists(stocks: int, is_accepted: bool) -> None:
+    index = FakeIndex(sectors=MIDCAP_SECTORS)
+    for symbol in list(index.members)[stocks:]:
+        index.drop(symbol)
+    for number in range(stocks - len(index.members)):
+        index.put(f"NEW{number}", "Energy", 0.1, f"company-NEW{number}")
+
+    _assert_checked(index, is_accepted, f"Wikipedia list has {stocks} stocks", MIDCAP)
+
+
+def test_list_of_the_wrong_index_is_refused() -> None:
+    _assert_checked(
+        FakeIndex(),
+        False,
+        "Wikipedia list has 503 stocks; between 380 and 420 are expected",
+        MIDCAP,
+    )
+
+
+def test_midcap_messages_name_its_fund() -> None:
+    index = FakeIndex(sectors=MIDCAP_SECTORS, as_of=INDEX_DATE - timedelta(days=15))
+
+    _assert_checked(index, False, "The MDY fund list is of 2026-02-15", MIDCAP)

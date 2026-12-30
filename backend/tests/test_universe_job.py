@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from tests.asset_list_fixtures import entry_in, lists_in, mark
 from tests.rules_portfolio_fixtures import (
     add_watchlist_stock,
     rules,  # noqa: F401  (fixture)
@@ -170,7 +171,8 @@ def test_missing_stock_is_added_as_an_eligible_universe_stock(
     ]
     asset = job.asset("ENE3")
     assert asset is not None
-    assert (asset.membership, asset.is_eligible, asset.is_pinned) == ("universe", True, False)
+    [entry] = asset.lists
+    assert (entry.list, entry.is_pinned, asset.is_eligible) == ("sp500", False, True)
 
 
 def test_share_class_with_a_dot_is_added_with_a_dash(job: UniverseJob) -> None:  # noqa: F811
@@ -254,9 +256,8 @@ def test_failure_removes_and_moves_nothing_and_keeps_what_was_added(
     assert job.asset("ENE3") is not None
     assert job.asset("UTI3") is None
     assert "S00" in job.rules.held(session_id)
-    removed, moved = job.asset("S00"), job.asset("TEC40")
-    assert removed is not None and removed.removal_requested_at is None
-    assert moved is not None and moved.membership == "watchlist"
+    assert entry_in(job.rules.db, "S00").removal_requested_at is None
+    assert lists_in(job.rules.db, "TEC40") == {"watchlist"}
 
 
 def test_no_market_data_for_any_candidate_fails_the_update(
@@ -302,9 +303,8 @@ def test_watchlist_stock_in_the_index_moves_and_is_not_sold(
 
     assert job.update()["moved"] == ["TEC40"]
 
-    moved = job.asset("TEC40")
-    assert moved is not None
-    assert (moved.membership, moved.removal_requested_at) == ("universe", None)
+    assert lists_in(job.rules.db, "TEC40") == {"sp500"}
+    assert entry_in(job.rules.db, "TEC40").removal_requested_at is None
     assert job.rules.held(session_id)["TEC40"] == held["TEC40"]
     assert job.sales(session_id) == []
 
@@ -313,13 +313,12 @@ def test_stock_being_removed_from_the_watchlist_does_not_move(
     job: UniverseJob,  # noqa: F811
 ) -> None:
     add_watchlist_stock(job.rules, "TEC40")
-    job.mark("TEC40")
+    job.mark("TEC40", asset_list="watchlist")
     job.set_target()
 
     assert job.update()["moved"] == []
 
-    asset = job.asset("TEC40")
-    assert asset is not None and asset.membership == "watchlist"
+    assert lists_in(job.rules.db, "TEC40") == {"watchlist"}
 
 
 def test_moved_stock_is_evaluated_again(job: UniverseJob) -> None:  # noqa: F811
@@ -347,9 +346,7 @@ def test_young_universe_stock_becomes_eligible_once_it_is_old_enough(
 
 
 def test_pinned_stock_outside_the_index_stays(job: UniverseJob) -> None:  # noqa: F811
-    asset = job.asset("ENE1")
-    assert asset is not None
-    asset.is_pinned = True
+    entry_in(job.rules.db, "ENE1").is_pinned = True
     job.rules.db.flush()
     job.index.drop("ENE1")
     job.set_target()
@@ -361,7 +358,7 @@ def test_pinned_stock_outside_the_index_stays(job: UniverseJob) -> None:  # noqa
 def test_crypto_is_neither_counted_nor_changed(job: UniverseJob) -> None:  # noqa: F811
     coin = job.asset("ENE5")
     assert coin is not None
-    coin.ticker, coin.category = "BTC-USD", "crypto"
+    coin.ticker, coin.category, coin.lists = "BTC-USD", "crypto", []
     job.rules.db.flush()
     job.set_target()
 
@@ -547,7 +544,7 @@ def test_stock_removed_from_the_watchlist_is_left_to_the_watchlist_job(
     job: UniverseJob,  # noqa: F811
 ) -> None:
     add_watchlist_stock(job.rules, "OLD")
-    job.mark("OLD")
+    job.mark("OLD", asset_list="watchlist")
 
     assert job.run()["deleted"] == []
 
@@ -581,9 +578,7 @@ def test_ai_neither_gets_nor_buys_a_stock_being_removed(db_session: Session) -> 
     broker = StubBroker()
     provider = _seed_universe(db_session, "AAPL", "MSFT", "NVDA")
     session_id, _ = _seed_session(db_session, broker, provider)
-    asset = db_session.scalars(select(Asset).where(Asset.ticker == "NVDA")).one()
-    asset.removal_requested_at = MONDAY
-    db_session.flush()
+    mark(db_session, "NVDA")
 
     agent = _ai_rebalance(db_session, session_id, broker, "AAPL", "NVDA")
 
@@ -609,7 +604,7 @@ def test_admin_gets_one_message_with_all_changed_stocks(job: UniverseJob) -> Non
     assert job.admin_messages.sent == [
         (
             "Added: ENE3, UTI3\nRemoved: ENE1\nMoved from the watchlist: ENE22",
-            "Cadence: universe updated",
+            "Cadence: S&P 500 universe updated",
         )
     ]
     assert job.owner_messages.sent == []
@@ -631,9 +626,9 @@ def test_owner_gets_one_message_about_two_sold_stocks(job: UniverseJob) -> None:
     assert job.run()["orders_sent"] == 2
 
     [(message, title)] = job.owner_messages.sent
-    assert title == f"Cadence: {name} universe removal"
+    assert title == f"Cadence: {name} S&P 500 universe removal"
     first, *sales = message.splitlines()
-    assert first == f"{name}: selling stocks removed from the universe"
+    assert first == f"{name}: selling stocks removed from the S&P 500 universe"
     for ticker, line in zip(("S00", "S01"), sales, strict=True):
         assert f" {ticker} @ $" in line
         assert "realized P&L:" in line
@@ -700,7 +695,7 @@ def test_preview_lists_the_changes_and_changes_nothing(job: UniverseJob) -> None
     assert sectors["Utilities"] == {"share": 5, "current": 5, "planned": 5}
 
     assert _count_assets(job) == before
-    assert asset.removal_requested_at is None
+    assert asset.lists[0].removal_requested_at is None
     assert job.rules.db.scalars(select(UniverseUpdate)).all() == []
 
 

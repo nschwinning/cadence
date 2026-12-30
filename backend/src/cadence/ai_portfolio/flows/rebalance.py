@@ -44,6 +44,7 @@ from cadence.ai_portfolio._helpers import (
     _normalize_tickers,
     _snapshots_by_ticker,
     _split_cash_targets,
+    lists_of,
 )
 from cadence.ai_portfolio.agent import AIPortfolioAgent
 from cadence.ai_portfolio.constants import (
@@ -67,10 +68,11 @@ from cadence.ai_portfolio.prompts import get_rebalance_prompt_by_version
 from cadence.assets import service as assets_service
 from cadence.assets.category import (
     AssetCategory,
-    AssetMembership,
     AssetScope,
+    UniverseKey,
     scope_categories,
 )
+from cadence.assets.lists import is_kept
 from cadence.assets.market_data import MarketDataProvider
 from cadence.broker.base import Broker
 from cadence.broker.models import AssetClass, Position
@@ -172,17 +174,12 @@ def run_rebalance_event(
         # (the source of truth) and the class map first, to decide whether anything
         # is tradable while the equities market is closed.
         market_open = broker.is_market_open()
-        # When the session opted into watchlist inclusion (frozen at build time), the
-        # candidate universe is the union of universe- and watchlist-membership assets;
-        # otherwise it stays universe-only (today's default). ``membership=None`` drops
-        # the membership filter so all buckets are returned; the downstream scope,
-        # quarantine, trend, eligibility, and unexecutable gates then apply equally to
-        # watchlist assets, so inclusion never relaxes any of them.
-        candidate_membership = (
-            None if session_row.include_watchlist else AssetMembership.UNIVERSE
-        )
-        universe = assets_service.list_assets(session, membership=candidate_membership)
-        asset_classes = _asset_class_map(universe)
+        # Only assets of the portfolio's own lists are candidates; a holding can be in none
+        # of them, so everything about holdings looks at all assets.
+        universe = UniverseKey(session_row.universe)
+        own_lists = lists_of(session_row)
+        assets = assets_service.list_assets(session, lists=None)
+        asset_classes = _asset_class_map(assets)
 
         full_ledger = paper_service.list_open_positions(session, session_id)
         # In crypto-only mode the considered holdings are restricted to crypto so
@@ -333,7 +330,7 @@ def run_rebalance_event(
                 session_row,
                 broker,
                 notifier,
-                universe=universe,
+                assets=assets,
                 ledger=ledger,
                 valuation=valuation,
                 blocked=blocked,
@@ -414,13 +411,12 @@ def run_rebalance_event(
         def _is_quarantined(ticker: str) -> bool:
             return ticker in quarantined_tickers and ticker not in held_tickers
 
-        # Candidates are restricted to the session's asset scope; the full universe
-        # (above) still backs the class map so held positions stay classified.
+        # Candidates are restricted to the session's asset scope.
         scoped_universe = [
             asset
-            for asset in universe
+            for asset in assets
             if asset.category in allowed_categories
-            and asset.removal_requested_at is None
+            and is_kept(asset, own_lists)
             and not _is_quarantined(asset.ticker)
         ]
         # Drop tickers the brokerage cannot trade (e.g. a legacy dot-suffixed
@@ -479,24 +475,25 @@ def run_rebalance_event(
             if gating_enabled
             else None
         )
-        # Fundamentals for the holdings are keyed by ticker from the (eager-loaded)
-        # universe; a held ticker absent from the universe falls back to the
+        # Fundamentals for the holdings are keyed by ticker; a held ticker that is no
+        # longer an asset falls back to the
         # unavailable marker inside ``_build_holdings``.
         holding_fundamentals = (
             {
                 asset.ticker: _fundamentals_annotation(asset.fundamentals)
-                for asset in universe
+                for asset in assets
+                if asset.ticker in held_tickers
             }
             if fundamentals_enabled
             else None
         )
-        # Price-ML for the holdings is keyed by ticker from the (eager-loaded)
-        # universe; a held ticker absent from the universe falls back to the
+        # Price-ML for the holdings is keyed by ticker; a held ticker that is no longer an
+        # asset falls back to the
         # unavailable marker inside ``_build_holdings``.
         holding_price_ml = (
             price_ml_service.resolve_signal_annotations(
                 session,
-                {asset.ticker: asset.id for asset in universe},
+                {asset.ticker: asset.id for asset in assets if asset.ticker in held_tickers},
             )
             if price_ml_enabled
             else None
@@ -651,6 +648,7 @@ def run_rebalance_event(
                 recent_outcomes=recent_outcomes,
                 model=session_row.model,
                 run_date=run_date,
+                universe=universe,
             )
         agent_output = result.model_dump(mode="json")
         targets, cash_fraction = _split_cash_targets(
@@ -658,18 +656,21 @@ def run_rebalance_event(
         )
         # The holdings shown to the agent can include stocks being removed.
         being_removed = {
-            symbol_key(ticker) for ticker in assets_service.list_tickers_being_removed(session)
+            symbol_key(ticker)
+            for ticker in assets_service.list_tickers_to_sell(session, own_lists)
         }
         targets = [t for t in targets if symbol_key(t.ticker) not in being_removed]
 
         # Best-effort add of any discovered target ticker not yet in the universe;
         # out-of-scope discoveries are rejected inside ``_add_discovered_assets``.
-        universe_tickers = {a.ticker for a in universe}
+        own_tickers = {
+            asset.ticker for asset in assets_service.list_assets(session, lists=own_lists)
+        }
         target_tickers = _normalize_tickers([t.ticker for t in targets])
         discovered = [
             t
             for t in target_tickers
-            if t not in universe_tickers and not _is_quarantined(t)
+            if t not in own_tickers and not _is_quarantined(t)
         ]
         if gating_enabled:
             # A discovered ticker that already has a stored snapshot failing the
@@ -677,7 +678,7 @@ def run_rebalance_event(
             discovered, discovered_dropped = _gate_discovered(session, discovered)
             if trend_context is not None:
                 trend_context["dropped_candidates"].extend(discovered_dropped)
-        has_universe_target = get_universe_target(session) is not None
+        has_universe_target = get_universe_target(session, universe) is not None
         _add_discovered_assets(
             session,
             discovered,
@@ -687,22 +688,26 @@ def run_rebalance_event(
             excluded_categories=(
                 frozenset({AssetCategory.STOCK}) if has_universe_target else frozenset()
             ),
+            universe=universe,
         )
-        if has_universe_target:
-            # The executor would buy a rejected discovery as an unknown equity.
-            known = {
-                symbol_key(asset.ticker)
-                for asset in assets_service.list_assets(session, membership=None)
-            } | {symbol_key(ticker) for ticker in positions}
-            targets = [t for t in targets if symbol_key(t.ticker) in known]
 
-        # Rebuild the class and fractionability maps so any discovered crypto
-        # target is classified and each equity's fractionability is known. Use the
-        # same membership scope as the initial candidate query so watchlist assets stay
-        # classified for opted-in sessions.
-        universe = assets_service.list_assets(session, membership=candidate_membership)
-        asset_classes = _asset_class_map(universe)
-        fractionable = _fractionable_map(universe)
+        # Reload, so that the maps below know the discovered assets.
+        assets = assets_service.list_assets(session, lists=None)
+        asset_classes = _asset_class_map(assets)
+        fractionable = _fractionable_map(assets)
+
+        # The executor would buy a stock that the portfolio's lists do not have.
+        own = {
+            symbol_key(asset.ticker)
+            for asset in assets_service.list_assets(session, lists=own_lists)
+        } | {symbol_key(ticker) for ticker in positions}
+        stored = {symbol_key(asset.ticker) for asset in assets}
+        targets = [
+            target
+            for target in targets
+            if symbol_key(target.ticker) in own
+            or (not has_universe_target and symbol_key(target.ticker) not in stored)
+        ]
 
         # Read the guardrail config back off the frozen session row; a disabled or
         # pre-migration session yields no caps and the executor stays normalize-only.

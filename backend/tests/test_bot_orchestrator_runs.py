@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy.orm import Session
+from tests.asset_list_fixtures import mark
 from tests.fakes import FakeOrchestratorAgent, RecordingNotifier
 
 from cadence.assets.models import Asset
@@ -259,8 +260,8 @@ def test_run_stops_and_deploys(db_session: Session) -> None:
 
 def test_stock_being_removed_is_neither_offered_nor_deployed(db_session: Session) -> None:
     _asset(db_session, "AAPL")
-    _asset(db_session, "MSFT").removal_requested_at = datetime(2026, 3, 2, tzinfo=UTC)
-    db_session.flush()
+    _asset(db_session, "MSFT")
+    mark(db_session, "MSFT")
     orchestrator = _orchestrator(db_session)
     agent = FakeOrchestratorAgent(
         decision=OrchestratorDecision(

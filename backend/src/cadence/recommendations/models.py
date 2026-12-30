@@ -15,6 +15,7 @@ from sqlalchemy import DateTime, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from cadence.assets.category import UniverseKey
 from cadence.database import Base
 from cadence.recommendations.constants import RunPhase, RunTarget
 
@@ -46,6 +47,13 @@ class RecommendationRun(Base):
         nullable=False,
         default=RunTarget.UNIVERSE.value,
         server_default=RunTarget.UNIVERSE.value,
+    )
+    # The universe a universe run adds to. A watchlist run keeps the watchlist's reference index.
+    universe: Mapped[str] = mapped_column(
+        String,
+        nullable=False,
+        default=UniverseKey.SP500.value,
+        server_default=UniverseKey.SP500.value,
     )
     # The AI model the run executed on (a cadence.paper_trading.constants.AIModel
     # value). Resolved at create time from the request or the configured default,

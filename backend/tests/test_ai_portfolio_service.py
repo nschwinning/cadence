@@ -47,7 +47,7 @@ from cadence.ai_portfolio.flows import rebalance
 from cadence.ai_portfolio.models import AIPortfolioEvent, RebalancePrompt
 from cadence.ai_portfolio.service import AIBuildParams
 from cadence.assets import service as assets_service
-from cadence.assets.category import AssetCategory, AssetMembership
+from cadence.assets.category import UNIVERSE_LISTS, AssetCategory, AssetList, UniverseKey
 from cadence.assets.fundamentals import FundamentalsStatus
 from cadence.assets.market_data import AssetInfo, HistoryBar
 from cadence.assets.models import Asset, AssetFundamentals
@@ -901,7 +901,7 @@ def test_opening_rebalance_discovers_and_adds_new_asset(db_session: Session) -> 
     )
     assert rebalance_event.status == EventStatus.SUCCEEDED.value
 
-    universe = {a.ticker for a in assets_service.list_assets(db_session)}
+    universe = {a.ticker for a in assets_service.list_assets(db_session, lists=UNIVERSE_LISTS)}
     assert "NVDA" in universe  # discovered ticker added to the universe
 
     build_event = service.get_event(db_session, event.id)
@@ -913,7 +913,7 @@ def test_new_stock_is_neither_added_nor_bought_while_the_universe_has_a_target(
     db_session: Session,
 ) -> None:
     provider = _seed_universe(db_session, "AAPL", "MSFT")
-    set_universe_target(db_session, 130, updated_by=None)
+    set_universe_target(db_session, UniverseKey.SP500, 130, updated_by=None)
     agent = FakeAIPortfolioAgent(build_result=_build_result("AAPL", "MSFT", "NVDA"))
     event = service.create_build_event(db_session, _params())
     broker = _RecordingBroker()
@@ -922,14 +922,14 @@ def test_new_stock_is_neither_added_nor_bought_while_the_universe_has_a_target(
 
     assert opening.status == EventStatus.SUCCEEDED.value
     assert set(broker.buy_classes) == {"AAPL", "MSFT"}
-    assert {a.ticker for a in assets_service.list_assets(db_session)} == {"AAPL", "MSFT"}
+    assert {a.ticker for a in assets_service.list_assets(db_session, lists=UNIVERSE_LISTS)} == {"AAPL", "MSFT"}
 
 
 def test_new_crypto_is_added_and_bought_while_the_universe_has_a_target(
     db_session: Session,
 ) -> None:
     provider = _seed_universe(db_session, "AAPL", "MSFT")
-    set_universe_target(db_session, 130, updated_by=None)
+    set_universe_target(db_session, UniverseKey.SP500, 130, updated_by=None)
     agent = FakeAIPortfolioAgent(build_result=_build_result("AAPL", "ETH-USD"))
     event = service.create_build_event(db_session, _params())
     broker = _RecordingBroker()
@@ -939,7 +939,7 @@ def test_new_crypto_is_added_and_bought_while_the_universe_has_a_target(
 
     service.run_rebalance_event(db_session, opening.id, agent, broker, _crypto_provider())
 
-    assert "ETH-USD" in {a.ticker for a in assets_service.list_assets(db_session)}
+    assert "ETH-USD" in {a.ticker for a in assets_service.list_assets(db_session, lists=UNIVERSE_LISTS)}
     assert AssetClass.CRYPTO in broker.buy_classes.values()
 
 
@@ -983,7 +983,7 @@ def test_run_build_event_rejects_out_of_scope_discovery(
 
     service.run_build_event(db_session, event.id, agent, StubBroker(), _provider())
 
-    universe = {a.ticker for a in assets_service.list_assets(db_session)}
+    universe = {a.ticker for a in assets_service.list_assets(db_session, lists=UNIVERSE_LISTS)}
     assert "TSLA" not in universe  # out-of-scope stock rejected by the hard-filter
 
 
@@ -2042,12 +2042,12 @@ def test_run_rebalance_event_scope_restricts_candidates(
 def test_run_build_event_includes_watchlist_when_opted_in(
     db_session: Session,
 ) -> None:
-    # With watchlist inclusion on, a watchlist-membership asset joins the candidate
+    # With watchlist inclusion on, a watchlist asset joins the candidate
     # universe alongside the tradable universe, and the flag is frozen on the session.
     assets_service.add_asset(db_session, "AAPL", _provider(), StubBroker())
     assets_service.add_asset(
         db_session, "WATCH", _provider(), StubBroker(),
-        membership=AssetMembership.WATCHLIST,
+        asset_list=AssetList.WATCHLIST,
     )
     agent = FakeAIPortfolioAgent(build_result=_build_result("AAPL"))
     event = service.create_build_event(db_session, _params(include_watchlist=True))
@@ -2074,7 +2074,7 @@ def test_run_build_event_excludes_watchlist_when_not_opted_in(
     assets_service.add_asset(db_session, "AAPL", _provider(), StubBroker())
     assets_service.add_asset(
         db_session, "WATCH", _provider(), StubBroker(),
-        membership=AssetMembership.WATCHLIST,
+        asset_list=AssetList.WATCHLIST,
     )
     agent = FakeAIPortfolioAgent(build_result=_build_result("AAPL"))
     event = service.create_build_event(db_session, _params())  # include_watchlist off
@@ -2101,7 +2101,7 @@ def test_watchlist_candidates_still_honour_asset_scope(
     assets_service.add_asset(db_session, "BTC-USD", _crypto_provider(), StubBroker())
     assets_service.add_asset(
         db_session, "WATCH", _provider(), StubBroker(),
-        membership=AssetMembership.WATCHLIST,
+        asset_list=AssetList.WATCHLIST,
     )
     agent = FakeAIPortfolioAgent(build_result=_build_result("BTC-USD"))
     event = service.create_build_event(

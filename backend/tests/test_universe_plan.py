@@ -6,8 +6,10 @@ from collections.abc import Iterable, Sequence
 from typing import Any
 
 import pytest
-from tests.universe_fixtures import INDEX_DATE, SECTORS, FakeIndex
+from tests.universe_fixtures import INDEX_DATE, MIDCAP_SECTORS, SECTORS, FakeIndex
 
+from cadence.assets.category import UniverseKey
+from cadence.universe.constants import UNIVERSES
 from cadence.universe.index import check_lists
 from cadence.universe.plan import (
     PlannedChange,
@@ -39,6 +41,22 @@ def test_sector_shares(target: int, expected: tuple[int, ...]) -> None:
     assert shares == dict(zip(SECTORS, expected, strict=True))
 
 
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [
+        (55, (5,) * 11),
+        (100, (20, 15, 13, 11, 8, 7, 6, 5, 5, 5, 5)),
+        (300, (66, 49, 42, 36, 27, 22, 20, 13, 10, 10, 5)),
+    ],
+)
+def test_midcap_sector_shares(target: int, expected: tuple[int, ...]) -> None:
+    stocks_per_sector = {sector: count for sector, (_, count) in MIDCAP_SECTORS.items()}
+
+    shares = sector_shares(target, stocks_per_sector)
+
+    assert shares == dict(zip(MIDCAP_SECTORS, expected, strict=True))
+
+
 def _stocks(*tickers: str, **options: Any) -> list[TrackedStock]:
     return [TrackedStock(0, ticker, f"{ticker} Corp.", **options) for ticker in tickers]
 
@@ -60,8 +78,9 @@ def _plan(
     watchlist: Sequence[TrackedStock] = (),
     being_removed: Sequence[str] = (),
 ) -> UniversePlan:
+    universe_500 = UNIVERSES[UniverseKey.SP500]
     return plan_update(
-        check_lists((index or FakeIndex()).load(), today=INDEX_DATE),
+        check_lists((index or FakeIndex()).load(universe_500), universe_500, today=INDEX_DATE),
         130,
         universe=universe,
         watchlist=watchlist,
@@ -202,6 +221,34 @@ def test_stock_missing_in_one_list_is_not_added() -> None:
     assert _additions(_plan(_balanced(without=["ENE1"]), index=index)) == ["ENE7"]
 
 
+def _midcap_plan(index: FakeIndex, *held: str) -> UniversePlan:
+    midcap = UNIVERSES[UniverseKey.SP_MIDCAP_400]
+    return plan_update(
+        check_lists(index.load(midcap), midcap, today=INDEX_DATE),
+        130,
+        universe=_stocks(*held),
+        watchlist=(),
+        tracked_tickers=held,
+    )
+
+
+def test_a_share_is_never_larger_than_the_companies_of_the_sector() -> None:
+    index = FakeIndex(sectors=MIDCAP_SECTORS)
+    index.replace("MCOM4", "NEWS", company_id="news")
+    index.replace("MCOM5", "NEWSA", company_id="news")
+
+    plan = _midcap_plan(index)
+
+    sector = _sector(plan, "Communication Services")
+    assert (sector.share, sector.planned) == (4, 4)
+
+
+def test_midcap_reasons_name_the_midcap_index() -> None:
+    plan = _midcap_plan(FakeIndex(sectors=MIDCAP_SECTORS), "OUT1")
+
+    assert [change.reason for change in plan.removals] == ["It is not in the S&P MidCap 400."]
+
+
 # --- Trimming -----------------------------------------------------------------------
 
 
@@ -221,22 +268,22 @@ def test_trimming_stops_at_the_share_and_names_it() -> None:
     }
 
 
-def test_stocks_nobody_holds_are_trimmed_first() -> None:
+def test_stocks_nobody_must_sell_are_trimmed_first() -> None:
     universe = [
         *_balanced(),
-        *_stocks("ENE7", holders=0),
+        *_stocks("ENE7", sellers=0),
     ]
     held = [
-        TrackedStock(0, stock.ticker, stock.name, holders=1) if stock.ticker == "ENE7" else stock
+        TrackedStock(0, stock.ticker, stock.name, sellers=1) if stock.ticker == "ENE7" else stock
         for stock in universe
     ]
 
     assert _tickers(_plan(held).removals) == ["ENE6"]
 
 
-def test_held_stocks_are_trimmed_when_all_are_held() -> None:
+def test_stocks_to_sell_are_trimmed_when_no_others_are_left() -> None:
     universe = [
-        TrackedStock(0, stock.ticker, stock.name, holders=1) for stock in _balanced(ENE=1)
+        TrackedStock(0, stock.ticker, stock.name, sellers=1) for stock in _balanced(ENE=1)
     ]
 
     assert _tickers(_plan(universe).removals) == ["ENE7"]

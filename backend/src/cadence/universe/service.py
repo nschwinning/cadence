@@ -1,4 +1,4 @@
-"""The universe's target size, its state, and when the next update is due."""
+"""The universes: their stocks, target sizes and states, and when an update is due."""
 
 from __future__ import annotations
 
@@ -9,57 +9,114 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from cadence.ai_portfolio.scheduling import MARKET_TIMEZONE
-from cadence.assets.category import AssetCategory, AssetMembership
-from cadence.assets.models import Asset
+from cadence.assets.category import AssetCategory, UniverseKey
+from cadence.assets.models import Asset, AssetListEntry
+from cadence.paper_trading.constants import Benchmark
 from cadence.platform_settings.service import get_universe_target
-from cadence.universe.constants import BASELINE_INDEX, UPDATE_TIMEOUT
+from cadence.universe.constants import UNIVERSES, UPDATE_TIMEOUT
 from cadence.universe.models import UniverseUpdate
 from cadence.watchlist.constants import UpdateStatus
+
+_NEWEST_FIRST = (UniverseUpdate.started_at.desc(), UniverseUpdate.id.desc())
 
 
 @dataclass(frozen=True)
 class UniverseState:
-    """The baseline index, the target and the last update; no target means updates are off."""
+    """A universe's index, target and last update; no target means updates are off."""
 
+    universe: UniverseKey
     baseline_index: str
     target_stocks: int | None
     current_stocks: int
     last_update: UniverseUpdate | None
 
 
-def list_stocks(session: Session) -> list[Asset]:
-    """Universe stocks by ticker, without crypto and without those being removed."""
+@dataclass(frozen=True)
+class UniverseOverview:
+    """A universe with its limits and its numbers of stocks, without those being removed."""
+
+    key: UniverseKey
+    name: str
+    index: str
+    benchmark: Benchmark
+    min_target_stocks: int
+    max_target_stocks: int
+    target_stocks: int | None
+    current_stocks: int
+    eligible_stocks: int
+    last_update: UniverseUpdate | None
+
+
+def list_universes(session: Session, *, now: datetime | None = None) -> list[UniverseOverview]:
+    """Every universe in display order."""
+    overviews: list[UniverseOverview] = []
+    for universe in UNIVERSES.values():
+        state = get_state(session, universe.key, now=now)
+        overviews.append(
+            UniverseOverview(
+                key=universe.key,
+                name=universe.name,
+                index=universe.index,
+                benchmark=universe.benchmark,
+                min_target_stocks=universe.min_target,
+                max_target_stocks=universe.max_target,
+                target_stocks=state.target_stocks,
+                current_stocks=state.current_stocks,
+                eligible_stocks=sum(
+                    stock.is_eligible for stock in list_stocks(session, universe.key)
+                ),
+                last_update=state.last_update,
+            )
+        )
+    return overviews
+
+
+def list_stocks(session: Session, universe: UniverseKey) -> list[Asset]:
+    """The universe's stocks by ticker, without crypto and without those being removed."""
     return list(
         session.scalars(
             select(Asset)
+            .join(AssetListEntry)
             .where(
-                Asset.membership == AssetMembership.UNIVERSE.value,
+                AssetListEntry.list == universe.value,
                 Asset.category == AssetCategory.STOCK.value,
-                Asset.removal_requested_at.is_(None),
+                AssetListEntry.removal_requested_at.is_(None),
             )
             .order_by(Asset.ticker)
         )
     )
 
 
-def get_state(session: Session, *, now: datetime | None = None) -> UniverseState:
+def get_state(
+    session: Session, universe: UniverseKey, *, now: datetime | None = None
+) -> UniverseState:
     fail_stuck_updates(session, now=now or datetime.now(UTC))
-    target = get_universe_target(session)
+    target = get_universe_target(session, universe)
+    last_update = session.scalars(
+        select(UniverseUpdate)
+        .where(UniverseUpdate.universe == universe.value)
+        .order_by(*_NEWEST_FIRST)
+        .limit(1)
+    ).first()
     return UniverseState(
-        baseline_index=BASELINE_INDEX,
+        universe=universe,
+        baseline_index=UNIVERSES[universe].index,
         target_stocks=target.stocks if target else None,
-        current_stocks=len(list_stocks(session)),
-        last_update=next(iter(_newest_updates(session, limit=1)), None),
+        current_stocks=len(list_stocks(session, universe)),
+        last_update=last_update,
     )
 
 
 def list_updates(
     session: Session, *, limit: int, offset: int = 0
 ) -> tuple[list[UniverseUpdate], int]:
-    """A page of the updates, newest first, and the number of all updates."""
+    """A page of the updates of all universes, newest first, and the number of all updates."""
     fail_stuck_updates(session, now=datetime.now(UTC))
     total = session.scalar(select(func.count()).select_from(UniverseUpdate)) or 0
-    return _newest_updates(session, limit=limit, offset=offset), total
+    page = session.scalars(
+        select(UniverseUpdate).order_by(*_NEWEST_FIRST).limit(limit).offset(offset)
+    )
+    return list(page), total
 
 
 def get_update(session: Session, update_id: int) -> UniverseUpdate | None:
@@ -68,26 +125,18 @@ def get_update(session: Session, update_id: int) -> UniverseUpdate | None:
 
 
 def latest_index_symbols(session: Session) -> list[str]:
-    """Symbols of the baseline index at the last successful update."""
+    """Symbols of the watchlist's reference index, the S&P 500, at its last successful update."""
     return (
         session.scalar(
             select(UniverseUpdate.index_symbols)
-            .where(UniverseUpdate.status == UpdateStatus.SUCCEEDED.value)
-            .order_by(UniverseUpdate.started_at.desc(), UniverseUpdate.id.desc())
+            .where(
+                UniverseUpdate.universe == UniverseKey.SP500.value,
+                UniverseUpdate.status == UpdateStatus.SUCCEEDED.value,
+            )
+            .order_by(*_NEWEST_FIRST)
             .limit(1)
         )
         or []
-    )
-
-
-def _newest_updates(session: Session, *, limit: int, offset: int = 0) -> list[UniverseUpdate]:
-    return list(
-        session.scalars(
-            select(UniverseUpdate)
-            .order_by(UniverseUpdate.started_at.desc(), UniverseUpdate.id.desc())
-            .limit(limit)
-            .offset(offset)
-        )
     )
 
 
@@ -108,9 +157,9 @@ def fail_stuck_updates(session: Session, *, now: datetime) -> None:
     session.commit()
 
 
-def is_update_due(session: Session, *, now: datetime) -> bool:
-    """Whether a target is set, no update succeeded this month and none was tried today."""
-    if get_universe_target(session) is None:
+def is_update_due(session: Session, universe: UniverseKey, *, now: datetime) -> bool:
+    """Whether the universe has a target, no success this month and no attempt today."""
+    if get_universe_target(session, universe) is None:
         return False
     fail_stuck_updates(session, now=now)
     today = now.astimezone(MARKET_TIMEZONE).date()
@@ -119,12 +168,13 @@ def is_update_due(session: Session, *, now: datetime) -> bool:
     blocking = session.scalars(
         select(UniverseUpdate.id)
         .where(
+            UniverseUpdate.universe == universe.value,
             (UniverseUpdate.started_at >= day_start)
             | (UniverseUpdate.status == UpdateStatus.RUNNING.value)
             | (
                 (UniverseUpdate.started_at >= month_start)
                 & (UniverseUpdate.status == UpdateStatus.SUCCEEDED.value)
-            )
+            ),
         )
         .limit(1)
     ).first()

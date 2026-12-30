@@ -167,6 +167,7 @@ describe('useChangeSessionBenchmark', () => {
       rebalance_prompt_version: 1,
       benchmark,
       asset_types: 'both',
+      universe: 'sp500',
       use_technical_indicators: false,
       stop_loss_enabled: false,
       stop_loss_pct: null,

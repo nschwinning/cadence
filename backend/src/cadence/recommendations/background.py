@@ -19,6 +19,7 @@ from typing import Protocol, cast
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from cadence.assets.category import UniverseKey
 from cadence.assets.fundamentals import FundamentalsProvider
 from cadence.assets.market_data import MarketDataProvider
 from cadence.broker.base import Broker
@@ -83,6 +84,7 @@ class RecommendationJobRunner:
         fundamentals: FundamentalsProvider,
         target: RunTarget = RunTarget.UNIVERSE,
         model: str | None = None,
+        universe: UniverseKey = UniverseKey.SP500,
     ) -> tuple[RecommendationRun, bool]:
         """Create and submit a run, or return the in-flight one.
 
@@ -92,13 +94,13 @@ class RecommendationJobRunner:
         ``model`` selects the AI model; ``None`` uses the configured default.
         Raises ``RunBlockedError`` while a scheduled update fills the target.
         """
-        ensure_run_is_allowed(session, target, categories)
+        ensure_run_is_allowed(session, target, categories, universe)
         with self._lock:
             inflight_id = self._inflight_locked()
             if inflight_id is not None:
                 return get_run(session, inflight_id), False
 
-            run_id = create_run(session, count, categories, target, model)
+            run_id = create_run(session, count, categories, target, model, universe)
             future = submit_logged(
                 self._executor,
                 logger,

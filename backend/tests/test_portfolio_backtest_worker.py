@@ -14,11 +14,12 @@ from sqlalchemy import Engine, delete, func, select
 from sqlalchemy.orm import Session
 from tests.portfolio_backtest_fixtures import TICKERS, add_stocks, create_portfolio_run
 
+from cadence.assets.category import UniverseKey
 from cadence.assets.models import Asset
 from cadence.backtests import portfolio_service, worker
 from cadence.backtests.bars import StubHistoricalBars
 from cadence.backtests.calendar import trading_days
-from cadence.backtests.constants import BacktestBarSize, PortfolioSeries
+from cadence.backtests.constants import BacktestBarSize, PortfolioSeries, series_of
 from cadence.backtests.models import (
     BacktestRun,
     HistoricalBarDay,
@@ -36,7 +37,7 @@ from cadence.portfolio_rules.rules import StockReading, read_market
 from cadence.strategy_bots.constants import MarketDataFeed
 from cadence.strategy_bots.strategy import Bar
 
-ALL_SERIES = list(PortfolioSeries)
+ALL_SERIES = series_of(UniverseKey.SP500)
 
 
 class _Source(StubHistoricalBars):

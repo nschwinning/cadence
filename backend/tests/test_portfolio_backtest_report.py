@@ -18,11 +18,13 @@ from tests.test_portfolio_backtests_api import (  # noqa: F401  (fixture)
 )
 from tests.test_user_ownership import _alice, users  # noqa: F401  (fixture)
 
+from cadence.assets.category import UniverseKey
 from cadence.backtests import portfolio_service
 from cadence.backtests.constants import (
     PORTFOLIO_RESULT_LIMITS,
     BacktestStatus,
     PortfolioSeries,
+    series_of,
 )
 from cadence.backtests.models import BacktestRun
 
@@ -82,7 +84,7 @@ def test_the_report_holds_every_stored_order_and_ranking(
     assert len(_rows(files["daily_values.csv"])) == sum(
         len(result.daily_values) for result in results.values()
     )
-    assert [row["series"] for row in _rows(files["figures.csv"])] == list(PortfolioSeries)
+    assert [row["series"] for row in _rows(files["figures.csv"])] == series_of(UniverseKey.SP500)
     assert [row["ticker"] for row in _rows(files["data_coverage.csv"])] == TICKERS
     assert json.loads(files["settings.json"]) == run.settings
 

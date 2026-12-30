@@ -12,7 +12,7 @@ from tests.fakes import FakeUniverseEvaluationAgent
 
 from cadence.api.schemas import AssetUniverseEvaluationRead
 from cadence.assets import service
-from cadence.assets.category import AssetCategory
+from cadence.assets.category import AssetCategory, UniverseKey
 from cadence.assets.errors import AssetEvaluationUnavailableError
 from cadence.assets.models import Asset, AssetUniverseEvaluation
 from cadence.assets.universe_agent import UniverseEvaluationOutput
@@ -67,7 +67,9 @@ def test_universe_summary_counts(db_session: Session) -> None:
     ]
     _seed(db_session, assets)
 
-    summary = service._universe_summary(service.get_universe_assets(db_session))
+    summary = service._universe_summary(
+        UniverseKey.SP500, service.get_universe_assets(db_session, UniverseKey.SP500)
+    )
 
     assert summary.total == 5
     assert summary.eligible_count == 4
@@ -95,7 +97,9 @@ def test_universe_summary_builds_sector_grouped_roster(
     ]
     _seed(db_session, assets)
 
-    summary = service._universe_summary(service.get_universe_assets(db_session))
+    summary = service._universe_summary(
+        UniverseKey.SP500, service.get_universe_assets(db_session, UniverseKey.SP500)
+    )
 
     # Groups ordered by descending count then label; crypto under "Crypto",
     # no-sector equities under "Unsectored"; tickers sorted within a group.
@@ -113,7 +117,9 @@ def test_universe_summary_builds_sector_grouped_roster(
 def test_universe_summary_roster_empty_for_empty_universe(
     db_session: Session,
 ) -> None:
-    summary = service._universe_summary(service.get_universe_assets(db_session))
+    summary = service._universe_summary(
+        UniverseKey.SP500, service.get_universe_assets(db_session, UniverseKey.SP500)
+    )
 
     assert summary.sector_roster == ()
 
@@ -163,13 +169,13 @@ def test_generate_persists_single_row(db_session: Session) -> None:
     agent = FakeUniverseEvaluationAgent()
 
     evaluation = service.generate_evaluation(
-        db_session, agent, service.get_universe_assets(db_session)
+        db_session, agent, UniverseKey.SP500, service.get_universe_assets(db_session, UniverseKey.SP500)
     )
 
     assert evaluation is not None
     assert len(agent.evaluate_calls) == 1
     assert db_session.query(AssetUniverseEvaluation).count() == 1
-    stored = service.get_evaluation(db_session)
+    stored = service.get_evaluation(db_session, UniverseKey.SP500)
     assert stored is not None
     assert stored.narrative == "A reasonably diversified universe."
 
@@ -179,7 +185,8 @@ def test_regenerate_replaces_record(db_session: Session) -> None:
     first = service.generate_evaluation(
         db_session,
         FakeUniverseEvaluationAgent(),
-        service.get_universe_assets(db_session),
+        UniverseKey.SP500,
+        service.get_universe_assets(db_session, UniverseKey.SP500),
     )
     assert first is not None
     first_id = first.id
@@ -193,13 +200,13 @@ def test_regenerate_replaces_record(db_session: Session) -> None:
         )
     )
     second = service.generate_evaluation(
-        db_session, second_agent, service.get_universe_assets(db_session)
+        db_session, second_agent, UniverseKey.SP500, service.get_universe_assets(db_session, UniverseKey.SP500)
     )
 
     assert second is not None
     assert second.id == first_id  # same single row, replaced in place
     assert db_session.query(AssetUniverseEvaluation).count() == 1
-    assert service.get_evaluation(db_session).narrative == "Updated assessment."
+    assert service.get_evaluation(db_session, UniverseKey.SP500).narrative == "Updated assessment."
 
 
 def test_outdated_false_when_unchanged_true_after_change(
@@ -209,13 +216,14 @@ def test_outdated_false_when_unchanged_true_after_change(
     evaluation = service.generate_evaluation(
         db_session,
         FakeUniverseEvaluationAgent(),
-        service.get_universe_assets(db_session),
+        UniverseKey.SP500,
+        service.get_universe_assets(db_session, UniverseKey.SP500),
     )
     assert evaluation is not None
 
     assert (
         service.evaluation_outdated(
-            evaluation, service.get_universe_assets(db_session)
+            evaluation, service.get_universe_assets(db_session, UniverseKey.SP500)
         )
         is False
     )
@@ -223,7 +231,7 @@ def test_outdated_false_when_unchanged_true_after_change(
     _seed(db_session, [_asset("BBB")])
     assert (
         service.evaluation_outdated(
-            evaluation, service.get_universe_assets(db_session)
+            evaluation, service.get_universe_assets(db_session, UniverseKey.SP500)
         )
         is True
     )
@@ -235,7 +243,7 @@ def test_generate_empty_universe_returns_none_without_calling_agent(
     agent = FakeUniverseEvaluationAgent()
 
     result = service.generate_evaluation(
-        db_session, agent, service.get_universe_assets(db_session)
+        db_session, agent, UniverseKey.SP500, service.get_universe_assets(db_session, UniverseKey.SP500)
     )
 
     assert result is None
@@ -248,7 +256,8 @@ def test_read_schema_maps_from_orm_row_with_outdated(db_session: Session) -> Non
     evaluation = service.generate_evaluation(
         db_session,
         FakeUniverseEvaluationAgent(),
-        service.get_universe_assets(db_session),
+        UniverseKey.SP500,
+        service.get_universe_assets(db_session, UniverseKey.SP500),
     )
     assert evaluation is not None
     # ``outdated`` is a transient attribute the router attaches before validation.
@@ -269,7 +278,8 @@ def test_agent_failure_leaves_existing_row_intact(db_session: Session) -> None:
     service.generate_evaluation(
         db_session,
         FakeUniverseEvaluationAgent(),
-        service.get_universe_assets(db_session),
+        UniverseKey.SP500,
+        service.get_universe_assets(db_session, UniverseKey.SP500),
     )
     _seed(db_session, [_asset("BBB")])  # make it outdated
 
@@ -278,11 +288,11 @@ def test_agent_failure_leaves_existing_row_intact(db_session: Session) -> None:
     )
     with pytest.raises(AssetEvaluationUnavailableError):
         service.generate_evaluation(
-            db_session, failing, service.get_universe_assets(db_session)
+            db_session, failing, UniverseKey.SP500, service.get_universe_assets(db_session, UniverseKey.SP500)
         )
 
     # The prior evaluation survives unchanged.
     assert db_session.query(AssetUniverseEvaluation).count() == 1
-    assert service.get_evaluation(db_session).narrative == (
+    assert service.get_evaluation(db_session, UniverseKey.SP500).narrative == (
         "A reasonably diversified universe."
     )

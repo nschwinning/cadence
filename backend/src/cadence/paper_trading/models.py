@@ -33,6 +33,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    String,
     Text,
     UniqueConstraint,
     func,
@@ -41,6 +42,7 @@ from sqlalchemy import Enum as SQLEnum
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from cadence.assets.category import UniverseKey
 from cadence.broker.models import OrderSide, OrderStatus
 from cadence.database import Base
 from cadence.paper_trading.constants import (
@@ -270,14 +272,14 @@ class PaperTradingSession(Base):
     use_news_sentiment: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
-    # Whether this session opts into including the user's watchlist-membership assets
-    # in the candidate universe the AI picks from, chosen at build time and frozen for
-    # the session's lifetime (like the other opt-ins). When true, each rebalance (and
-    # the opening allocation, which runs through the rebalance flow) assembles the
-    # candidate universe from the union of universe- and watchlist-membership assets;
-    # when false, from universe-membership assets only. Non-nullable and defaults to
-    # false (opt-in); backfilled to false for pre-existing sessions by the migration,
-    # so already-built sessions keep their universe-only candidate universe.
+    # The stock universe the portfolio buys from, chosen at build and never changed.
+    universe: Mapped[str] = mapped_column(
+        String,
+        nullable=False,
+        default=UniverseKey.SP500.value,
+        server_default=UniverseKey.SP500.value,
+    )
+    # Whether the portfolio may also buy watchlist stocks, chosen at build and never changed.
     include_watchlist: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )

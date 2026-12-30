@@ -36,6 +36,8 @@ def _run_keys() -> Iterator[None]:
 
 def _summary() -> UniverseSummary:
     return UniverseSummary(
+        name="S&P 500",
+        index="S&P 500",
         total=5,
         eligible_count=4,
         ineligible_count=1,
@@ -90,6 +92,8 @@ def test_prompt_states_cadence_trading_scope() -> None:
 
 def test_prompt_handles_empty_listings() -> None:
     summary = UniverseSummary(
+        name="S&P 500",
+        index="S&P 500",
         total=2,
         eligible_count=2,
         ineligible_count=0,
@@ -132,6 +136,8 @@ def test_prompt_lists_roster_and_forbids_duplicate_suggestions() -> None:
 
 def test_prompt_handles_empty_roster() -> None:
     summary = UniverseSummary(
+        name="S&P 500",
+        index="S&P 500",
         total=0,
         eligible_count=0,
         ineligible_count=0,

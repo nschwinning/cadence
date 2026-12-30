@@ -11,11 +11,12 @@ import type {
   AssetCategory,
   AssetCreate,
   AssetDetail,
-  AssetMembership,
+  AssetList,
   AssetPage,
   AssetSortDirection,
   AssetSortField,
   Sector,
+  UniverseKey,
 } from '../types/api';
 
 /** Page sizes offered to the user; kept in lockstep with the backend contract. */
@@ -62,12 +63,8 @@ export interface AssetsListParams {
   direction: AssetSortDirection;
   categories: AssetCategory[];
   sectors: Sector[];
-  /**
-   * Which membership bucket to list. Omitted (undefined) lists the universe
-   * (the backend default), so the Assets page is unaffected; the Watchlist page
-   * passes `'watchlist'` to list watchlist members.
-   */
-  membership?: AssetMembership;
+  /** The lists whose assets are wanted; crypto counts as part of every universe. */
+  lists: readonly AssetList[];
 }
 
 /** Typed query keys for assets-related queries. */
@@ -91,20 +88,19 @@ export async function listAssets(params: {
   direction: AssetSortDirection;
   categories: AssetCategory[];
   sectors: Sector[];
-  membership?: AssetMembership;
+  lists: readonly AssetList[];
 }): Promise<AssetPage> {
-  const query: Record<string, string | number | string[]> = {
+  const query: Record<string, string | number | readonly string[]> = {
     limit: params.limit,
     offset: params.offset,
     sort: params.sort,
     direction: params.direction,
+    list: params.lists,
   };
   const trimmed = params.search.trim();
   if (trimmed) query.search = trimmed;
   if (params.categories.length > 0) query.category = params.categories;
   if (params.sectors.length > 0) query.sector = params.sectors;
-  // Only send `membership` when explicitly set, so the universe default holds.
-  if (params.membership) query.membership = params.membership;
   const { data } = await apiClient.get<AssetPage>('/api/v1/assets', {
     params: query,
     // Repeat array keys without brackets: `category=stock&sector=technology`.
@@ -126,19 +122,24 @@ export async function getAssetDetail(ticker: string): Promise<AssetDetail> {
 }
 
 /**
- * Add an asset by ticker. Resolves to the created asset on 201; rejects with the
+ * Add an asset to a universe by ticker. Resolves to the created asset on 201; rejects with the
  * axios error (status 409 duplicate / 422 unknown ticker / 503 provider or FX
  * unavailable) so callers can surface a specific message.
  */
-export async function addAsset(ticker: string): Promise<Asset> {
-  const body: AssetCreate = { ticker };
+export async function addAsset(body: AssetCreate): Promise<Asset> {
   const { data } = await apiClient.post<Asset>('/api/v1/assets', body);
   return data;
 }
 
-/** Permanently delete an asset by id. */
-export async function deleteAsset(id: number): Promise<void> {
-  await apiClient.delete(`/api/v1/assets/${id}`);
+/** Remove an asset from one list; the backend deletes it once no list contains it. */
+export async function deleteAsset({
+  id,
+  list,
+}: {
+  readonly id: number;
+  readonly list: AssetList;
+}): Promise<void> {
+  await apiClient.delete(`/api/v1/assets/${id}`, { params: { list } });
 }
 
 /**
@@ -155,7 +156,7 @@ export function useAssets({
   direction,
   categories,
   sectors,
-  membership,
+  lists,
 }: AssetsListParams) {
   return useInfiniteQuery({
     queryKey: assetKeys.list({
@@ -165,7 +166,7 @@ export function useAssets({
       direction,
       categories,
       sectors,
-      membership,
+      lists,
     }),
     queryFn: ({ pageParam }) =>
       listAssets({
@@ -176,7 +177,7 @@ export function useAssets({
         direction,
         categories,
         sectors,
-        membership,
+        lists,
       }),
     initialPageParam: 0,
     getNextPageParam: (lastPage, allPages) => {
@@ -195,10 +196,10 @@ export function useAssetDetail(ticker: string) {
   });
 }
 
-/** Mutation adding an asset by ticker; invalidates the list on success. */
+/** Mutation adding an asset to a universe; invalidates the list on success. */
 export function useAddAsset() {
   const queryClient = useQueryClient();
-  return useMutation<Asset, unknown, string>({
+  return useMutation<Asset, unknown, AssetCreate>({
     mutationFn: addAsset,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: assetKeys.all });
@@ -209,10 +210,10 @@ export function useAddAsset() {
   });
 }
 
-/** Mutation deleting an asset by id; invalidates the list on success. */
+/** Mutation removing an asset from a list; invalidates the list on success. */
 export function useDeleteAsset() {
   const queryClient = useQueryClient();
-  return useMutation<void, unknown, number>({
+  return useMutation({
     mutationFn: deleteAsset,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: assetKeys.all });
@@ -222,15 +223,18 @@ export function useDeleteAsset() {
   });
 }
 
-/** Keep a universe stock in the universe, or let the monthly update remove it (admin only). */
+/** Keep a stock in a universe, or let the monthly update remove it (admin only). */
 export async function setAssetPinned({
   id,
+  universe,
   isPinned,
 }: {
   readonly id: number;
+  readonly universe: UniverseKey;
   readonly isPinned: boolean;
 }): Promise<Asset> {
   const { data } = await apiClient.put<Asset>(`/api/v1/assets/${id}/pin`, {
+    universe,
     is_pinned: isPinned,
   });
   return data;
@@ -243,7 +247,7 @@ export function useSetAssetPinned() {
     mutationFn: setAssetPinned,
     onSuccess: (asset) => {
       queryClient.setQueryData<AssetDetail>(assetKeys.detail(asset.ticker), (detail) =>
-        detail === undefined ? undefined : { ...detail, is_pinned: asset.is_pinned },
+        detail === undefined ? undefined : { ...detail, lists: asset.lists },
       );
       void queryClient.invalidateQueries({ queryKey: assetKeys.all });
     },

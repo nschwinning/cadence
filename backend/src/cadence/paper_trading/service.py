@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from cadence.accounts.lookups import session_owner_id
 from cadence.ai_portfolio.constants import RULE_VARIANTS
-from cadence.assets.category import AssetCategory, AssetScope, scope_categories
+from cadence.assets.category import AssetCategory, AssetScope, UniverseKey, scope_categories
 from cadence.assets.models import Asset
 from cadence.assets.service import normalize_ticker
 from cadence.broker.base import Broker
@@ -115,6 +115,7 @@ def create_session(
     use_price_ml: bool = False,
     use_news_sentiment: bool = False,
     include_watchlist: bool = False,
+    universe: UniverseKey = UniverseKey.SP500,
     churn_control_enabled: bool = False,
     churn_min_trade_usd: float = 100.0,
     churn_drift_band_pct: float = 0.02,
@@ -155,8 +156,8 @@ def create_session(
     rebalance attaches a per-ticker recency-weighted news-tone block to the agent's
     candidates and holdings.
     ``include_watchlist`` freezes the watchlist-inclusion opt-in at build time (default
-    off); when enabled, each rebalance assembles its candidate universe from the union
-    of universe- and watchlist-membership assets instead of universe-membership only.
+    off); when enabled, each rebalance also picks from the watchlist. ``universe`` freezes
+    the universe whose stocks the portfolio picks from.
 
     Raises:
         DuplicateSessionError: if a session already exists for the same
@@ -186,6 +187,7 @@ def create_session(
         use_price_ml=use_price_ml,
         use_news_sentiment=use_news_sentiment,
         include_watchlist=include_watchlist,
+        universe=universe.value,
         churn_control_enabled=churn_control_enabled,
         churn_min_trade_usd=churn_min_trade_usd,
         churn_drift_band_pct=churn_drift_band_pct,

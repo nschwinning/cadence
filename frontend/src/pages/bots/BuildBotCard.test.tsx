@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { BuildBotCard } from './BuildBotCard';
 import { apiClient } from '../../api/client';
+import { listEntry } from '../../lib/universeFixtures';
 import type { BotPreset } from '../../types/api';
 
 vi.mock('../../api/client', () => ({
@@ -590,14 +591,13 @@ function routeCatalogs({ presetsFail = false }: { presetsFail?: boolean } = {}) 
             {
               id: 1,
               ticker: 'AAPL',
-              removal_requested_at: null,
               name: 'Apple',
               alpaca_symbol: 'AAPL',
               category: 'stock',
               sector: 'technology',
               exchange: 'NASDAQ',
               currency: 'USD',
-              membership: 'universe',
+              lists: [listEntry('sp500')],
               market_cap_usd: null,
               avg_daily_turnover_usd: null,
               history_years: null,
@@ -725,7 +725,7 @@ describe('BuildBotCard', () => {
         expect.objectContaining({
           strategy_key: 'ma_crossover',
           tickers: ['AAPL'],
-          whole_universe: false,
+          whole_universe: undefined,
           initial_capital: 10000,
           benchmark: 'SP500',
           sizing_method: 'atr_risk',
@@ -746,14 +746,14 @@ describe('BuildBotCard', () => {
 
     renderCard(<BuildBotCard />);
 
-    await screen.findByText('Trade the whole eligible universe');
-    await user.click(screen.getByLabelText('Trade the whole eligible universe'));
+    await user.click(await screen.findByLabelText('Trade all eligible stocks of one universe'));
+    await user.selectOptions(screen.getByLabelText('Universe'), 'sp_midcap_400');
     await user.click(screen.getByRole('button', { name: 'Create bot' }));
 
     await waitFor(() => {
       expect(mockedPost).toHaveBeenCalledWith(
         '/api/v1/bots/sessions',
-        expect.objectContaining({ whole_universe: true, tickers: null }),
+        expect.objectContaining({ whole_universe: 'sp_midcap_400', tickers: null }),
       );
     });
   });

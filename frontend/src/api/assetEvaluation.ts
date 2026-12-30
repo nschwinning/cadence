@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from './client';
-import type { AssetUniverseEvaluationResponse } from '../types/api';
+import type { AssetUniverseEvaluationResponse, UniverseKey } from '../types/api';
 
-/** Typed query key for the universe-evaluation query. */
+/** Typed query key for the evaluation of a universe. */
 export const assetEvaluationKeys = {
-  evaluation: ['assets', 'universe-evaluation'] as const,
+  evaluation: (universe: UniverseKey) => ['assets', 'universe-evaluation', universe] as const,
 };
 
 /**
@@ -15,9 +15,12 @@ export const assetEvaluationKeys = {
  * the axios error (502 when the provider is unavailable) so callers can surface a
  * specific message.
  */
-export async function getEvaluation(): Promise<AssetUniverseEvaluationResponse> {
+export async function getEvaluation(
+  universe: UniverseKey,
+): Promise<AssetUniverseEvaluationResponse> {
   const { data } = await apiClient.get<AssetUniverseEvaluationResponse>(
     '/api/v1/assets/universe-evaluation',
+    { params: { universe } },
   );
   return data;
 }
@@ -27,9 +30,13 @@ export async function getEvaluation(): Promise<AssetUniverseEvaluationResponse> 
  * evaluation (or a `null` envelope for an empty universe); rejects with the axios
  * error (502 when the provider is unavailable).
  */
-export async function refreshEvaluation(): Promise<AssetUniverseEvaluationResponse> {
+export async function refreshEvaluation(
+  universe: UniverseKey,
+): Promise<AssetUniverseEvaluationResponse> {
   const { data } = await apiClient.post<AssetUniverseEvaluationResponse>(
     '/api/v1/assets/universe-evaluation/refresh',
+    undefined,
+    { params: { universe } },
   );
   return data;
 }
@@ -39,10 +46,17 @@ export async function refreshEvaluation(): Promise<AssetUniverseEvaluationRespon
  * lazy-generates when empty, the first load against a fresh universe reports
  * `isLoading` while the AI provider runs.
  */
-export function useAssetUniverseEvaluation() {
+export function useAssetUniverseEvaluation({
+  universe,
+  isEnabled,
+}: {
+  readonly universe: UniverseKey;
+  readonly isEnabled: boolean;
+}) {
   return useQuery<AssetUniverseEvaluationResponse>({
-    queryKey: assetEvaluationKeys.evaluation,
-    queryFn: getEvaluation,
+    queryKey: assetEvaluationKeys.evaluation(universe),
+    queryFn: () => getEvaluation(universe),
+    enabled: isEnabled,
   });
 }
 
@@ -50,12 +64,12 @@ export function useAssetUniverseEvaluation() {
  * Mutation regenerating the universe evaluation; seeds the query cache with the
  * fresh result on success so the panel updates without a refetch.
  */
-export function useRefreshAssetUniverseEvaluation() {
+export function useRefreshAssetUniverseEvaluation(universe: UniverseKey) {
   const queryClient = useQueryClient();
   return useMutation<AssetUniverseEvaluationResponse, unknown, void>({
-    mutationFn: refreshEvaluation,
+    mutationFn: () => refreshEvaluation(universe),
     onSuccess: (data) => {
-      queryClient.setQueryData(assetEvaluationKeys.evaluation, data);
+      queryClient.setQueryData(assetEvaluationKeys.evaluation(universe), data);
     },
   });
 }

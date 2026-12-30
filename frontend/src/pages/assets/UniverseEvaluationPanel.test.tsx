@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { UniverseEvaluationPanel } from './UniverseEvaluationPanel';
 import { apiClient } from '../../api/client';
+import { EMPTY_MIDCAP, SP500, UNIVERSES_URL } from '../../lib/universeFixtures';
 import type { AssetUniverseEvaluation } from '../../types/api';
 
 vi.mock('../../api/client', () => ({
@@ -13,6 +14,13 @@ vi.mock('../../api/client', () => ({
 
 const mockedGet = vi.mocked(apiClient.get);
 const mockedPost = vi.mocked(apiClient.post);
+
+/** Answers the list of universes itself and passes the evaluation request to `load`. */
+function routeEvaluation(load: () => Promise<{ data: unknown }>) {
+  mockedGet.mockImplementation((url: string) =>
+    url === UNIVERSES_URL ? Promise.resolve({ data: [SP500, EMPTY_MIDCAP] }) : load(),
+  );
+}
 
 function renderWithClient(ui: ReactNode) {
   const queryClient = new QueryClient({
@@ -38,9 +46,9 @@ describe('UniverseEvaluationPanel', () => {
   });
 
   it('renders the narrative, findings, and generated time', async () => {
-    mockedGet.mockResolvedValue({ data: { evaluation: EVALUATION } });
+    routeEvaluation(() => Promise.resolve({ data: { evaluation: EVALUATION } }));
 
-    renderWithClient(<UniverseEvaluationPanel />);
+    renderWithClient(<UniverseEvaluationPanel universe="sp500" />);
 
     expect(
       await screen.findByText('The universe is broadly diversified.'),
@@ -55,19 +63,19 @@ describe('UniverseEvaluationPanel', () => {
   });
 
   it('shows the outdated badge only when the evaluation is outdated', async () => {
-    mockedGet.mockResolvedValue({
-      data: { evaluation: { ...EVALUATION, outdated: true } },
-    });
+    routeEvaluation(() =>
+      Promise.resolve({ data: { evaluation: { ...EVALUATION, outdated: true } } }),
+    );
 
-    renderWithClient(<UniverseEvaluationPanel />);
+    renderWithClient(<UniverseEvaluationPanel universe="sp500" />);
 
     expect(await screen.findByText(/Outdated/)).toBeInTheDocument();
   });
 
   it('does not show the outdated badge when current', async () => {
-    mockedGet.mockResolvedValue({ data: { evaluation: EVALUATION } });
+    routeEvaluation(() => Promise.resolve({ data: { evaluation: EVALUATION } }));
 
-    renderWithClient(<UniverseEvaluationPanel />);
+    renderWithClient(<UniverseEvaluationPanel universe="sp500" />);
 
     await screen.findByText('Technology dominates.');
     expect(screen.queryByText(/Outdated/)).not.toBeInTheDocument();
@@ -75,13 +83,12 @@ describe('UniverseEvaluationPanel', () => {
 
   it('shows a generating state on first load', async () => {
     let resolve: ((value: { data: unknown }) => void) | undefined;
-    mockedGet.mockReturnValue(
-      new Promise((r) => {
-        resolve = r;
-      }),
-    );
+    const pending = new Promise<{ data: unknown }>((r) => {
+      resolve = r;
+    });
+    routeEvaluation(() => pending);
 
-    renderWithClient(<UniverseEvaluationPanel />);
+    renderWithClient(<UniverseEvaluationPanel universe="sp500" />);
 
     expect(
       await screen.findByText(/Generating the universe evaluation/),
@@ -93,7 +100,7 @@ describe('UniverseEvaluationPanel', () => {
 
   it('refresh button triggers regeneration and shows a loading state', async () => {
     const user = userEvent.setup();
-    mockedGet.mockResolvedValue({ data: { evaluation: EVALUATION } });
+    routeEvaluation(() => Promise.resolve({ data: { evaluation: EVALUATION } }));
     let resolvePost: ((value: { data: unknown }) => void) | undefined;
     mockedPost.mockReturnValue(
       new Promise((r) => {
@@ -101,13 +108,15 @@ describe('UniverseEvaluationPanel', () => {
       }),
     );
 
-    renderWithClient(<UniverseEvaluationPanel />);
+    renderWithClient(<UniverseEvaluationPanel universe="sp500" />);
     await screen.findByText('Technology dominates.');
 
     await user.click(screen.getByRole('button', { name: /Refresh/ }));
 
     expect(mockedPost).toHaveBeenCalledWith(
       '/api/v1/assets/universe-evaluation/refresh',
+      undefined,
+      { params: { universe: 'sp500' } },
     );
     expect(await screen.findByText(/Refreshing/)).toBeInTheDocument();
 
@@ -122,19 +131,33 @@ describe('UniverseEvaluationPanel', () => {
   });
 
   it('shows a message when the universe is empty', async () => {
-    mockedGet.mockResolvedValue({ data: { evaluation: null } });
+    routeEvaluation(() => Promise.resolve({ data: { evaluation: null } }));
 
-    renderWithClient(<UniverseEvaluationPanel />);
+    renderWithClient(<UniverseEvaluationPanel universe="sp500" />);
 
     expect(
       await screen.findByText(/Add assets to the universe/),
     ).toBeInTheDocument();
   });
 
-  it('shows an error state when generation fails', async () => {
-    mockedGet.mockRejectedValue(new Error('boom'));
+  it('requests no evaluation of a universe without stocks', async () => {
+    routeEvaluation(() => Promise.resolve({ data: { evaluation: EVALUATION } }));
 
-    renderWithClient(<UniverseEvaluationPanel />);
+    renderWithClient(<UniverseEvaluationPanel universe="sp_midcap_400" />);
+
+    expect(
+      await screen.findByText(
+        'The S&P MidCap 400 universe has no stocks yet, so there is nothing to evaluate.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Refresh/ })).toBeDisabled();
+    expect(mockedGet.mock.calls.map(([url]) => url)).toEqual([UNIVERSES_URL]);
+  });
+
+  it('shows an error state when generation fails', async () => {
+    routeEvaluation(() => Promise.reject(new Error('boom')));
+
+    renderWithClient(<UniverseEvaluationPanel universe="sp500" />);
 
     expect(
       await screen.findByText(/Could not generate the universe evaluation/),
@@ -143,9 +166,9 @@ describe('UniverseEvaluationPanel', () => {
 
   it('is expanded by default and collapses/expands via the toggle', async () => {
     const user = userEvent.setup();
-    mockedGet.mockResolvedValue({ data: { evaluation: EVALUATION } });
+    routeEvaluation(() => Promise.resolve({ data: { evaluation: EVALUATION } }));
 
-    renderWithClient(<UniverseEvaluationPanel />);
+    renderWithClient(<UniverseEvaluationPanel universe="sp500" />);
 
     // Body visible by default, toggle reports expanded.
     await screen.findByText('Technology dominates.');

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from itertools import combinations
@@ -30,7 +30,8 @@ from cadence.ai_portfolio import service as ai_portfolio_service
 from cadence.ai_portfolio.constants import RULE_VARIANTS, EventStatus, EventType
 from cadence.ai_portfolio.models import AIPortfolioEvent
 from cadence.assets import service as assets_service
-from cadence.assets.category import AssetCategory, AssetMembership
+from cadence.assets.category import UNIVERSE_LISTS, AssetCategory, AssetList, UniverseKey
+from cadence.assets.lists import in_lists
 from cadence.assets.models import Asset
 from cadence.assets.sector import Sector
 from cadence.broker.base import Broker
@@ -63,6 +64,7 @@ from cadence.recommendations.composition import (
     CompositionEntry,
     UniverseComposition,
 )
+from cadence.universe.constants import UNIVERSES
 
 # US/Eastern — the timezone of the fixed rebalance cron slots used to
 # approximate the automation panel's next scheduled run.
@@ -123,18 +125,14 @@ class DashboardMetrics:
     paper_trading: PaperTradingMetrics
 
 
-_IN_UNIVERSE = Asset.membership == AssetMembership.UNIVERSE.value
-
-
 def _breakdown(
     session: Session,
     column: InstrumentedAttribute[str | None],
+    lists: Collection[AssetList],
     *,
     null_key: str | None = None,
 ) -> list[BreakdownEntry]:
-    """Count universe assets grouped by ``column``, by descending count then key.
-
-    Watchlist assets are not part of the universe and are left out.
+    """Count the assets of ``lists`` grouped by ``column``, by descending count then key.
 
     When ``null_key`` is given, NULL values are coalesced to that sentinel key so
     an absent value becomes an explicit bucket instead of being omitted; when it
@@ -149,7 +147,7 @@ def _breakdown(
     count_expr = func.count(Asset.id)
     stmt = (
         select(key_expr, count_expr)
-        .where(_IN_UNIVERSE)
+        .where(in_lists(lists))
         .group_by(key_expr)
         .order_by(count_expr.desc(), key_expr.asc())
     )
@@ -160,20 +158,19 @@ def _breakdown(
     ]
 
 
-def get_universe_composition(session: Session) -> UniverseComposition:
-    """Summarize how the current universe is distributed by sector and country.
+def get_universe_composition(session: Session, universe: UniverseKey) -> UniverseComposition:
+    """Summarize how a universe is currently distributed by sector and country.
 
     The sector list covers *every* :class:`Sector` — those with no assets appear
     with a zero count so absent sectors are visible to the recommender — plus the
     ``"no sector"`` bucket when any asset lacks one. Countries are present-only
     (with the ``"unknown"`` bucket for assets missing one), since they are not
     drawn from a fixed set. Both are ordered by descending count, then key.
-    Shared by the recommender and the dashboard so the universe is bucketed in
-    exactly one place.
     """
-    total = assets_service.count_assets(session)
+    lists = [AssetList(universe.value)]
+    total = assets_service.count_assets(session, lists=lists)
 
-    present_sectors = _breakdown(session, Asset.sector, null_key=NO_SECTOR_KEY)
+    present_sectors = _breakdown(session, Asset.sector, lists, null_key=NO_SECTOR_KEY)
     present_keys = {entry.key for entry in present_sectors}
     sector_entries = [
         CompositionEntry(key=entry.key, count=entry.count) for entry in present_sectors
@@ -188,7 +185,7 @@ def get_universe_composition(session: Session) -> UniverseComposition:
 
     country_entries = tuple(
         CompositionEntry(key=entry.key, count=entry.count)
-        for entry in _breakdown(session, Asset.country, null_key=UNKNOWN_COUNTRY_KEY)
+        for entry in _breakdown(session, Asset.country, lists, null_key=UNKNOWN_COUNTRY_KEY)
     )
 
     return UniverseComposition(
@@ -198,29 +195,26 @@ def get_universe_composition(session: Session) -> UniverseComposition:
     )
 
 
-def _asset_universe_metrics(session: Session) -> AssetUniverseMetrics:
-    """Compute universe size, eligibility split, and category/sector breakdowns."""
-    total = assets_service.count_assets(session)
-    eligible = session.execute(
-        select(func.count(Asset.id)).where(_IN_UNIVERSE, Asset.is_eligible.is_(True))
-    ).scalar_one()
-
-    # Reuse the shared composition for sectors (one source of truth), dropping
-    # the zero-filled absent sectors the recommender needs but the overview does
-    # not. Categories have no shared aggregate, so group them directly.
-    composition = get_universe_composition(session)
-    by_sector = [
-        BreakdownEntry(key=entry.key, count=entry.count)
-        for entry in composition.sectors
-        if entry.count > 0
-    ]
+def _asset_universe_metrics(
+    session: Session, universe: UniverseKey | None
+) -> AssetUniverseMetrics:
+    """Size, eligibility split and breakdowns of a universe, or of all, each asset once."""
+    lists = UNIVERSE_LISTS if universe is None else [AssetList(universe.value)]
+    total = assets_service.count_assets(session, lists=lists)
+    eligible = _count_eligible(session, lists)
     return AssetUniverseMetrics(
         total=total,
         eligible=eligible,
         ineligible=total - eligible,
-        by_category=_breakdown(session, Asset.category),
-        by_sector=by_sector,
+        by_category=_breakdown(session, Asset.category, lists),
+        by_sector=_breakdown(session, Asset.sector, lists, null_key=NO_SECTOR_KEY),
     )
+
+
+def _count_eligible(session: Session, lists: Collection[AssetList]) -> int:
+    return session.execute(
+        select(func.count(Asset.id)).where(in_lists(lists), Asset.is_eligible.is_(True))
+    ).scalar_one()
 
 
 def _paper_trading_metrics(
@@ -252,14 +246,19 @@ def _paper_trading_metrics(
 
 
 def get_dashboard_metrics(
-    session: Session, *, owner_ids: set[uuid.UUID] | None = None
+    session: Session,
+    *,
+    owner_ids: set[uuid.UUID] | None = None,
+    universe: UniverseKey | None = None,
 ) -> DashboardMetrics:
     """Compute the full dashboard overview over the current data.
+
+    ``universe`` limits the asset figures to one universe.
 
     Succeeds on an empty database, returning zero counts and empty breakdowns.
     """
     return DashboardMetrics(
-        assets=_asset_universe_metrics(session),
+        assets=_asset_universe_metrics(session, universe),
         portfolio_count=portfolios_service.count_portfolios(session, owner_ids=owner_ids),
         paper_trading=_paper_trading_metrics(session, owner_ids=owner_ids),
     )
@@ -409,8 +408,10 @@ class ActivityEntry:
 
 @dataclass(frozen=True)
 class UniverseBalance:
-    """Current composition of the asset universe (range-independent)."""
+    """Current composition of one universe (range-independent)."""
 
+    universe: UniverseKey
+    name: str
     total: int
     eligible: int
     ineligible: int
@@ -511,7 +512,7 @@ class DashboardOverview:
     sessions: list[SessionPerformance]
     automation: AutomationSummary
     recent_activity: list[ActivityEntry]
-    universe_balance: UniverseBalance
+    universe_balances: list[UniverseBalance]
     universe_performers: UniversePerformers
     benchmark_series: list[BenchmarkOverlaySeries]
     market_open: bool
@@ -903,17 +904,31 @@ def _recent_activity(
     ]
 
 
-def _universe_balance(session: Session) -> UniverseBalance:
-    """Current universe composition (eligibility split, sector/category shares)."""
-    total = assets_service.count_assets(session)
-    eligible = session.execute(
-        select(func.count(Asset.id)).where(_IN_UNIVERSE, Asset.is_eligible.is_(True))
-    ).scalar_one()
-    sectors = _breakdown(session, Asset.sector, null_key=NO_SECTOR_KEY)
-    categories = _breakdown(session, Asset.category)
+def _universe_balances(session: Session) -> list[UniverseBalance]:
+    """The balance of each universe that has a stock."""
+    return [
+        _universe_balance(session, universe)
+        for universe in UNIVERSES
+        if assets_service.count_assets(
+            session,
+            lists=[AssetList(universe.value)],
+            categories=[AssetCategory.STOCK.value],
+        )
+    ]
+
+
+def _universe_balance(session: Session, universe: UniverseKey) -> UniverseBalance:
+    """Current composition of a universe (eligibility split, sector/category shares)."""
+    lists = [AssetList(universe.value)]
+    total = assets_service.count_assets(session, lists=lists)
+    eligible = _count_eligible(session, lists)
+    sectors = _breakdown(session, Asset.sector, lists, null_key=NO_SECTOR_KEY)
+    categories = _breakdown(session, Asset.category, lists)
     top_sector = sectors[0] if sectors else None
     top_category = categories[0] if categories else None
     return UniverseBalance(
+        universe=universe,
+        name=UNIVERSES[universe].name,
         total=total,
         eligible=eligible,
         ineligible=total - eligible,
@@ -932,7 +947,7 @@ def _universe_performers(
 ) -> UniversePerformers:
     """Rank tracked assets by market return over the range (best/worst)."""
     entries: list[PerformerEntry] = []
-    for asset in assets_service.list_assets(session):
+    for asset in assets_service.list_assets(session, lists=UNIVERSE_LISTS):
         return_pct = price_history_service.asset_return(
             session, asset_id=asset.id, range_=range_, today=today
         )
@@ -1363,7 +1378,7 @@ def get_dashboard_overview(
         recent_activity=_recent_activity(
             session, start_dt=start_dt, label_map=label_map, owner_ids=owner_ids
         ),
-        universe_balance=_universe_balance(session),
+        universe_balances=_universe_balances(session),
         universe_performers=_universe_performers(
             session, range_=range_, today=today
         ),

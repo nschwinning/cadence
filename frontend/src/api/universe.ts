@@ -2,39 +2,65 @@ import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/reac
 import { apiClient } from './client';
 import { assetKeys } from './assets';
 import type {
+  Universe,
+  UniverseKey,
   UniversePreview,
   UniverseState,
   UniverseUpdate,
   UniverseUpdateListResponse,
 } from '../types/api';
 
-/** Below `assetKeys.all`, so that adding, deleting or pinning an asset refreshes both. */
+/** Below `assetKeys.all`, so that adding, deleting or pinning an asset refreshes them. */
+const UNIVERSES_KEY = [...assetKeys.all, 'universes'] as const;
 const UNIVERSE_STATE_KEY = [...assetKeys.all, 'universe-update'] as const;
 const UNIVERSE_PREVIEW_KEY = [...assetKeys.all, 'universe-preview'] as const;
 
 const UNIVERSE_UPDATES_KEY = ['universe-updates'] as const;
 
-/** Fetch the baseline index, the target, the current number of stocks and the last update. */
-export async function getUniverseState(): Promise<UniverseState> {
-  const { data } = await apiClient.get<UniverseState>('/api/v1/universe/update');
+/** Fetch every universe with its index, limits and numbers of stocks, the S&P 500 first. */
+export async function listUniverses(): Promise<readonly Universe[]> {
+  const { data } = await apiClient.get<readonly Universe[]>('/api/v1/universes');
+  return data;
+}
+
+/** Fetch a universe's index, target, current number of stocks and last update. */
+export async function getUniverseState(universe: UniverseKey): Promise<UniverseState> {
+  const { data } = await apiClient.get<UniverseState>('/api/v1/universe/update', {
+    params: { universe },
+  });
   return data;
 }
 
 /** Fetch what an update with `target` stocks would change now (admin only). */
-export async function previewUniverseUpdate(target: number): Promise<UniversePreview> {
+export async function previewUniverseUpdate({
+  universe,
+  target,
+}: {
+  readonly universe: UniverseKey;
+  readonly target: number;
+}): Promise<UniversePreview> {
   const { data } = await apiClient.get<UniversePreview>('/api/v1/universe/update/preview', {
-    params: { target },
+    params: { universe, target },
   });
   return data;
 }
 
 /** Set the target number of stocks; `null` turns updates off (admin only). */
-export async function setUniverseTarget(stocks: number | null): Promise<UniverseState> {
-  const { data } = await apiClient.put<UniverseState>('/api/v1/universe/target', { stocks });
+export async function setUniverseTarget({
+  universe,
+  stocks,
+}: {
+  readonly universe: UniverseKey;
+  readonly stocks: number | null;
+}): Promise<UniverseState> {
+  const { data } = await apiClient.put<UniverseState>('/api/v1/universe/target', {
+    universe,
+    stocks,
+  });
   return data;
 }
 
-/** Fetch the newest `limit` updates. */
+/** Fetch the newest `limit` updates of all universes. */
 export async function listUniverseUpdates(limit: number): Promise<UniverseUpdateListResponse> {
   const { data } = await apiClient.get<UniverseUpdateListResponse>('/api/v1/universe/updates', {
     params: { limit },
@@ -50,18 +76,31 @@ export async function getUniverseUpdate(updateId: string): Promise<UniverseUpdat
   return data;
 }
 
-export function useUniverseState() {
-  return useQuery<UniverseState>({ queryKey: UNIVERSE_STATE_KEY, queryFn: getUniverseState });
+export function useUniverses() {
+  return useQuery<readonly Universe[]>({ queryKey: UNIVERSES_KEY, queryFn: listUniverses });
+}
+
+export function useUniverseState(universe: UniverseKey) {
+  return useQuery<UniverseState>({
+    queryKey: [...UNIVERSE_STATE_KEY, universe],
+    queryFn: () => getUniverseState(universe),
+  });
 }
 
 /**
  * The preview for `target`, loaded once it is set. Every preview loads both index lists, so
  * it is not repeated when the window gets the focus, and never reused after it was closed.
  */
-export function useUniversePreview(target: number | null) {
+export function useUniversePreview({
+  universe,
+  target,
+}: {
+  readonly universe: UniverseKey;
+  readonly target: number | null;
+}) {
   return useQuery<UniversePreview>({
-    queryKey: [...UNIVERSE_PREVIEW_KEY, target],
-    queryFn: target === null ? skipToken : () => previewUniverseUpdate(target),
+    queryKey: [...UNIVERSE_PREVIEW_KEY, universe, target],
+    queryFn: target === null ? skipToken : () => previewUniverseUpdate({ universe, target }),
     refetchOnWindowFocus: false,
     gcTime: 0,
   });
@@ -69,9 +108,12 @@ export function useUniversePreview(target: number | null) {
 
 export function useSetUniverseTarget() {
   const queryClient = useQueryClient();
-  return useMutation<UniverseState, unknown, number | null>({
+  return useMutation({
     mutationFn: setUniverseTarget,
-    onSuccess: (state) => queryClient.setQueryData(UNIVERSE_STATE_KEY, state),
+    onSuccess: (state) => {
+      queryClient.setQueryData([...UNIVERSE_STATE_KEY, state.universe], state);
+      void queryClient.invalidateQueries({ queryKey: UNIVERSES_KEY });
+    },
   });
 }
 

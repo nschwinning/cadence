@@ -7,7 +7,13 @@ import { MemoryRouter } from 'react-router-dom';
 import { MonthlyUpdateCard } from './MonthlyUpdateCard';
 import { apiClient } from '../../api/client';
 import type { Role } from '../../auth/roles';
-import type { UniversePreview, UniverseState, UniverseUpdate } from '../../types/api';
+import { MIDCAP, SP500, UNIVERSES_URL } from '../../lib/universeFixtures';
+import type {
+  UniverseKey,
+  UniversePreview,
+  UniverseState,
+  UniverseUpdate,
+} from '../../types/api';
 
 const signedIn = vi.hoisted(() => ({ isAdmin: true }));
 
@@ -24,6 +30,7 @@ const mockedPut = vi.mocked(apiClient.put);
 const PREVIEW_URL = '/api/v1/universe/update/preview';
 
 const UPDATE: UniverseUpdate = {
+  universe: 'sp500',
   id: 3,
   started_at: '2026-12-28T15:10:00Z',
   finished_at: '2026-12-28T15:12:00Z',
@@ -36,6 +43,7 @@ const UPDATE: UniverseUpdate = {
 };
 
 const OFF: UniverseState = {
+  universe: 'sp500',
   baseline_index: 'S&P 500',
   target_stocks: null,
   current_stocks: 131,
@@ -65,7 +73,15 @@ const PREVIEW: UniversePreview = {
     },
     { ticker: 'AES', name: 'AES Corp', reason: 'Not in the S&P 500.', asset_id: 8, portfolios: 0 },
   ],
-  moved: [{ ticker: 'HOOD', name: 'Robinhood', reason: 'Joined the S&P 500.' }],
+  moved: [
+    {
+      ticker: 'HOOD',
+      name: 'Robinhood',
+      reason: 'Joined the S&P 500.',
+      asset_id: 9,
+      portfolios: 3,
+    },
+  ],
 };
 
 function routeGet({
@@ -75,19 +91,20 @@ function routeGet({
   readonly state: UniverseState;
   readonly loadPreview?: () => Promise<{ data: UniversePreview }>;
 }) {
-  mockedGet.mockImplementation((url: string) =>
-    url === PREVIEW_URL ? loadPreview() : Promise.resolve({ data: state }),
-  );
+  mockedGet.mockImplementation((url: string) => {
+    if (url === UNIVERSES_URL) return Promise.resolve({ data: [SP500, MIDCAP] });
+    return url === PREVIEW_URL ? loadPreview() : Promise.resolve({ data: state });
+  });
 }
 
-function renderCard() {
+function renderCard(universe: UniverseKey = 'sp500') {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <MonthlyUpdateCard />
+        <MonthlyUpdateCard universe={universe} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -137,6 +154,21 @@ describe('MonthlyUpdateCard', () => {
     expect(screen.queryByRole('button', { name: 'Turn off' })).not.toBeInTheDocument();
   });
 
+  it('explains why the number of stocks can differ from the target', async () => {
+    routeGet({ state: ON });
+    renderCard();
+
+    expect(await screen.findByText(/about 10% above or below the target/)).toBeInTheDocument();
+  });
+
+  it('explains no difference while there is no target', async () => {
+    routeGet({ state: OFF });
+    renderCard();
+
+    await screen.findByText(/The monthly update is off\./);
+    expect(screen.queryByText(/above or below the target/)).not.toBeInTheDocument();
+  });
+
   it('shows other users the state without a way to change it', async () => {
     signedIn.isAdmin = false;
     routeGet({ state: ON });
@@ -174,14 +206,16 @@ describe('MonthlyUpdateCard', () => {
     await openPreview('130');
 
     expect(await screen.findByText(/from 131 to 141 stocks\./)).toBeInTheDocument();
-    expect(mockedGet).toHaveBeenCalledWith(PREVIEW_URL, { params: { target: 130 } });
+    expect(mockedGet).toHaveBeenCalledWith(PREVIEW_URL, {
+      params: { target: 130, universe: 'sp500' },
+    });
     expect(screen.getByRole('row', { name: 'Materials 3 5 5' })).toBeInTheDocument();
     const removed = within(screen.getByRole('list', { name: 'To remove' }));
     expect(removed.getByText('Held by 2 portfolios')).toBeInTheDocument();
     expect(within(screen.getByRole('list', { name: 'To add' })).getByText('LIN')).toBeVisible();
-    expect(
-      within(screen.getByRole('list', { name: 'To move from the watchlist' })).getByText('HOOD'),
-    ).toBeVisible();
+    const moved = within(screen.getByRole('list', { name: 'To move from the watchlist' }));
+    expect(moved.getByText('HOOD')).toBeVisible();
+    expect(moved.getByText('Held by 3 portfolios')).toBeVisible();
   });
 
   it('saves a target only after its preview was shown', async () => {
@@ -195,7 +229,10 @@ describe('MonthlyUpdateCard', () => {
     await screen.findByRole('heading', { name: 'Preview for 130 stocks' });
     await userEvent.click(saveButton());
 
-    expect(mockedPut).toHaveBeenCalledWith('/api/v1/universe/target', { stocks: 130 });
+    expect(mockedPut).toHaveBeenCalledWith('/api/v1/universe/target', {
+      universe: 'sp500',
+      stocks: 130,
+    });
     expect(await screen.findByText(/Target: 130 stocks/)).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: /Preview for/ })).not.toBeInTheDocument();
   });
@@ -226,6 +263,37 @@ describe('MonthlyUpdateCard', () => {
     expect(screen.getByRole('button', { name: 'Preview' })).toBeDisabled();
   });
 
+  it('offers no preview for 350 stocks of the S&P MidCap 400', async () => {
+    routeGet({
+      state: { ...OFF, universe: 'sp_midcap_400', baseline_index: 'S&P MidCap 400' },
+    });
+    renderCard('sp_midcap_400');
+
+    await userEvent.type(await targetField(), '350');
+
+    expect(screen.getByText('Enter a whole number from 55 to 300.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Preview' })).toBeDisabled();
+  });
+
+  it('previews and saves the target of the shown universe', async () => {
+    const midcapOff: UniverseState = { ...OFF, universe: 'sp_midcap_400' };
+    routeGet({ state: midcapOff });
+    mockedPut.mockResolvedValue({ data: { ...midcapOff, target_stocks: 130 } });
+    renderCard('sp_midcap_400');
+    await openPreview('130');
+    await screen.findByRole('heading', { name: 'Preview for 130 stocks' });
+
+    await userEvent.click(saveButton());
+
+    expect(mockedGet).toHaveBeenCalledWith(PREVIEW_URL, {
+      params: { target: 130, universe: 'sp_midcap_400' },
+    });
+    expect(mockedPut).toHaveBeenCalledWith('/api/v1/universe/target', {
+      universe: 'sp_midcap_400',
+      stocks: 130,
+    });
+  });
+
   it('pins a stock with "Keep" and shows the preview without it', async () => {
     let preview = PREVIEW;
     routeGet({ state: OFF, loadPreview: () => Promise.resolve({ data: preview }) });
@@ -240,7 +308,10 @@ describe('MonthlyUpdateCard', () => {
 
     await waitFor(() => expect(screen.queryByText('ASML')).not.toBeInTheDocument());
     expect(screen.getByText('AES')).toBeInTheDocument();
-    expect(mockedPut).toHaveBeenCalledWith('/api/v1/assets/7/pin', { is_pinned: true });
+    expect(mockedPut).toHaveBeenCalledWith('/api/v1/assets/7/pin', {
+      universe: 'sp500',
+      is_pinned: true,
+    });
   });
 
   it('says which index list is unavailable and does not save', async () => {
@@ -274,7 +345,10 @@ describe('MonthlyUpdateCard', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: 'Turn off' }));
 
-    expect(mockedPut).toHaveBeenCalledWith('/api/v1/universe/target', { stocks: null });
+    expect(mockedPut).toHaveBeenCalledWith('/api/v1/universe/target', {
+      universe: 'sp500',
+      stocks: null,
+    });
     expect(await screen.findByText(/The monthly update is off\./)).toBeInTheDocument();
   });
 

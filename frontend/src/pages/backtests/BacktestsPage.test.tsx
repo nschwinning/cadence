@@ -4,9 +4,9 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { MemoryRouter } from 'react-router-dom';
-import { ASSET_PAGE_SIZES } from '../../api/assets';
 import { apiClient } from '../../api/client';
-import type { BacktestListItem } from '../../types/api';
+import { EMPTY_MIDCAP, MIDCAP, SP500, UNIVERSES_URL } from '../../lib/universeFixtures';
+import type { BacktestListItem, Universe } from '../../types/api';
 import { BacktestsPage } from './BacktestsPage';
 import {
   OPTIONS,
@@ -30,7 +30,7 @@ const PRESETS = [
 ];
 
 let runs: BacktestListItem[] = [];
-let universeSize = 100;
+let universes: readonly Universe[] = [SP500, MIDCAP];
 
 function rejection(detail: string): AxiosError {
   const config = { headers: new AxiosHeaders() };
@@ -67,21 +67,16 @@ async function openPortfolioForm() {
 beforeEach(() => {
   vi.clearAllMocks();
   runs = [];
-  universeSize = 100;
-  mockedGet.mockImplementation((url: string, config?: { params?: unknown }) => {
+  universes = [SP500, MIDCAP];
+  mockedGet.mockImplementation((url: string) => {
     if (url.endsWith('/backtests/options')) return Promise.resolve({ data: OPTIONS });
     if (url.endsWith('/bots/presets')) return Promise.resolve({ data: PRESETS });
     if (url.endsWith('/backtests')) {
       return Promise.resolve({ data: { items: runs, total: runs.length } });
     }
     if (url.endsWith('/me')) return Promise.resolve({ data: { user_id: 'user-1' } });
-    const params = config?.params;
-    const limit =
-      typeof params === 'object' && params !== null && 'limit' in params ? params.limit : undefined;
-    if (!ASSET_PAGE_SIZES.some((size) => size === limit)) {
-      return Promise.reject(rejection('limit must be one of (20, 50, 100)'));
-    }
-    return Promise.resolve({ data: { items: [], total: universeSize } });
+    if (url === UNIVERSES_URL) return Promise.resolve({ data: universes });
+    return Promise.reject(rejection(`Unexpected request: ${url}`));
   });
 });
 
@@ -98,12 +93,14 @@ describe('list', () => {
 
   it('marks each run with its type and links to the matching page', async () => {
     const botRun = makeRunSummary();
-    const portfolioRun = makePortfolioSummary();
+    const portfolioRun = makePortfolioSummary({ universe: 'sp_midcap_400' });
     runs = [portfolioRun, botRun];
     renderPage();
 
     const botRow = (await screen.findByRole('cell', { name: 'Bots' })).closest('tr');
-    const portfolioRow = screen.getByRole('cell', { name: 'Portfolio' }).closest('tr');
+    const portfolioRow = screen
+      .getByRole('cell', { name: 'Portfolio · S&P MidCap 400' })
+      .closest('tr');
     if (!botRow || !portfolioRow) throw new Error('A run is missing in the list');
     expect(within(botRow).getByRole('link')).toHaveAttribute('href', `/backtests/${botRun.id}`);
     expect(within(portfolioRow).getByRole('link')).toHaveAttribute(
@@ -194,6 +191,7 @@ describe('start form', () => {
       preset_keys: ['rsi_course'],
       bar_sizes: ['5Min', '1Hour', '1Day'],
       tickers: null,
+      universe: 'sp500',
       start: '2025-12-22',
       end: '2026-12-21',
       initial_capital: 10_000,
@@ -249,8 +247,23 @@ describe('start form', () => {
     expect(screen.getByRole('checkbox', { name: 'Turtle' })).not.toBeChecked();
   });
 
+  it('tests all stocks of the chosen universe', async () => {
+    mockedPost.mockResolvedValue({ data: makeRun() });
+    renderPage();
+    await openForm();
+    await userEvent.click(screen.getByRole('checkbox', { name: 'RSI course' }));
+
+    await userEvent.selectOptions(screen.getByLabelText('Universe'), 'sp_midcap_400');
+    await userEvent.click(screen.getByRole('button', { name: 'Start backtest' }));
+
+    expect(mockedPost).toHaveBeenCalledWith(
+      '/api/v1/backtests',
+      expect.objectContaining({ tickers: null, universe: 'sp_midcap_400' }),
+    );
+  });
+
   it('warns about a run above the work limit', async () => {
-    universeSize = 10_000;
+    universes = [{ ...SP500, eligible_stocks: 10_000 }, MIDCAP];
     renderPage();
     await openForm();
 
@@ -272,9 +285,10 @@ describe('portfolio start form', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Start backtest' }));
 
-    expect(await screen.findByRole('cell', { name: 'Portfolio' })).toBeInTheDocument();
+    expect(await screen.findByRole('cell', { name: 'Portfolio · S&P 500' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(mockedPost).toHaveBeenCalledWith('/api/v1/backtests/portfolio', {
+      universe: 'sp500',
       start: '2017-02-01',
       end: '2026-12-21',
       initial_capital: 10_000,
@@ -299,6 +313,35 @@ describe('portfolio start form', () => {
     ).toBeInTheDocument();
     expect(capital).toHaveValue(25_000);
     expect(screen.getByRole('radio', { name: 'Portfolio backtest' })).toBeChecked();
+  });
+
+  it('starts a run on the chosen universe and names its index fund', async () => {
+    mockedPost.mockResolvedValue({ data: makePortfolioRun() });
+    renderPage();
+    await openPortfolioForm();
+    expect(screen.getByText(/compared with SPY/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('radio', { name: 'S&P MidCap 400' }));
+    expect(screen.getByText(/compared with MDY/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Start backtest' }));
+
+    expect(mockedPost).toHaveBeenCalledWith(
+      '/api/v1/backtests/portfolio',
+      expect.objectContaining({ universe: 'sp_midcap_400' }),
+    );
+  });
+
+  it.each([
+    { midcap: { ...MIDCAP, eligible_stocks: 29 }, reason: /29 eligible stocks\. At least 30/ },
+    { midcap: EMPTY_MIDCAP, reason: /Has no stocks yet/ },
+  ])('disables a universe that is too small and says why: $reason', async (example) => {
+    universes = [SP500, example.midcap];
+    renderPage();
+    await openPortfolioForm();
+
+    const midcap = screen.getByRole('radio', { name: 'S&P MidCap 400' });
+    await waitFor(() => expect(midcap).toBeDisabled());
+    expect(midcap).toHaveAccessibleDescription(example.reason);
   });
 
   it('describes the rules and the four fixed variants', async () => {

@@ -1,8 +1,9 @@
 import { useParams } from 'react-router-dom';
 import { useUniverseUpdate } from '../../api/universe';
+import { UNIVERSE_NAMES } from '../../lib/universes';
 import { UpdateDetail, UpdatePageFrame } from './UpdateDetail';
 
-/** One monthly update of the universe: which stocks it added, removed and moved, and why. */
+/** One monthly update of a universe: which stocks it added, removed and moved, and why. */
 export function UniverseUpdatePage() {
   const { updateId = '' } = useParams<{ updateId: string }>();
   const { data: update, isPending, isError } = useUniverseUpdate(updateId);
@@ -11,7 +12,7 @@ export function UniverseUpdatePage() {
     <UpdatePageFrame name="universe update" isPending={isPending} isError={isError}>
       {update && (
         <UpdateDetail
-          title="Universe update"
+          title={`Universe update: ${UNIVERSE_NAMES[update.universe]}`}
           update={update}
           targetStocks={update.target_stocks}
           groups={[

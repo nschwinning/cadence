@@ -249,6 +249,7 @@ export function makePortfolioSummary(
   return {
     id: '9f8e7d6c-0000-4000-8000-000000000000',
     kind: 'portfolio',
+    universe: 'sp500',
     owner_user_id: 'user-1',
     owner: 'alice',
     status: 'succeeded',

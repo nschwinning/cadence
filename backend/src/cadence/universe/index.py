@@ -1,6 +1,6 @@
-"""The members of the baseline index, read from two independent lists that check each other.
+"""The members of an index, read from two independent lists that check each other.
 
-Wikipedia knows the sector and the company of each stock, the SPY fund's file its weight.
+Wikipedia knows the sector and the company of each stock, the index fund's file its weight.
 """
 
 from __future__ import annotations
@@ -21,22 +21,17 @@ import httpx
 from cadence.broker.symbols import symbol_key
 from cadence.universe.constants import (
     INDEX_SECTORS,
-    MAX_INDEX_STOCKS,
     MAX_LIST_AGE,
     MAX_LIST_DIFFERENCE,
-    MIN_INDEX_STOCKS,
+    Universe,
 )
 
 logger = logging.getLogger(__name__)
 
-MEMBERS_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
-WEIGHTS_URL = (
-    "https://www.ssga.com/library-content/products/fund-data/etfs/us/"
-    "holdings-daily-us-en-spy.xlsx"
-)
 _HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; Cadence)"}
 _TIMEOUT_SECONDS = 30
 _MEMBERS_TABLE_ID = "constituents"
+_SHARE_CLASS = re.compile(r"\s*\((?:Class|Series) \w+\)$")
 _XLSX = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
 
@@ -72,9 +67,9 @@ class IndexLists:
 
 @runtime_checkable
 class IndexSource(Protocol):
-    """Loads both lists of the baseline index."""
+    """Loads both lists of a universe's index."""
 
-    def load(self) -> IndexLists:
+    def load(self, universe: Universe) -> IndexLists:
         """Return both lists, or raise :class:`IndexUnavailableError`."""
         ...
 
@@ -94,19 +89,21 @@ class IndexStock:
 class BaselineIndex:
     """The checked index: its stocks by symbol key, and the keys found in either list."""
 
+    name: str
     stocks: dict[str, IndexStock]
     keys: frozenset[str]
 
 
-def check_lists(lists: IndexLists, *, today: date) -> BaselineIndex:
+def check_lists(lists: IndexLists, universe: Universe, *, today: date) -> BaselineIndex:
     """Combine both lists, or raise :class:`IndexUnavailableError` when they look wrong."""
     members = {symbol_key(member.symbol): member for member in lists.members}
     weights = {symbol_key(symbol): weight for symbol, weight in lists.fund.weights.items()}
-    _check_size("Wikipedia", members)
-    _check_size("SPY fund", weights)
+    fund = _fund_name(universe)
+    _check_size("Wikipedia", members, universe)
+    _check_size(fund, weights, universe)
     if today - lists.fund.as_of > MAX_LIST_AGE:
         raise IndexUnavailableError(
-            f"The SPY fund list is of {lists.fund.as_of:%Y-%m-%d} and therefore too old."
+            f"The {fund} list is of {lists.fund.as_of:%Y-%m-%d} and therefore too old."
         )
     difference = len(members.keys() ^ weights.keys())
     if difference > MAX_LIST_DIFFERENCE:
@@ -115,6 +112,7 @@ def check_lists(lists: IndexLists, *, today: date) -> BaselineIndex:
             f"at most {MAX_LIST_DIFFERENCE} are expected."
         )
     return BaselineIndex(
+        name=universe.index,
         stocks={
             key: IndexStock(
                 symbol=member.symbol,
@@ -129,21 +127,27 @@ def check_lists(lists: IndexLists, *, today: date) -> BaselineIndex:
     )
 
 
-def _check_size(name: str, stocks: Collection[str]) -> None:
-    if not MIN_INDEX_STOCKS <= len(stocks) <= MAX_INDEX_STOCKS:
+def _check_size(name: str, stocks: Collection[str], universe: Universe) -> None:
+    if not universe.min_index_stocks <= len(stocks) <= universe.max_index_stocks:
         raise IndexUnavailableError(
             f"The {name} list has {len(stocks)} stocks; "
-            f"between {MIN_INDEX_STOCKS} and {MAX_INDEX_STOCKS} are expected."
+            f"between {universe.min_index_stocks} and {universe.max_index_stocks} are expected."
         )
+
+
+def _fund_name(universe: Universe) -> str:
+    return f"{universe.fund} fund"
 
 
 class WebIndexSource:
     """Reads both lists from the web."""
 
-    def load(self) -> IndexLists:
+    def load(self, universe: Universe) -> IndexLists:
+        fund = _fund_name(universe)
+        page = _download("Wikipedia", universe.members_url).decode("utf-8", "replace")
         return IndexLists(
-            members=parse_members(_download("Wikipedia", MEMBERS_URL).decode("utf-8", "replace")),
-            fund=parse_fund_weights(_download("SPY fund", WEIGHTS_URL)),
+            members=parse_members(page),
+            fund=parse_fund_weights(_download(fund, universe.weights_url), fund),
         )
 
 
@@ -160,7 +164,11 @@ def _download(name: str, url: str) -> bytes:
 
 
 def parse_members(html: str) -> list[Member]:
-    """Read the stocks from Wikipedia's page."""
+    """Read the stocks from Wikipedia's page.
+
+    Without a column for the company number, the name without its share class identifies
+    the company.
+    """
     parser = _TableParser(_MEMBERS_TABLE_ID)
     parser.feed(html)
     parser.close()
@@ -168,8 +176,23 @@ def parse_members(html: str) -> list[Member]:
         raise _unexpected_format("Wikipedia")
     header, *rows = parser.rows
     try:
-        columns = [header.index(name) for name in ("Symbol", "Security", "GICS Sector", "CIK")]
-        members = [Member(*(row[column] for column in columns)) for row in rows]
+        symbol_column, name_column, sector_column = (
+            header.index(name) for name in ("Symbol", "Security", "GICS Sector")
+        )
+        company_column = header.index("CIK") if "CIK" in header else None
+        members = [
+            Member(
+                symbol=row[symbol_column],
+                name=row[name_column],
+                sector=row[sector_column],
+                company_id=(
+                    _SHARE_CLASS.sub("", row[name_column])
+                    if company_column is None
+                    else row[company_column]
+                ),
+            )
+            for row in rows
+        ]
     except (ValueError, IndexError) as exc:
         raise _unexpected_format("Wikipedia") from exc
     if any(member.sector not in INDEX_SECTORS or not member.symbol for member in members):
@@ -220,8 +243,8 @@ class _TableParser(HTMLParser):
         self.rows = [[" ".join(cell.split()) for cell in row] for row in self.rows if row]
 
 
-def parse_fund_weights(content: bytes) -> FundWeights:
-    """Read the stocks and their weights from the SPY fund's Excel file."""
+def parse_fund_weights(content: bytes, name: str) -> FundWeights:
+    """Read the stocks and their weights from the Excel file of the fund called ``name``."""
     try:
         rows = list(_sheet_rows(content))
         as_of = next(
@@ -241,8 +264,8 @@ def parse_fund_weights(content: bytes) -> FundWeights:
         zipfile.BadZipFile,
         ElementTree.ParseError,
     ) as exc:
-        raise _unexpected_format("SPY fund") from exc
-    columns = {name: column for column, name in rows[header_index].items()}
+        raise _unexpected_format(name) from exc
+    columns = {title: column for column, title in rows[header_index].items()}
     weights: dict[str, float] = {}
     for row in rows[header_index + 1 :]:
         ticker = row.get(columns["Ticker"], "")

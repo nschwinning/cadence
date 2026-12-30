@@ -15,7 +15,7 @@ from statistics import fmean, stdev
 
 from cadence.ai_portfolio.constants import RuleVersion
 from cadence.backtests.calendar import trading_days
-from cadence.backtests.constants import PortfolioSeries
+from cadence.backtests.constants import MARKET_SERIES, PortfolioSeries
 from cadence.backtests.metrics import split_trading_days
 from cadence.backtests.portfolio_documents import PortfolioFigures, YearReturn
 from cadence.backtests.portfolio_series import RULES_SERIES, RulesSeries
@@ -134,6 +134,7 @@ def decision_checks(figures: Figures) -> list[DecisionCheck]:
         )
 
     main, equal_weight = PortfolioSeries.MAIN, PortfolioSeries.EQUAL_WEIGHT
+    market = next(series for series in MARKET_SERIES.values() if series in figures)
     drawdown = compare(Measure.MAX_DRAWDOWN, main, equal_weight)
     return [
         ahead(
@@ -149,8 +150,8 @@ def decision_checks(figures: Figures) -> list[DecisionCheck]:
         ),
         ahead(
             3,
-            "The rules return more than SPY over the whole period",
-            compare(Measure.TOTAL_RETURN, main, PortfolioSeries.SPY),
+            f"The rules return more than {market.upper()} over the whole period",
+            compare(Measure.TOTAL_RETURN, main, market),
         ),
         DecisionCheck(
             number=4,

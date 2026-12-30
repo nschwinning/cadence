@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 
+from cadence.assets.category import UniverseKey
+from cadence.universe.constants import Universe
 from cadence.universe.index import FundWeights, IndexLists, Member
 
 #: Number of stocks per sector in the S&P 500 on 2026-12-28, with the prefix of the fake symbols.
@@ -22,13 +24,33 @@ SECTORS = {
     "Energy": ("ENE", 22),
 }
 
+#: The same for the S&P MidCap 400 on 2026-12-29.
+MIDCAP_SECTORS = {
+    "Industrials": ("MIND", 88),
+    "Financials": ("MFIN", 66),
+    "Consumer Discretionary": ("MDIS", 56),
+    "Information Technology": ("MTEC", 48),
+    "Health Care": ("MHEA", 36),
+    "Real Estate": ("MREA", 29),
+    "Materials": ("MMAT", 27),
+    "Energy": ("MENE", 17),
+    "Consumer Staples": ("MSTA", 14),
+    "Utilities": ("MUTI", 14),
+    "Communication Services": ("MCOM", 5),
+}
+
 INDEX_DATE = date(2026, 3, 2)
 
 
 @dataclass
 class FakeIndex:
-    """Both index lists. ``IND1`` is the largest industrial stock, ``IND83`` the smallest."""
+    """Both index lists. ``IND1`` is the largest industrial stock, ``IND83`` the smallest.
 
+    ``midcap`` answers for the S&P MidCap 400; without it every universe gets these lists.
+    """
+
+    sectors: dict[str, tuple[str, int]] = field(default_factory=lambda: SECTORS)
+    midcap: FakeIndex | None = None
     members: dict[str, Member] = field(default_factory=dict)
     weights: dict[str, float] = field(default_factory=dict)
     as_of: date = INDEX_DATE
@@ -36,11 +58,13 @@ class FakeIndex:
     loads: int = 0
 
     def __post_init__(self) -> None:
-        for sector, (prefix, count) in SECTORS.items():
+        for sector, (prefix, count) in self.sectors.items():
             for number in range(1, count + 1):
                 self.put(f"{prefix}{number}", sector, 1 / number, f"company-{prefix}{number}")
 
-    def load(self) -> IndexLists:
+    def load(self, universe: Universe) -> IndexLists:
+        if self.midcap is not None and universe.key is UniverseKey.SP_MIDCAP_400:
+            return self.midcap.load(universe)
         self.loads += 1
         if self.error is not None:
             raise self.error

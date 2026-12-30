@@ -103,6 +103,7 @@ def build_rules_portfolio(
         churn_drift_band_pct=payload.churn_drift_band_pct,
         churn_min_holding_days=payload.churn_min_holding_days,
         include_watchlist=payload.include_watchlist,
+        universe=payload.universe.value,
         rebalance_cadence=payload.rebalance_cadence.value,
         savings_plan=None if payload.savings_plan is None else payload.savings_plan.to_terms(),
     )

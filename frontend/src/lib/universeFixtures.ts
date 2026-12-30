@@ -1,0 +1,42 @@
+import type { AssetListEntry, Universe } from '../types/api';
+
+export const SP500: Universe = {
+  key: 'sp500',
+  name: 'S&P 500',
+  index: 'S&P 500',
+  benchmark: 'SP500',
+  min_target_stocks: 55,
+  max_target_stocks: 400,
+  target_stocks: null,
+  current_stocks: 131,
+  eligible_stocks: 129,
+  last_update: null,
+};
+
+export const MIDCAP: Universe = {
+  ...SP500,
+  key: 'sp_midcap_400',
+  name: 'S&P MidCap 400',
+  index: 'S&P MidCap 400',
+  benchmark: 'SP_MIDCAP_400',
+  max_target_stocks: 300,
+  target_stocks: 55,
+  current_stocks: 55,
+  eligible_stocks: 55,
+};
+
+export const EMPTY_MIDCAP: Universe = {
+  ...MIDCAP,
+  target_stocks: null,
+  current_stocks: 0,
+  eligible_stocks: 0,
+};
+
+export const UNIVERSES_URL = '/api/v1/universes';
+
+export function listEntry(
+  list: AssetListEntry['list'],
+  marks: Partial<Omit<AssetListEntry, 'list'>> = {},
+): AssetListEntry {
+  return { list, is_pinned: false, removal_requested_at: null, ...marks };
+}

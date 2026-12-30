@@ -19,7 +19,7 @@ from cadence.credentials.service import AlpacaKeys, key_set
 from cadence.database import SessionLocal
 
 BARS_URL = "https://data.alpaca.markets/v2/stocks/bars"
-SYMBOLS = ("AAPL", "JNJ", "BRK.B", "SPY")
+SYMBOLS = ("AAPL", "JNJ", "BRK.B", "SPY", "MDY")
 FIRST_YEAR = 2016
 
 

@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
+from tests.asset_list_fixtures import entry_in, mark
 from tests.fakes import (
     FakeAIPortfolioAgent,
     FakeClients,
@@ -107,17 +108,13 @@ class WatchlistJob:
         self.agent.review = WatchlistReview(removals=named(removals), candidates=named(candidates))
 
     def add_stock(self, ticker: str, *, is_marked: bool = False) -> None:
-        asset = add_watchlist_stock(self.rules, ticker)
+        add_watchlist_stock(self.rules, ticker)
         self.listings[ticker] = Listing()
         if is_marked:
-            asset.removal_requested_at = MONDAY
-            self.rules.db.flush()
+            self.mark(ticker)
 
     def mark(self, *tickers: str) -> None:
-        self.rules.db.execute(
-            update(Asset).where(Asset.ticker.in_(tickers)).values(removal_requested_at=MONDAY)
-        )
-        self.rules.db.expire_all()
+        mark(self.rules.db, *tickers, asset_list="watchlist")
 
     def portfolio_holding(self, *tickers: str, **options: Any) -> str:
         """A portfolio that has bought the given watchlist stocks."""
@@ -456,12 +453,9 @@ def _ai_rebalance(
 
 
 def _move_to_watchlist(session: Session, ticker: str) -> None:
-    session.execute(
-        update(Asset)
-        .where(Asset.ticker == ticker)
-        .values(membership="watchlist", removal_requested_at=MONDAY)
-    )
-    session.expire_all()
+    entry_in(session, ticker).list = "watchlist"
+    session.flush()
+    mark(session, ticker, asset_list="watchlist")
 
 
 def test_ai_is_not_offered_a_stock_being_removed(db_session: Session) -> None:

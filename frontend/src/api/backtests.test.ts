@@ -129,6 +129,7 @@ it('reloads the list after a portfolio run was started', async () => {
   );
   await waitFor(() => expect(result.current.list.isSuccess).toBe(true));
   const request = {
+    universe: 'sp500',
     start: '2017-02-01',
     end: '2026-12-21',
     initial_capital: 10_000,

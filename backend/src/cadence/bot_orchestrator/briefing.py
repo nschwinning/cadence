@@ -28,6 +28,8 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from cadence.assets import service as assets_service
+from cadence.assets.category import AssetList
 from cadence.assets.market_data import HistoryBar
 from cadence.assets.models import Asset
 from cadence.bot_orchestrator.constants import BRIEFING_INDICES, MIN_BOT_CAPITAL
@@ -315,7 +317,7 @@ def build_briefing(
     resolve_sentiment: SentimentResolver = resolve_sentiment_annotations,
 ) -> dict[str, Any]:
     """Assemble the full decision briefing for one run."""
-    assets = bot_service.resolve_universe_equities(db)
+    assets = assets_service.list_eligible_stocks(db, [AssetList.SP500])
     snapshots = {
         row.asset_id: row
         for row in db.execute(

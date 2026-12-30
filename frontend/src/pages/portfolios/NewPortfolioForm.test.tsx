@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { apiClient } from '../../api/client';
-import type { EnvironmentStatus } from '../../types/api';
+import { EMPTY_MIDCAP, MIDCAP, SP500, UNIVERSES_URL } from '../../lib/universeFixtures';
+import type { EnvironmentStatus, Universe } from '../../types/api';
 import { NewPortfolioForm } from './NewPortfolioForm';
 
 vi.mock('../../api/client', () => ({
@@ -24,8 +25,12 @@ const ENVIRONMENT: EnvironmentStatus = {
   rules_portfolios_offered: true,
 };
 
-function renderForm(environment: EnvironmentStatus = ENVIRONMENT) {
+function renderForm(
+  environment: EnvironmentStatus = ENVIRONMENT,
+  universes: readonly Universe[] = [SP500, MIDCAP],
+) {
   mockedGet.mockImplementation((url: string) => {
+    if (url === UNIVERSES_URL) return Promise.resolve({ data: universes });
     if (url.endsWith('/environment')) return Promise.resolve({ data: environment });
     if (url.endsWith('/paper-trading/benchmarks')) {
       return Promise.resolve({ data: [{ id: 'SP500', name: 'S&P 500' }] });
@@ -70,7 +75,8 @@ describe('NewPortfolioForm', () => {
     renderForm();
 
     expect(await screen.findByRole('radio', { name: 'AI' })).toBeChecked();
-    expect(screen.getByText('This choice cannot be changed later.')).toBeInTheDocument();
+    const managers = within(screen.getByRole('group', { name: 'Who manages the portfolio?' }));
+    expect(managers.getByText('This choice cannot be changed later.')).toBeInTheDocument();
     expect(screen.queryByRole('note')).not.toBeInTheDocument();
   });
 
@@ -102,6 +108,7 @@ describe('NewPortfolioForm', () => {
       rebalance_cadence: 'monthly',
       allocated_capital: 10000,
       include_watchlist: false,
+      universe: 'sp500',
       benchmark: 'SP500',
       stop_loss_enabled: false,
       stop_loss_pct: null,
@@ -110,6 +117,39 @@ describe('NewPortfolioForm', () => {
       churn_drift_band_pct: 0.02,
       churn_min_holding_days: 0,
     });
+  });
+
+  it('builds with the chosen universe, its benchmark and a matching watchlist hint', async () => {
+    const user = userEvent.setup();
+    mockedPost.mockResolvedValue({ data: { event_id: 'evt-1', status: 'queued' } });
+    renderForm();
+
+    await chooseRules(user);
+    const midcap = screen.getByRole('radio', { name: 'S&P MidCap 400' });
+    await waitFor(() => expect(midcap).toHaveAccessibleDescription(/55 eligible stocks/));
+    const watchlist = screen.getByRole('checkbox', { name: 'Include watchlist assets' });
+    expect(watchlist).toHaveAccessibleDescription(/The watchlist refers to the S&P 500/);
+    expect(watchlist).not.toHaveAccessibleDescription(/then sells it/);
+    await user.click(midcap);
+    expect(watchlist).toHaveAccessibleDescription(/then sells it/);
+    expect(screen.getByText(/of the S&P MidCap 400 universe are ordered/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Build portfolio' }));
+
+    expect(mockedPost).toHaveBeenCalledWith(
+      '/api/v1/portfolios/rules',
+      expect.objectContaining({ universe: 'sp_midcap_400', benchmark: 'SP_MIDCAP_400' }),
+    );
+  });
+
+  it('disables a universe without stocks and says why', async () => {
+    const user = userEvent.setup();
+    renderForm(ENVIRONMENT, [SP500, EMPTY_MIDCAP]);
+
+    await chooseRules(user);
+
+    const midcap = screen.getByRole('radio', { name: 'S&P MidCap 400' });
+    await waitFor(() => expect(midcap).toBeDisabled());
+    expect(midcap).toHaveAccessibleDescription(/Has no stocks yet/);
   });
 
   it('explains and sends the watchlist option', async () => {

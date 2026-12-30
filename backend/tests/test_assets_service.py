@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from tests.fakes import FakeBroker, FakeMarketDataProvider
 
 from cadence.assets import service
-from cadence.assets.category import AssetCategory
+from cadence.assets.category import UNIVERSE_LISTS, AssetCategory
 from cadence.assets.errors import (
     AssetNotFoundError,
     DuplicateAssetError,
@@ -99,7 +99,7 @@ def test_add_asset_success_persists_and_normalizes(db_session: Session) -> None:
         "history",
     }
 
-    assert [a.ticker for a in service.list_assets(db_session)] == ["TSCO"]
+    assert [a.ticker for a in service.list_assets(db_session, lists=UNIVERSE_LISTS)] == ["TSCO"]
 
 
 def test_list_assets_eager_loads_fundamentals(db_session: Session) -> None:
@@ -119,7 +119,7 @@ def test_list_assets_eager_loads_fundamentals(db_session: Session) -> None:
     db_session.flush()
     db_session.expire_all()  # force list_assets to reload from the DB
 
-    assets = service.list_assets(db_session)
+    assets = service.list_assets(db_session, lists=UNIVERSE_LISTS)
     assert len(assets) == 2
 
     # After the (eager) load, touching .fundamentals on every asset must issue no
@@ -214,7 +214,7 @@ def test_add_asset_classifies_crypto(db_session: Session) -> None:
     assert asset.category == AssetCategory.CRYPTO.value
     assert asset.sector is None
 
-    universe = {a.ticker: a for a in service.list_assets(db_session)}
+    universe = {a.ticker: a for a in service.list_assets(db_session, lists=UNIVERSE_LISTS)}
     assert "BTC-USD" in universe
     assert universe["BTC-USD"].category == AssetCategory.CRYPTO.value
 
@@ -226,7 +226,7 @@ def test_add_asset_rejects_unsupported_category(db_session: Session, quote_type:
     with pytest.raises(UnsupportedCategoryError):
         service.add_asset(db_session, "NOPE", _eligible_provider(quote_type=quote_type), _broker())
 
-    assert service.list_assets(db_session) == []
+    assert service.list_assets(db_session, lists=UNIVERSE_LISTS) == []
 
 
 def test_add_asset_accepts_stock_and_crypto(db_session: Session) -> None:
@@ -238,7 +238,7 @@ def test_add_asset_accepts_stock_and_crypto(db_session: Session) -> None:
         _broker(),
     )
 
-    categories = {a.ticker: a.category for a in service.list_assets(db_session)}
+    categories = {a.ticker: a.category for a in service.list_assets(db_session, lists=UNIVERSE_LISTS)}
     assert categories == {
         "STK": AssetCategory.STOCK.value,
         "BTC-USD": AssetCategory.CRYPTO.value,
@@ -260,7 +260,7 @@ def test_add_asset_allowed_categories_rejects_out_of_scope(
             allowed_categories={AssetCategory.CRYPTO},
         )
 
-    assert service.list_assets(db_session) == []
+    assert service.list_assets(db_session, lists=UNIVERSE_LISTS) == []
 
 
 def test_add_asset_allowed_categories_admits_in_scope(db_session: Session) -> None:
@@ -285,7 +285,7 @@ def test_add_asset_rejects_non_us_listing(db_session: Session, ticker: str) -> N
     with pytest.raises(UntradeableTickerError):
         service.add_asset(db_session, ticker, provider, _broker())
 
-    assert service.list_assets(db_session) == []
+    assert service.list_assets(db_session, lists=UNIVERSE_LISTS) == []
 
 
 def test_add_asset_stores_alpaca_symbol_on_success(db_session: Session) -> None:
@@ -372,7 +372,7 @@ def test_backfill_fractionable_populates_null_rows_fail_open(
     updated = service.backfill_fractionable(db_session, broker)
 
     assert updated == 2
-    by_ticker = {a.ticker: a for a in service.list_assets(db_session)}
+    by_ticker = {a.ticker: a for a in service.list_assets(db_session, lists=UNIVERSE_LISTS)}
     assert by_ticker["FRAC"].fractionable is True
     assert by_ticker["PLAIN"].fractionable is False
     # The raising ticker is left NULL (unknown) so the pass can be re-run.
@@ -404,7 +404,7 @@ def test_backfill_alpaca_symbols_populates_null_rows_fail_open(
     updated = service.backfill_alpaca_symbols(db_session, broker)
 
     assert updated == 2
-    by_ticker = {a.ticker: a for a in service.list_assets(db_session)}
+    by_ticker = {a.ticker: a for a in service.list_assets(db_session, lists=UNIVERSE_LISTS)}
     # A tradable asset whose canonical symbol matches its ticker is stored as-is.
     assert by_ticker["AAPL"].alpaca_symbol == "AAPL"
     # A tradable class share stores the brokerage's canonical symbol (BRK-B -> BRK.B).
@@ -423,7 +423,7 @@ def test_backfill_alpaca_symbols_is_idempotent(db_session: Session) -> None:
     updated = service.backfill_alpaca_symbols(db_session, _broker())
 
     assert updated == 0
-    [asset] = service.list_assets(db_session)
+    [asset] = service.list_assets(db_session, lists=UNIVERSE_LISTS)
     assert asset.alpaca_symbol == "AAPL"
 
 
@@ -435,7 +435,7 @@ def test_add_asset_rejects_when_broker_does_not_list_asset(
     with pytest.raises(UntradeableTickerError):
         service.add_asset(db_session, "GHOST", provider, _broker(not_found={"GHOST"}))
 
-    assert service.list_assets(db_session) == []
+    assert service.list_assets(db_session, lists=UNIVERSE_LISTS) == []
 
 
 def test_add_asset_rejects_when_broker_lists_asset_as_not_tradable(
@@ -446,7 +446,7 @@ def test_add_asset_rejects_when_broker_lists_asset_as_not_tradable(
     with pytest.raises(UntradeableTickerError):
         service.add_asset(db_session, "HALT", provider, _broker(not_tradable={"HALT"}))
 
-    assert service.list_assets(db_session) == []
+    assert service.list_assets(db_session, lists=UNIVERSE_LISTS) == []
 
 
 def test_add_asset_propagates_broker_connection_error(
@@ -463,7 +463,7 @@ def test_add_asset_propagates_broker_connection_error(
             _broker(connection_error=ConnectionError("Alpaca not configured")),
         )
 
-    assert service.list_assets(db_session) == []
+    assert service.list_assets(db_session, lists=UNIVERSE_LISTS) == []
 
 
 def test_add_asset_persists_sector_for_equity(db_session: Session) -> None:
@@ -506,7 +506,7 @@ def test_add_asset_unknown_ticker_raises_and_no_persist(
     with pytest.raises(UnknownTickerError):
         service.add_asset(db_session, "NOPE", provider, _broker())
 
-    assert service.list_assets(db_session) == []
+    assert service.list_assets(db_session, lists=UNIVERSE_LISTS) == []
 
 
 def test_add_asset_provider_failure_no_partial_persist(
@@ -528,7 +528,7 @@ def test_add_asset_provider_failure_no_partial_persist(
     with pytest.raises(MarketDataUnavailableError):
         service.add_asset(db_session, "FLKY", provider, _broker())
 
-    assert service.list_assets(db_session) == []
+    assert service.list_assets(db_session, lists=UNIVERSE_LISTS) == []
 
 
 def test_list_assets_pagination_and_default_order(db_session: Session) -> None:
@@ -537,24 +537,24 @@ def test_list_assets_pagination_and_default_order(db_session: Session) -> None:
         service.add_asset(db_session, ticker, _eligible_provider(), _broker())
 
     # Default order is ticker ascending, bounded page.
-    page1 = service.list_assets(db_session, limit=2, offset=0)
+    page1 = service.list_assets(db_session, lists=UNIVERSE_LISTS, limit=2, offset=0)
     assert [a.ticker for a in page1] == ["AAA", "BBB"]
 
-    page2 = service.list_assets(db_session, limit=2, offset=2)
+    page2 = service.list_assets(db_session, lists=UNIVERSE_LISTS, limit=2, offset=2)
     assert [a.ticker for a in page2] == ["CCC", "DDD"]
 
     # limit=None returns everything (back-compat with existing callers).
-    assert len(service.list_assets(db_session)) == 4
+    assert len(service.list_assets(db_session, lists=UNIVERSE_LISTS)) == 4
 
 
 def test_list_assets_sort_ticker_direction(db_session: Session) -> None:
     for ticker in ("BBB", "AAA", "CCC"):
         service.add_asset(db_session, ticker, _eligible_provider(), _broker())
 
-    asc = service.list_assets(db_session, sort="ticker", direction="asc")
+    asc = service.list_assets(db_session, lists=UNIVERSE_LISTS, sort="ticker", direction="asc")
     assert [a.ticker for a in asc] == ["AAA", "BBB", "CCC"]
 
-    desc = service.list_assets(db_session, sort="ticker", direction="desc")
+    desc = service.list_assets(db_session, lists=UNIVERSE_LISTS, sort="ticker", direction="desc")
     assert [a.ticker for a in desc] == ["CCC", "BBB", "AAA"]
 
 
@@ -563,10 +563,10 @@ def test_list_assets_sort_by_name(db_session: Session) -> None:
     service.add_asset(db_session, "BBB", _eligible_provider(company_name="Alpha"), _broker())
     service.add_asset(db_session, "CCC", _eligible_provider(company_name="Bravo"), _broker())
 
-    asc = service.list_assets(db_session, sort="name", direction="asc")
+    asc = service.list_assets(db_session, lists=UNIVERSE_LISTS, sort="name", direction="asc")
     assert [a.name for a in asc] == ["Alpha", "Bravo", "Charlie"]
 
-    desc = service.list_assets(db_session, sort="name", direction="desc")
+    desc = service.list_assets(db_session, lists=UNIVERSE_LISTS, sort="name", direction="desc")
     assert [a.name for a in desc] == ["Charlie", "Bravo", "Alpha"]
 
 
@@ -586,10 +586,10 @@ def test_list_assets_sort_by_name_puts_nulls_last(db_session: Session) -> None:
     )
     db_session.commit()
 
-    asc = service.list_assets(db_session, sort="name", direction="asc")
+    asc = service.list_assets(db_session, lists=UNIVERSE_LISTS, sort="name", direction="asc")
     assert [a.ticker for a in asc] == ["AAA", "BBB", "ZZZ"]
 
-    desc = service.list_assets(db_session, sort="name", direction="desc")
+    desc = service.list_assets(db_session, lists=UNIVERSE_LISTS, sort="name", direction="desc")
     assert [a.ticker for a in desc] == ["BBB", "AAA", "ZZZ"]
 
 
@@ -610,15 +610,15 @@ def test_list_assets_filter_by_category(db_session: Session) -> None:
     )
     db_session.commit()
 
-    only_stock = service.list_assets(db_session, categories=["stock"])
+    only_stock = service.list_assets(db_session, lists=UNIVERSE_LISTS, categories=["stock"])
     assert [a.ticker for a in only_stock] == ["STK"]
 
-    stock_or_etf = service.list_assets(db_session, categories=["stock", "etf"])
+    stock_or_etf = service.list_assets(db_session, lists=UNIVERSE_LISTS, categories=["stock", "etf"])
     assert sorted(a.ticker for a in stock_or_etf) == ["ETFX", "STK"]
 
     # Empty/None categories means all.
-    assert len(service.list_assets(db_session, categories=[])) == 3
-    assert len(service.list_assets(db_session, categories=None)) == 3
+    assert len(service.list_assets(db_session, lists=UNIVERSE_LISTS, categories=[])) == 3
+    assert len(service.list_assets(db_session, lists=UNIVERSE_LISTS, categories=None)) == 3
 
 
 def test_list_assets_filter_by_sector(db_session: Session) -> None:
@@ -632,17 +632,17 @@ def test_list_assets_filter_by_sector(db_session: Session) -> None:
         db_session, "COIN", _eligible_provider(quote_type="CRYPTOCURRENCY"), _broker()
     )
 
-    only_fin = service.list_assets(db_session, sectors=["financial-services"])
+    only_fin = service.list_assets(db_session, lists=UNIVERSE_LISTS, sectors=["financial-services"])
     assert [a.ticker for a in only_fin] == ["BANK"]
 
-    fin_or_tech = service.list_assets(db_session, sectors=["financial-services", "technology"])
+    fin_or_tech = service.list_assets(db_session, lists=UNIVERSE_LISTS, sectors=["financial-services", "technology"])
     assert sorted(a.ticker for a in fin_or_tech) == ["BANK", "CHIP"]
 
     # Empty/None sectors means all (including the null-sector row).
-    assert len(service.list_assets(db_session, sectors=[])) == 4
-    assert len(service.list_assets(db_session, sectors=None)) == 4
+    assert len(service.list_assets(db_session, lists=UNIVERSE_LISTS, sectors=[])) == 4
+    assert len(service.list_assets(db_session, lists=UNIVERSE_LISTS, sectors=None)) == 4
     # A positive sector filter excludes the null-sector row.
-    assert all(a.ticker != "COIN" for a in service.list_assets(db_session, sectors=["technology"]))
+    assert all(a.ticker != "COIN" for a in service.list_assets(db_session, lists=UNIVERSE_LISTS, sectors=["technology"]))
 
 
 def test_list_assets_sector_composes_with_category_and_search(
@@ -686,7 +686,7 @@ def test_list_assets_sector_composes_with_category_and_search(
     # search "apex" matches all three; category=stock narrows to STKF/STKT;
     # sector=financial-services narrows to STKF alone.
     result = service.list_assets(
-        db_session,
+        db_session, lists=UNIVERSE_LISTS,
         search="apex",
         categories=["stock"],
         sectors=["financial-services"],
@@ -694,7 +694,7 @@ def test_list_assets_sector_composes_with_category_and_search(
     assert [a.ticker for a in result] == ["STKF"]
     assert (
         service.count_assets(
-            db_session,
+            db_session, lists=UNIVERSE_LISTS,
             search="apex",
             categories=["stock"],
             sectors=["financial-services"],
@@ -725,21 +725,21 @@ def test_count_assets_matches_category_and_search_compose(
         _broker(),
     )
 
-    assert service.count_assets(db_session) == 3
-    assert service.count_assets(db_session, categories=["stock"]) == 2
-    assert service.count_assets(db_session, categories=["fund"]) == 0
+    assert service.count_assets(db_session, lists=UNIVERSE_LISTS) == 3
+    assert service.count_assets(db_session, lists=UNIVERSE_LISTS, categories=["stock"]) == 2
+    assert service.count_assets(db_session, lists=UNIVERSE_LISTS, categories=["fund"]) == 0
     # Search AND category compose: "apex" matches STKA and BTC, category narrows to stock.
-    assert service.count_assets(db_session, search="apex", categories=["stock"]) == 1
+    assert service.count_assets(db_session, lists=UNIVERSE_LISTS, search="apex", categories=["stock"]) == 1
 
 
 def test_list_assets_search_by_ticker_or_name(db_session: Session) -> None:
     service.add_asset(db_session, "TSCO", _eligible_provider(company_name="Tesco PLC"), _broker())
     service.add_asset(db_session, "AAPL", _eligible_provider(company_name="Apple Inc."), _broker())
 
-    by_ticker = service.list_assets(db_session, search="tsc")
+    by_ticker = service.list_assets(db_session, lists=UNIVERSE_LISTS, search="tsc")
     assert [a.ticker for a in by_ticker] == ["TSCO"]
 
-    by_name = service.list_assets(db_session, search="apple")
+    by_name = service.list_assets(db_session, lists=UNIVERSE_LISTS, search="apple")
     assert [a.ticker for a in by_name] == ["AAPL"]
 
 
@@ -747,9 +747,9 @@ def test_count_assets_matches_filter(db_session: Session) -> None:
     for ticker in ("AMZN", "AAPL", "MSFT"):
         service.add_asset(db_session, ticker, _eligible_provider(), _broker())
 
-    assert service.count_assets(db_session) == 3
-    assert service.count_assets(db_session, search="a") == 2  # AMZN, AAPL
-    assert service.count_assets(db_session, search="zzz") == 0
+    assert service.count_assets(db_session, lists=UNIVERSE_LISTS) == 3
+    assert service.count_assets(db_session, lists=UNIVERSE_LISTS, search="a") == 2  # AMZN, AAPL
+    assert service.count_assets(db_session, lists=UNIVERSE_LISTS, search="zzz") == 0
 
 
 def test_delete_asset_returns_existence(db_session: Session) -> None:

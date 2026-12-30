@@ -449,7 +449,7 @@ def test_watchlist_stock_failing_another_criterion_is_not_ranked(
 
 
 def test_young_universe_stock_is_ranked_only_with_the_option(rules: RulesPortfolios) -> None:  # noqa: F811
-    add_watchlist_stock(rules, "YOUNG", failed="history", membership="universe")
+    add_watchlist_stock(rules, "YOUNG", "sp500", failed="history")
 
     run = rules.rebalance(rules.build(include_watchlist=True))
     other_run = rules.rebalance(rules.build())
@@ -459,7 +459,7 @@ def test_young_universe_stock_is_ranked_only_with_the_option(rules: RulesPortfol
 
 
 def test_universe_stock_failing_another_criterion_is_not_ranked(rules: RulesPortfolios) -> None:  # noqa: F811
-    add_watchlist_stock(rules, "WEAK", failed="market_cap", membership="universe")
+    add_watchlist_stock(rules, "WEAK", "sp500", failed="market_cap")
 
     run = rules.rebalance(rules.build(include_watchlist=True))
 
@@ -471,7 +471,7 @@ def test_young_stock_that_moved_to_the_universe_is_kept(rules: RulesPortfolios) 
     session_id = rules.build(include_watchlist=True)
     rules.rebalance(session_id)
     assert "NEW" in rules.held(session_id)
-    asset.membership = "universe"
+    asset.lists[0].list = "sp500"
     rules.db.flush()
 
     run = rules.rebalance(session_id)

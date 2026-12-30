@@ -75,16 +75,20 @@ export function makeOverview(
         created_at: '2026-06-15T13:40:00Z',
       },
     ],
-    universe_balance: {
-      total: 120,
-      eligible: 90,
-      ineligible: 30,
-      sectors_count: 8,
-      top_sector_key: 'technology',
-      top_sector_share: 0.25,
-      top_category_key: 'stock',
-      top_category_share: 0.6,
-    },
+    universe_balances: [
+      {
+        universe: 'sp500',
+        name: 'S&P 500',
+        total: 120,
+        eligible: 90,
+        ineligible: 30,
+        sectors_count: 8,
+        top_sector_key: 'technology',
+        top_sector_share: 0.25,
+        top_category_key: 'stock',
+        top_category_share: 0.6,
+      },
+    ],
     universe_performers: {
       best: [
         { asset_id: 1, ticker: 'TECH', name: 'Tech Co', return_pct: 0.2 },

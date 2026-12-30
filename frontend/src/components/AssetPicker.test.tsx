@@ -5,7 +5,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
 import { AssetPicker } from './AssetPicker';
 import { apiClient } from '../api/client';
-import type { Asset } from '../types/api';
+import { listEntry, MIDCAP, SP500, UNIVERSES_URL } from '../lib/universeFixtures';
+import type { Asset, UniverseKey } from '../types/api';
 
 vi.mock('../api/client', () => ({
   apiClient: { get: vi.fn() },
@@ -23,25 +24,25 @@ function asset(id: number, ticker: string, name: string): Asset {
     sector: 'technology',
     exchange: 'NASDAQ',
     currency: 'USD',
-    membership: 'universe',
+    lists: [listEntry('sp500')],
     market_cap_usd: null,
     avg_daily_turnover_usd: null,
     history_years: null,
     is_eligible: true,
     criteria_results: [],
     created_at: '2026-01-01T00:00:00Z',
-    is_pinned: false,
-    removal_requested_at: null,
     fundamentals: null,
   };
 }
 
 /** Route /api/v1/assets to a search-aware result set (AAPL/MSFT, nothing for others). */
-function routeAssets() {
-  mockedGet.mockImplementation((_url, config) => {
+function routeAssets(
+  all: readonly Asset[] = [asset(1, 'AAPL', 'Apple'), asset(2, 'MSFT', 'Microsoft')],
+) {
+  mockedGet.mockImplementation((url, config) => {
+    if (url === UNIVERSES_URL) return Promise.resolve({ data: [SP500, MIDCAP] });
     const params = (config?.params ?? {}) as { search?: string };
     const search = (params.search ?? '').toUpperCase();
-    const all = [asset(1, 'AAPL', 'Apple'), asset(2, 'MSFT', 'Microsoft')];
     const items = all.filter((a) => a.ticker.includes(search) || search === '');
     return Promise.resolve({ data: { items, total: items.length } });
   });
@@ -50,7 +51,7 @@ function routeAssets() {
 /** Stateful harness exposing the picker's current selection as text. */
 function Harness() {
   const [selected, setSelected] = useState<string[]>([]);
-  const [whole, setWhole] = useState(false);
+  const [whole, setWhole] = useState<UniverseKey | null>(null);
   return (
     <>
       <AssetPicker
@@ -101,7 +102,7 @@ describe('AssetPicker', () => {
           params: expect.objectContaining({
             search: 'AAPL',
             category: ['stock'],
-            membership: 'universe',
+            list: ['sp500', 'sp_midcap_400'],
           }),
         }),
       );
@@ -124,15 +125,13 @@ describe('AssetPicker', () => {
 
   it('does not offer a stock that is being removed from the universe', async () => {
     const user = userEvent.setup();
-    mockedGet.mockResolvedValue({
-      data: {
-        items: [
-          asset(1, 'AAPL', 'Apple'),
-          { ...asset(2, 'AAL', 'American Airlines'), removal_requested_at: '2026-12-01T15:15:00Z' },
-        ],
-        total: 2,
+    routeAssets([
+      asset(1, 'AAPL', 'Apple'),
+      {
+        ...asset(2, 'AAL', 'American Airlines'),
+        lists: [listEntry('sp500', { removal_requested_at: '2026-12-01T15:15:00Z' })],
       },
-    });
+    ]);
     renderPicker();
 
     await user.type(
@@ -144,15 +143,47 @@ describe('AssetPicker', () => {
     expect(screen.queryByRole('button', { name: /AAL\b/ })).not.toBeInTheDocument();
   });
 
+  it('offers a stock of several universes once and names the universes it stays in', async () => {
+    const user = userEvent.setup();
+    routeAssets([
+      {
+        ...asset(1, 'AAPL', 'Apple'),
+        lists: [listEntry('sp500'), listEntry('sp_midcap_400')],
+      },
+      {
+        ...asset(2, 'AAL', 'American Airlines'),
+        lists: [
+          listEntry('sp500', { removal_requested_at: '2026-12-01T15:15:00Z' }),
+          listEntry('sp_midcap_400'),
+        ],
+      },
+    ]);
+    renderPicker();
+
+    await user.type(screen.getByRole('combobox', { name: 'Search universe equities' }), 'AA');
+
+    expect(await screen.findByRole('button', { name: /AAPL/ })).toHaveTextContent(
+      'S&P 500, S&P MidCap 400',
+    );
+    expect(screen.getByRole('button', { name: /AAL\b/ })).toHaveTextContent(
+      /American AirlinesS&P MidCap 400$/,
+    );
+    expect(screen.getAllByRole('option')).toHaveLength(2);
+  });
+
   it('selects the whole universe and hides the individual picker', async () => {
     const user = userEvent.setup();
     renderPicker();
 
     await user.click(
-      screen.getByLabelText('Trade the whole eligible universe'),
+      screen.getByLabelText('Trade all eligible stocks of one universe'),
     );
 
-    expect(screen.getByTestId('whole')).toHaveTextContent('true');
+    const universe = screen.getByRole('combobox', { name: 'Universe' });
+    expect(universe).toHaveDisplayValue('S&P 500 (129 eligible stocks)');
+    await user.selectOptions(universe, 'sp_midcap_400');
+    expect(universe).toHaveDisplayValue('S&P MidCap 400 (55 eligible stocks)');
+    expect(screen.getByTestId('whole')).toHaveTextContent('sp_midcap_400');
     expect(
       screen.queryByRole('combobox', { name: 'Search universe equities' }),
     ).not.toBeInTheDocument();

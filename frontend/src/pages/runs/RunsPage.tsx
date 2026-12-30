@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAIRuns } from '../../api/aiPortfolio';
 import { useUniverseUpdates } from '../../api/universe';
 import { useWatchlistUpdates } from '../../api/watchlist';
+import { UNIVERSE_NAMES } from '../../lib/universes';
 import type { AIPortfolioEvent, AutomaticUpdate, UniverseUpdate, WatchlistUpdate } from '../../types/api';
 import { AllUsersToggle, ownerLabel } from '../../components/AllUsersToggle';
 import { EventStatusBadge } from './EventStatusBadge';
@@ -118,7 +119,7 @@ function HistoryRow({
     case 'universe':
       return (
         <UpdateRow
-          type="Universe update"
+          type={`Universe update: ${UNIVERSE_NAMES[entry.update.universe]}`}
           update={entry.update}
           changes={`${entry.update.added.length} added, ${entry.update.removed.length} removed, ${entry.update.moved.length} moved`}
           detailPath={`/runs/universe/${entry.update.id}`}
@@ -134,7 +135,7 @@ function emptyText(filter: TypeFilter): string {
     case 'watchlist':
       return 'The watchlist has not been updated yet.';
     case 'universe':
-      return 'The universe has not been updated yet.';
+      return 'No universe has been updated yet.';
     case 'all':
     case 'build':
     case 'rebalance':

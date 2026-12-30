@@ -149,6 +149,7 @@ def build_ai_portfolio_endpoint(
         use_price_ml=payload.use_price_ml,
         use_news_sentiment=payload.use_news_sentiment,
         include_watchlist=payload.include_watchlist,
+        universe=payload.universe.value,
         churn_control_enabled=payload.churn_control_enabled,
         churn_min_trade_usd=payload.churn_min_trade_usd,
         churn_drift_band_pct=payload.churn_drift_band_pct,
@@ -387,7 +388,7 @@ def rebalance_daily(
         from cadence.assets import service as assets_service
         from cadence.price_history import service as price_history_service
 
-        price_history_service.ingest_latest(db, provider, assets_service.list_assets(db))
+        price_history_service.ingest_latest(db, provider, assets_service.list_assets(db, lists=None))
     except Exception:
         logger.warning(
             "rebalance-daily: price-history ingestion failed", exc_info=True
@@ -656,7 +657,7 @@ def fetch_benchmarks(
     counts = benchmark_module.ingest_benchmark_prices(db, provider)
     try:
         asset_closes = price_history_service.ingest_latest(
-            db, provider, assets_service.list_assets(db)
+            db, provider, assets_service.list_assets(db, lists=None)
         )
     except Exception:
         db.rollback()

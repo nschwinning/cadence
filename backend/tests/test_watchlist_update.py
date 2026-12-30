@@ -6,12 +6,13 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.orm import Session
+from tests.asset_list_fixtures import lists_in
 from tests.backtest_fixtures import add_stock
 from tests.fakes import FakeBroker, FakeFundamentalsProvider, FakeRecommenderAgent
 from tests.watchlist_fixtures import ListedStocks, Listing
 
 from cadence.assets import service as assets_service
-from cadence.assets.category import AssetMembership
+from cadence.assets.category import AssetList, UniverseKey
 from cadence.broker.base import ConnectionError
 from cadence.platform_settings.service import set_universe_target, set_watchlist_target
 from cadence.recommendations.errors import RecommendationAgentError
@@ -51,7 +52,7 @@ def _update(
     for number in range(UNIVERSE_SIZE):
         add_stock(session, f"U{number:02}")
     for ticker in watchlist:
-        add_stock(session, ticker, membership="watchlist")
+        add_stock(session, ticker, "watchlist")
     set_watchlist_target(session, target * 100 // UNIVERSE_SIZE, updated_by=None)
     agent = agent or FakeRecommenderAgent(
         review=WatchlistReview(removals=_named(removals), candidates=_named(candidates))
@@ -273,7 +274,7 @@ def _universe_update(
 def test_stocks_in_the_index_at_the_last_successful_universe_update_are_not_added(
     db_session: Session,
 ) -> None:
-    set_universe_target(db_session, 130, updated_by=None)
+    set_universe_target(db_session, UniverseKey.SP500, 130, updated_by=None)
     _universe_update(db_session, days_ago=35, index=["FORMER", "BIG.B"])
     _universe_update(db_session, days_ago=5, index=["BIG.B"])
     _universe_update(db_session, days_ago=1, status=UpdateStatus.FAILED)
@@ -289,7 +290,7 @@ def test_stocks_in_the_index_at_the_last_successful_universe_update_are_not_adde
 def test_stocks_removed_from_the_universe_in_the_last_90_days_are_not_added(
     db_session: Session,
 ) -> None:
-    set_universe_target(db_session, 130, updated_by=None)
+    set_universe_target(db_session, UniverseKey.SP500, 130, updated_by=None)
     _universe_update(db_session, days_ago=91, removed=["LONGAGO"])
     _universe_update(db_session, days_ago=30, removed=["LATELY"])
 
@@ -318,10 +319,68 @@ def test_stocks_already_tracked_are_not_added(db_session: Session) -> None:
     assert _tickers(record.added) == ["NEW"]
 
 
+def test_midcap_stocks_do_not_change_the_size_of_the_watchlist(db_session: Session) -> None:
+    for number in range(130):
+        add_stock(db_session, f"M{number:03}", "sp_midcap_400")
+
+    record, _ = _update(db_session, target=4, watchlist=W[:3], candidates=["N1", "N2", "N3"])
+
+    assert _tickers(record.added) == ["N1"]
+    assert len(_kept(db_session)) == 4
+
+
+def test_proposed_midcap_stock_joins_the_watchlist_and_stays_in_its_universe(
+    db_session: Session,
+) -> None:
+    add_stock(db_session, "MID1", "sp_midcap_400")
+
+    record, _ = _update(db_session, target=4, watchlist=W[:3], candidates=["MID1"])
+
+    assert _tickers(record.added) == ["MID1"]
+    assert lists_in(db_session, "MID1") == {"sp_midcap_400", "watchlist"}
+
+
+def test_proposed_midcap_stock_with_too_little_turnover_stays_only_in_its_universe(
+    db_session: Session,
+) -> None:
+    add_stock(db_session, "MID1", "sp_midcap_400")
+
+    record, _ = _update(
+        db_session,
+        target=4,
+        watchlist=W[:3],
+        candidates=["MID1", "N1"],
+        listings={"MID1": Listing(daily_volume=1_000.0)},
+    )
+
+    assert _tickers(record.added) == ["N1"]
+    assert lists_in(db_session, "MID1") == {"sp_midcap_400"}
+
+
+def test_midcap_update_excludes_no_candidate(db_session: Session) -> None:
+    set_universe_target(db_session, UniverseKey.SP500, 55, updated_by=None)
+    set_universe_target(db_session, UniverseKey.SP_MIDCAP_400, 55, updated_by=None)
+    db_session.add(
+        UniverseUpdate(
+            universe="sp_midcap_400",
+            status=UpdateStatus.SUCCEEDED.value,
+            started_at=NOW - timedelta(days=1),
+            target_stocks=55,
+            index_symbols=["MID1"],
+            removed=[{"ticker": "MID2", "name": "MID2 Corp.", "reason": "Left."}],
+        )
+    )
+    db_session.flush()
+
+    record, _ = _update(db_session, target=4, watchlist=W[:2], candidates=["MID1", "MID2"])
+
+    assert _tickers(record.added) == ["MID1", "MID2"]
+
+
 def test_added_stock_has_its_evaluation_and_fundamentals(db_session: Session) -> None:
     _update(db_session, target=1, watchlist=[], candidates=["NEW"])
 
-    (asset,) = assets_service.list_assets(db_session, membership=AssetMembership.WATCHLIST)
+    (asset,) = assets_service.list_assets(db_session, lists=[AssetList.WATCHLIST])
     assert asset.ticker == "NEW"
     assert {criterion["name"] for criterion in asset.criteria_results} >= {"price", "history"}
     assert asset.fundamentals is not None

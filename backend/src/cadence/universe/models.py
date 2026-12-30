@@ -8,16 +8,23 @@ from sqlalchemy import DateTime, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from cadence.assets.category import UniverseKey
 from cadence.database import Base
 from cadence.watchlist.models import ChangedStock
 
 
 class UniverseUpdate(Base):
-    """One attempt to align the universe's stocks with the baseline index."""
+    """One attempt to align the stocks of a universe with its index."""
 
     __tablename__ = "universe_updates"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    universe: Mapped[str] = mapped_column(
+        String,
+        nullable=False,
+        default=UniverseKey.SP500.value,
+        server_default=UniverseKey.SP500.value,
+    )
     started_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
     )

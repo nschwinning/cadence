@@ -7,8 +7,10 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from sqlalchemy.orm import Session
+from tests.asset_list_fixtures import mark
 from tests.fakes import FakeBotSummaryAgent, RecordingNotifier
 
+from cadence.assets.category import UniverseKey
 from cadence.assets.models import Asset
 from cadence.broker.models import OrderSide
 from cadence.broker.stub import StubBroker
@@ -144,7 +146,7 @@ def test_create_whole_universe_resolves_eligible_equities(
     _add_asset(db_session, "PENNY", is_eligible=False)
     _add_asset(db_session, "BTC", category="crypto")
 
-    bot = _create(db_session, tickers=None, whole_universe=True)
+    bot = _create(db_session, tickers=None, whole_universe=UniverseKey.SP500)
 
     # Only eligible equities; ineligible + crypto excluded.
     assert {s.ticker for s in bot.symbols} == {"AAPL", "MSFT"}
@@ -153,7 +155,7 @@ def test_create_whole_universe_resolves_eligible_equities(
 def test_create_whole_universe_empty_rejected(db_session: Session) -> None:
     _add_asset(db_session, "BTC", category="crypto")  # no eligible equities
     with pytest.raises(InvalidBotConfigError):
-        _create(db_session, tickers=None, whole_universe=True)
+        _create(db_session, tickers=None, whole_universe=UniverseKey.SP500)
 
 
 def test_create_empty_ticker_set_rejected(db_session: Session) -> None:
@@ -213,11 +215,10 @@ def test_create_rejects_ineligible_asset(db_session: Session) -> None:
 
 def test_stock_being_removed_is_not_available_for_new_bots(db_session: Session) -> None:
     _add_asset(db_session, "AAPL")
-    leaving = _add_asset(db_session, "MSFT")
-    leaving.removal_requested_at = datetime(2026, 3, 2, tzinfo=UTC)
-    db_session.flush()
+    _add_asset(db_session, "MSFT")
+    mark(db_session, "MSFT")
 
-    bot = _create(db_session, tickers=None, whole_universe=True)
+    bot = _create(db_session, tickers=None, whole_universe=UniverseKey.SP500)
 
     assert [symbol.ticker for symbol in bot.symbols] == ["AAPL"]
     with pytest.raises(IneligibleAssetError):

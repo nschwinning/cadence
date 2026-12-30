@@ -55,6 +55,7 @@ function makeUpdate(overrides: Partial<WatchlistUpdate> = {}): WatchlistUpdate {
 function makeUniverseUpdate(overrides: Partial<UniverseUpdate> = {}): UniverseUpdate {
   return {
     id: 8,
+    universe: 'sp500',
     started_at: '2026-09-17T14:10:00Z',
     finished_at: '2026-09-17T14:10:03Z',
     status: 'succeeded',
@@ -264,7 +265,7 @@ describe('RunsPage', () => {
     const cells = within(link.closest('tr') as HTMLElement).getAllByRole('cell');
     expect(cells.map((cell) => cell.textContent)).toEqual([
       time('2026-09-17T14:10:00Z'),
-      'Universe update',
+      'Universe update: S&P 500',
       'succeeded',
       '2 added, 1 removed, 1 moved',
       '—',
@@ -286,10 +287,24 @@ describe('RunsPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Universe' }));
 
     expect(await screen.findByText('1 total')).toBeInTheDocument();
-    expect(screen.getByText('Universe update')).toBeInTheDocument();
+    expect(screen.getByText('Universe update: S&P 500')).toBeInTheDocument();
     expect(screen.queryByText('Watchlist update')).not.toBeInTheDocument();
     expect(requestedUrls()).not.toContain(RUNS_URL);
     expect(requestedUrls()).not.toContain(UPDATES_URL);
+  });
+
+  it('names the universe of each universe update', async () => {
+    routeGet({
+      universeUpdates: [
+        makeUniverseUpdate(),
+        makeUniverseUpdate({ id: 9, universe: 'sp_midcap_400' }),
+      ],
+    });
+
+    renderPage(<RunsPage />);
+
+    expect(await screen.findByText('Universe update: S&P 500')).toBeInTheDocument();
+    expect(screen.getByText('Universe update: S&P MidCap 400')).toBeInTheDocument();
   });
 
   it('says when the universe has not been updated yet', async () => {
@@ -298,7 +313,7 @@ describe('RunsPage', () => {
     renderPage(<RunsPage />);
     await userEvent.click(screen.getByRole('button', { name: 'Universe' }));
 
-    expect(await screen.findByText('The universe has not been updated yet.')).toBeInTheDocument();
+    expect(await screen.findByText('No universe has been updated yet.')).toBeInTheDocument();
   });
 
   it.each([RUNS_URL, UPDATES_URL, UNIVERSE_URL])('shows an error when %s fails', async (failingUrl) => {

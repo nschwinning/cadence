@@ -1,10 +1,9 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { listAssets } from '../../api/assets';
 import { useBacktestOptions, useStartBacktest } from '../../api/backtests';
 import { usePresets } from '../../api/bots';
 import { describeRequestError } from '../../api/errors';
+import { useUniverses } from '../../api/universe';
 import { AssetPicker } from '../../components/AssetPicker';
 import { QueryErrorState } from '../../components/QueryErrorState';
 import type {
@@ -13,6 +12,7 @@ import type {
   BacktestListItem,
   BacktestOptions,
   BotPreset,
+  UniverseKey,
 } from '../../types/api';
 import { StartPortfolioBacktestForm } from './StartPortfolioBacktestForm';
 import {
@@ -69,7 +69,7 @@ function BotFields({
   const start = useStartBacktest();
   const [presetKeys, setPresetKeys] = useState<readonly string[]>([]);
   const [barSizes, setBarSizes] = useState<readonly BacktestBarSize[]>(BAR_SIZES);
-  const [wholeUniverse, setWholeUniverse] = useState(true);
+  const [wholeUniverse, setWholeUniverse] = useState<UniverseKey | null>('sp500');
   const [tickers, setTickers] = useState<string[]>([]);
   const [firstDay, setFirstDay] = useState(options.start);
   const [lastDay, setLastDay] = useState(options.end);
@@ -79,20 +79,7 @@ function BotFields({
   const [slippage, setSlippage] = useState(String(options.slippage_bps));
   const [feed, setFeed] = useState<BacktestFeed>(options.feed);
 
-  const { data: universe } = useQuery({
-    queryKey: ['backtest-universe-size'],
-    queryFn: () =>
-      listAssets({
-        limit: 20,
-        offset: 0,
-        search: '',
-        sort: 'ticker',
-        direction: 'asc',
-        categories: ['stock'],
-        sectors: [],
-        membership: 'universe',
-      }),
-  });
+  const { data: universes } = useUniverses();
 
   const capitalValue = parseNumber(capital);
   const capitalValid = capitalValue > 0 && capitalValue <= MAX_CAPITAL;
@@ -107,14 +94,17 @@ function BotFields({
   const canSubmit =
     presetKeys.length > 0 &&
     barSizes.length > 0 &&
-    (wholeUniverse || tickers.length > 0) &&
+    (wholeUniverse !== null || tickers.length > 0) &&
     capitalValid &&
     testShareValid &&
     feeValid &&
     slippageValid &&
     periodValid;
 
-  const stockCount = wholeUniverse ? universe?.total : tickers.length;
+  const stockCount =
+    wholeUniverse === null
+      ? tickers.length
+      : universes?.find((universe) => universe.key === wholeUniverse)?.eligible_stocks;
   const estimate =
     stockCount === undefined || !periodValid
       ? undefined
@@ -135,7 +125,7 @@ function BotFields({
       {
         preset_keys: presetKeys,
         bar_sizes: barSizes,
-        tickers: wholeUniverse ? null : tickers,
+        ...(wholeUniverse === null ? { tickers } : { tickers: null, universe: wholeUniverse }),
         start: firstDay,
         end: lastDay,
         initial_capital: capitalValue,
@@ -210,8 +200,8 @@ function BotFields({
           onChange={setTickers}
           wholeUniverse={wholeUniverse}
           onWholeUniverseChange={setWholeUniverse}
-          wholeUniverseLabel="Test all eligible stocks"
-          wholeUniverseNote="Uses every stock that is eligible today. Stocks that were removed or delisted earlier are missing, which makes results look better than they were."
+          wholeUniverseLabel="Test all eligible stocks of one universe"
+          wholeUniverseNote="Uses every stock of this universe that is eligible today. Stocks that were removed or delisted earlier are missing, which makes results look better than they were."
         />
       </fieldset>
 
@@ -308,7 +298,7 @@ const KINDS: readonly {
   {
     value: 'portfolio',
     label: 'Portfolio backtest',
-    description: 'Runs one fixed rule system on all eligible stocks.',
+    description: 'Runs one fixed rule system on all eligible stocks of one universe.',
   },
 ];
 

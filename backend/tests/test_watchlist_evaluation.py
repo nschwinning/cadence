@@ -15,7 +15,7 @@ from cadence.assets.service import RefreshedEvaluation, refresh_evaluation
 def _evaluate(
     session: Session, listings: dict[str, Listing], broker: FakeBroker | None = None
 ) -> tuple[RefreshedEvaluation, Asset]:
-    add_stock(session, "NEW", membership="watchlist")
+    add_stock(session, "NEW", "watchlist")
     asset = session.scalars(select(Asset).where(Asset.ticker == "NEW")).one()
     result = refresh_evaluation(
         session, asset, ListedStocks(listings=listings), broker or FakeBroker()

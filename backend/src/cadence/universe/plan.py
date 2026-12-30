@@ -9,19 +9,22 @@ from fractions import Fraction
 from math import floor
 
 from cadence.broker.symbols import symbol_key
-from cadence.universe.constants import BASELINE_INDEX, MIN_SECTOR_STOCKS, TRIM_LIMIT_PERCENT
+from cadence.universe.constants import MIN_SECTOR_STOCKS, TRIM_LIMIT_PERCENT
 from cadence.universe.index import BaselineIndex, IndexStock
 
 
 @dataclass(frozen=True)
 class TrackedStock:
-    """A stock of the universe or the watchlist; ``holders`` counts active portfolios."""
+    """A stock of the universe or the watchlist.
+
+    ``sellers`` counts the active portfolios that would have to sell it if it left its list.
+    """
 
     asset_id: int
     ticker: str
     name: str
     is_pinned: bool = False
-    holders: int = 0
+    sellers: int = 0
 
 
 @dataclass(frozen=True)
@@ -110,19 +113,19 @@ def plan_update(
     """Plan an update.
 
     ``universe`` and ``watchlist`` leave out stocks being removed; ``tracked_tickers`` names
-    every stored asset, because none of those can be added.
+    every stock that cannot be added.
     """
     outside = [
-        PlannedChange(stock, f"It is not in the {BASELINE_INDEX}.")
+        PlannedChange(stock, f"It is not in the {index.name}.")
         for stock in universe
         if symbol_key(stock.ticker) not in index.keys and not stock.is_pinned
     ]
     moves = [
-        PlannedChange(stock, f"It is in the {BASELINE_INDEX}.")
+        PlannedChange(stock, f"It is in the {index.name}.")
         for stock in watchlist
         if _weight(index, stock) is not None
     ]
-    shares = sector_shares(target, Counter(stock.sector for stock in index.stocks.values()))
+    shares = _shares(index, target)
     current = _count_by_sector(index, universe)
     moved = _count_by_sector(index, [move.stock for move in moves])
     excess = {
@@ -164,6 +167,15 @@ def plan_update(
     )
 
 
+def _shares(index: BaselineIndex, target: int) -> dict[str, int]:
+    """The sectors' shares; none is larger than the sector's number of companies."""
+    companies: dict[str, set[str]] = {}
+    for stock in index.stocks.values():
+        companies.setdefault(stock.sector, set()).add(stock.company_id)
+    shares = sector_shares(target, Counter(stock.sector for stock in index.stocks.values()))
+    return {sector: min(share, len(companies[sector])) for sector, share in shares.items()}
+
+
 def _trim(
     index: BaselineIndex,
     target: int,
@@ -171,11 +183,11 @@ def _trim(
     excess: dict[str, int],
     universe: Sequence[TrackedStock],
 ) -> list[PlannedChange]:
-    """Choose the stocks to trim: unheld ones first, then the smallest."""
+    """Choose the stocks to trim: those nobody would have to sell first, then the smallest."""
     limit = (target * TRIM_LIMIT_PERCENT + 99) // 100
     # A stock without a weight is missing in one of the lists and stays.
     trimmable = [
-        (stock.holders > 0, weight, stock)
+        (stock.sellers > 0, weight, stock)
         for stock in universe
         if not stock.is_pinned and (weight := _weight(index, stock)) is not None
     ]

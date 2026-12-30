@@ -3,7 +3,12 @@ import type { ReactNode } from 'react';
 import axios from 'axios';
 import { useSetAssetPinned } from '../../api/assets';
 import { describeRequestError } from '../../api/errors';
-import { useSetUniverseTarget, useUniversePreview, useUniverseState } from '../../api/universe';
+import {
+  useSetUniverseTarget,
+  useUniversePreview,
+  useUniverses,
+  useUniverseState,
+} from '../../api/universe';
 import { RequireRole } from '../../auth/RequireRole';
 import { BUTTON_CLASS, Card } from '../../components/Card';
 import { ChangedStockText } from '../../components/ChangedStockText';
@@ -11,21 +16,23 @@ import { LastUpdateSummary } from '../../components/LastUpdateSummary';
 import { QueryErrorState } from '../../components/QueryErrorState';
 import type {
   ChangedStock,
+  Universe,
+  UniverseKey,
   UniversePreview,
+  UniverseSalePreview,
   UniverseSectorPreview,
   UniverseState,
   UniverseUpdate,
 } from '../../types/api';
 
-/** Allowed target number of stocks; the backend enforces the same range. */
-const MIN_STOCKS = 55;
-const MAX_STOCKS = 400;
+/** The allowed target numbers of stocks of a universe. */
+type TargetLimits = Pick<Universe, 'min_target_stocks' | 'max_target_stocks'>;
 
-/** The entered number, or `null` unless it is a whole number in the allowed range. */
-function parseTarget(text: string): number | null {
+/** The entered number, or `null` unless it is a whole number within `limits`. */
+function parseTarget(text: string, limits: TargetLimits): number | null {
   if (!/^\d+$/.test(text.trim())) return null;
   const stocks = Number(text);
-  return stocks >= MIN_STOCKS && stocks <= MAX_STOCKS ? stocks : null;
+  return stocks >= limits.min_target_stocks && stocks <= limits.max_target_stocks ? stocks : null;
 }
 
 /** Why there is no preview; a 503 names the index list that is unavailable. */
@@ -113,7 +120,22 @@ function SectorTable({ sectors }: { readonly sectors: readonly UniverseSectorPre
   );
 }
 
-function Preview({ preview }: { readonly preview: UniversePreview }) {
+function HeldBy({ stock }: { readonly stock: UniverseSalePreview }) {
+  if (stock.portfolios === 0) return null;
+  return (
+    <span className="shrink-0 text-xs text-amber-800">
+      Held by {stock.portfolios} {stock.portfolios === 1 ? 'portfolio' : 'portfolios'}
+    </span>
+  );
+}
+
+function Preview({
+  preview,
+  universe,
+}: {
+  readonly preview: UniversePreview;
+  readonly universe: UniverseKey;
+}) {
   const pin = useSetAssetPinned();
   return (
     <div className="flex flex-col gap-4 rounded border border-slate-200 bg-slate-50 p-4">
@@ -145,21 +167,20 @@ function Preview({ preview }: { readonly preview: UniversePreview }) {
                 className={BUTTON_CLASS}
                 disabled={pin.isPending}
                 aria-label={`Keep ${stock.ticker}`}
-                onClick={() => pin.mutate({ id: stock.asset_id, isPinned: true })}
+                onClick={() => pin.mutate({ id: stock.asset_id, universe, isPinned: true })}
               >
                 Keep
               </button>
-              {stock.portfolios > 0 && (
-                <span className="text-xs text-amber-800">
-                  Held by {stock.portfolios}{' '}
-                  {stock.portfolios === 1 ? 'portfolio' : 'portfolios'}
-                </span>
-              )}
+              <HeldBy stock={stock} />
             </div>
           )}
         />
         <PreviewList title="To add" stocks={preview.added} />
-        <PreviewList title="To move from the watchlist" stocks={preview.moved} />
+        <PreviewList
+          title="To move from the watchlist"
+          stocks={preview.moved}
+          renderActions={(stock) => <HeldBy stock={stock} />}
+        />
       </div>
       <p className="text-sm text-slate-500">
         A stock to add is replaced by the next largest one of its sector if it turns out not to be
@@ -169,14 +190,23 @@ function Preview({ preview }: { readonly preview: UniversePreview }) {
   );
 }
 
-function TargetForm({ state }: { readonly state: UniverseState }) {
+function TargetForm({
+  state,
+  limits,
+}: {
+  readonly state: UniverseState;
+  readonly limits: TargetLimits;
+}) {
   const save = useSetUniverseTarget();
   const [entered, setEntered] = useState<string | null>(null);
   const [previewedTarget, setPreviewedTarget] = useState<number | null>(null);
 
   const text = entered ?? String(state.target_stocks ?? '');
-  const target = parseTarget(text);
-  const preview = useUniversePreview(target === previewedTarget ? previewedTarget : null);
+  const target = parseTarget(text, limits);
+  const preview = useUniversePreview({
+    universe: state.universe,
+    target: target === previewedTarget ? previewedTarget : null,
+  });
   const canSave =
     target !== null &&
     target === previewedTarget &&
@@ -191,12 +221,15 @@ function TargetForm({ state }: { readonly state: UniverseState }) {
     else setPreviewedTarget(target);
   };
   const submit = (next: number | null) => {
-    save.mutate(next, {
-      onSuccess: () => {
-        setEntered(null);
-        setPreviewedTarget(null);
+    save.mutate(
+      { universe: state.universe, stocks: next },
+      {
+        onSuccess: () => {
+          setEntered(null);
+          setPreviewedTarget(null);
+        },
       },
-    });
+    );
   };
 
   return (
@@ -214,8 +247,8 @@ function TargetForm({ state }: { readonly state: UniverseState }) {
         <input
           id="universe-target"
           type="number"
-          min={MIN_STOCKS}
-          max={MAX_STOCKS}
+          min={limits.min_target_stocks}
+          max={limits.max_target_stocks}
           step={1}
           value={text}
           disabled={save.isPending}
@@ -253,7 +286,7 @@ function TargetForm({ state }: { readonly state: UniverseState }) {
       </form>
       <p aria-live="polite" className="text-sm text-slate-600">
         {target === null
-          ? `Enter a whole number from ${MIN_STOCKS} to ${MAX_STOCKS}.`
+          ? `Enter a whole number from ${limits.min_target_stocks} to ${limits.max_target_stocks}.`
           : 'Look at the preview before you save a new target.'}
       </p>
       {save.isError && (
@@ -266,14 +299,17 @@ function TargetForm({ state }: { readonly state: UniverseState }) {
           Could not load the preview. {previewErrorMessage(preview.error)}
         </p>
       )}
-      {preview.isSuccess && <Preview preview={preview.data} />}
+      {preview.isSuccess && <Preview preview={preview.data} universe={state.universe} />}
     </div>
   );
 }
 
-/** The automatic monthly update of the universe: its index, target, last result and setting. */
-export function MonthlyUpdateCard() {
-  const { data: state, isPending, isError, error, refetch, isFetching } = useUniverseState();
+/** The automatic monthly update of a universe: its index, target, last result and setting. */
+export function MonthlyUpdateCard({ universe }: { readonly universe: UniverseKey }) {
+  const { data: state, isPending, isError, error, refetch, isFetching } =
+    useUniverseState(universe);
+  const { data: universes } = useUniverses();
+  const limits = universes?.find(({ key }) => key === universe);
   return (
     <Card title="Monthly update">
       <div className="flex flex-col gap-4 p-4">
@@ -303,15 +339,25 @@ export function MonthlyUpdateCard() {
                   : `Target: ${state.target_stocks} stocks, split among the sectors like the index.`}{' '}
                 Current number: {state.current_stocks} stocks.
               </p>
+              {state.target_stocks !== null && (
+                <p className="mt-1 text-slate-500">
+                  The number can be about 10% above or below the target. One update removes at most
+                  5% of the target from sectors that are too large, pinned stocks outside the index
+                  come on top, and a place stays open while the data of its stock is missing. A much
+                  lower target takes several months to reach.
+                </p>
+              )}
             </div>
             <p className="text-sm text-amber-800">
               Portfolios sell removed stocks right away, whatever their rebalance schedule. A new
               target takes effect within one trading day, or at the start of next month if this
               month&apos;s update has already succeeded.
             </p>
-            <RequireRole role="admin">
-              <TargetForm state={state} />
-            </RequireRole>
+            {limits && (
+              <RequireRole role="admin">
+                <TargetForm state={state} limits={limits} />
+              </RequireRole>
+            )}
             <LastUpdate update={state.last_update} />
           </>
         )}

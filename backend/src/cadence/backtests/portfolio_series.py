@@ -8,7 +8,7 @@ from datetime import date
 from math import inf
 
 from cadence.backtests.calendar import trading_days
-from cadence.backtests.constants import MARKET_SYMBOL, PortfolioSeries
+from cadence.backtests.constants import MARKET_SERIES, PortfolioSeries, series_of
 from cadence.backtests.portfolio_documents import (
     MonthlyRanking,
     PortfolioSettings,
@@ -27,6 +27,7 @@ from cadence.backtests.portfolio_simulator import (
 )
 from cadence.paper_trading.constants import RebalanceCadence
 from cadence.portfolio_rules.rules import PortfolioDecision, RuleVariant
+from cadence.universe.constants import UNIVERSES
 
 
 @dataclass(frozen=True)
@@ -74,15 +75,14 @@ def simulate_all_series(
 ) -> dict[PortfolioSeries, SeriesResult]:
     """Run every simulation; all of them share period, capital and the readings of a day.
 
-    ``market_prices`` are those of SPY, kept apart because the rules must not rank it.
+    ``market_prices`` are those of the index fund, kept apart because the rules must not rank it.
     """
     days = trading_days(settings.start, settings.end)
-    rankings: dict[PortfolioSeries, list[MonthlyRanking]] = {
-        series: [] for series in PortfolioSeries
-    }
+    all_series = series_of(settings.universe)
+    rankings: dict[PortfolioSeries, list[MonthlyRanking]] = {series: [] for series in all_series}
     simulators = {
         series: _simulator(series, settings, prices, market_prices, days[0], rankings[series])
-        for series in PortfolioSeries
+        for series in all_series
     }
     simulate_together(simulators.values(), days[0], days[-1], read)
     return {
@@ -101,6 +101,7 @@ def _simulator(
 ) -> PortfolioSimulator:
     """The simulator of one series, which adds its monthly rankings to ``rankings``."""
     rules = RULES_SERIES.get(series)
+    is_market = series is MARKET_SERIES[settings.universe]
     has_higher_costs = (
         rules.has_higher_costs if rules else series is PortfolioSeries.EQUAL_WEIGHT_10BPS
     )
@@ -116,8 +117,8 @@ def _simulator(
     if rules is not None:
         choose = follow_rules(settings.variants[rules.variant], prices.closes.keys(), record)
         limits = settings.limits
-    elif series is PortfolioSeries.SPY:
-        choose = hold(MARKET_SYMBOL)
+    elif is_market:
+        choose = hold(UNIVERSES[settings.universe].fund)
         # An endless drift band keeps the position as it was bought.
         limits = TradingLimits(cash_reserve=0.0, drift_band=inf)
     else:
@@ -125,7 +126,7 @@ def _simulator(
         # The many small positions could never reach a drift band or a minimum trade.
         limits = TradingLimits(cash_reserve=settings.limits.cash_reserve)
     return PortfolioSimulator(
-        market_prices if series is PortfolioSeries.SPY else prices,
+        market_prices if is_market else prices,
         first_day,
         cadence=schedule,
         capital=settings.initial_capital,

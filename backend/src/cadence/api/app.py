@@ -34,6 +34,7 @@ from cadence.api.routers import (
     system_router,
     technical_indicators_router,
     universe_router,
+    universes_router,
     watchlist_router,
 )
 from cadence.auth import authorize
@@ -186,6 +187,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_router, prefix="/api/v1")
     app.include_router(platform_credentials_router, prefix="/api/v1")
     app.include_router(universe_router, prefix="/api/v1")
+    app.include_router(universes_router, prefix="/api/v1")
     app.include_router(watchlist_router, prefix="/api/v1")
 
     return app
