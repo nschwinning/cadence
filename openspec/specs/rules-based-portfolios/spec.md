@@ -98,12 +98,12 @@ churn settings.
 ### Requirement: Scheduled rules-based rebalance
 
 A rebalance of a rules-based portfolio SHALL apply the portfolio's rule version (the main variant of the
-portfolio rules, or the variant without indicators) to the owner's eligible universe stocks, the
-watchlist stocks if the portfolio includes them, and the current holdings, and SHALL trade toward the resulting
+portfolio rules, or the variant without indicators) to the eligible stocks of its universe, the watchlist
+stocks if the portfolio includes them, and the current holdings, and SHALL trade toward the resulting
 weights. It SHALL run at the first scheduled rebalance after the build. After that it SHALL run at every
 scheduled rebalance of a trading day (daily), at the first one of each calendar week starting on Monday
-(weekly), or at the first one of each calendar month (monthly). It SHALL NOT call an AI and SHALL NOT
-add assets to the universe.
+(weekly), or at the first one of each calendar month (monthly). It SHALL NOT call an AI and SHALL NOT add
+assets to the universe.
 
 #### Scenario: First trading day of a month
 
@@ -240,15 +240,33 @@ built before this option SHALL have it off.
 
 #### Scenario: Young stock moves to the universe
 
-- **WHEN** a portfolio with the option holds a watchlist stock with 3 years of prices and the stock moves to the universe
+- **WHEN** a portfolio with the option holds a watchlist stock with 3 years of prices and the stock moves to
+  the universe of the portfolio
 - **THEN** the next rebalance SHALL rank it as before and SHALL NOT sell it as no longer eligible
 
 #### Scenario: Removed from the watchlist
 
-- **WHEN** a portfolio with the option holds a watchlist stock that is no longer on the watchlist or in the universe
+- **WHEN** a portfolio with the option holds a watchlist stock that is no longer on the watchlist or in the
+  portfolio's universe
 - **THEN** the next rebalance SHALL sell it as no longer eligible
 
 #### Scenario: Backtest
 
 - **WHEN** a user starts a portfolio backtest
-- **THEN** it SHALL use eligible universe stocks only
+- **THEN** it SHALL use eligible stocks of the chosen universe only
+
+### Requirement: Universe of a rules-based portfolio
+
+A user SHALL be able to choose the universe when building a rules-based portfolio; without a choice it
+SHALL be the S&P 500. In this specification, "the universe" is the universe of the portfolio. The rules,
+their ranking and their limits SHALL be the same for every universe.
+
+#### Scenario: MidCap portfolio
+
+- **WHEN** a rules-based portfolio with the S&P MidCap 400 universe and without the watchlist is rebalanced
+- **THEN** only eligible stocks of that universe and the current holdings SHALL be ranked
+
+#### Scenario: Universe not given
+
+- **WHEN** a client asks for a rules-based portfolio without naming a universe
+- **THEN** the system SHALL build one with the S&P 500 universe

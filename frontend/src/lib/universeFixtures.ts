@@ -1,6 +1,7 @@
-import type { AssetListEntry, Universe } from '../types/api';
+import type { AssetListEntry, CryptoUniverse, StockUniverse } from '../types/api';
 
-export const SP500: Universe = {
+export const SP500: StockUniverse = {
+  kind: 'index',
   key: 'sp500',
   name: 'S&P 500',
   index: 'S&P 500',
@@ -13,7 +14,7 @@ export const SP500: Universe = {
   last_update: null,
 };
 
-export const MIDCAP: Universe = {
+export const MIDCAP: StockUniverse = {
   ...SP500,
   key: 'sp_midcap_400',
   name: 'S&P MidCap 400',
@@ -25,12 +26,22 @@ export const MIDCAP: Universe = {
   eligible_stocks: 55,
 };
 
-export const EMPTY_MIDCAP: Universe = {
+export const EMPTY_MIDCAP: StockUniverse = {
   ...MIDCAP,
   target_stocks: null,
   current_stocks: 0,
   eligible_stocks: 0,
 };
+
+export const CRYPTO: CryptoUniverse = {
+  kind: 'crypto',
+  key: 'crypto',
+  name: 'Crypto',
+  current_assets: 4,
+  eligible_assets: 3,
+};
+
+export const EMPTY_CRYPTO: CryptoUniverse = { ...CRYPTO, current_assets: 0, eligible_assets: 0 };
 
 export const UNIVERSES_URL = '/api/v1/universes';
 

@@ -85,8 +85,6 @@ export function makeOverview(
         sectors_count: 8,
         top_sector_key: 'technology',
         top_sector_share: 0.25,
-        top_category_key: 'stock',
-        top_category_share: 0.6,
       },
     ],
     universe_performers: {

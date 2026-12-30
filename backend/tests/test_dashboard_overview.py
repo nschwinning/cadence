@@ -20,7 +20,7 @@ from tests.fakes import FakeBroker, FakeMarketDataProvider
 from cadence.ai_portfolio.constants import EventStatus, EventType
 from cadence.ai_portfolio.models import AIPortfolioEvent
 from cadence.assets import service as assets_service
-from cadence.assets.category import AssetList
+from cadence.assets.category import AssetCategory, AssetList
 from cadence.assets.market_data import AssetInfo, HistoryBar
 from cadence.broker.base import ConnectionError as BrokerConnectionError
 from cadence.broker.stub import StubBroker
@@ -513,14 +513,11 @@ def test_universe_balance_reflects_current_composition(db_session: Session) -> N
         now=_NOW,
     )
 
-    [balance] = overview.universe_balances
-    assert balance.total == 3
-    assert balance.eligible == 3
-    assert balance.ineligible == 0
-    # technology, financial-services, and the "no sector" bucket for crypto.
-    assert balance.sectors_count == 3
-    assert balance.top_category_key == "stock"
-    assert balance.top_category_share == 2 / 3
+    [stocks, crypto] = overview.universe_balances
+    assert (stocks.universe, stocks.total, stocks.eligible, stocks.ineligible) == ("sp500", 2, 2, 0)
+    assert stocks.sectors_count == 2
+    assert (crypto.universe, crypto.total, crypto.eligible, crypto.ineligible) == ("crypto", 1, 1, 0)
+    assert (crypto.sectors_count, crypto.top_sector_key, crypto.top_sector_share) == (None,) * 3
 
 
 def test_universe_balance_leaves_out_watchlist_assets(db_session: Session) -> None:
@@ -530,14 +527,13 @@ def test_universe_balance_leaves_out_watchlist_assets(db_session: Session) -> No
         "WATCH",
         _provider(sector_key="energy"),
         _broker(),
-        asset_list=AssetList.WATCHLIST,
+        lists={AssetCategory.STOCK: AssetList.WATCHLIST},
     )
 
-    [balance] = _overview(db_session).universe_balances
+    [stocks, _crypto] = _overview(db_session).universe_balances
 
-    assert (balance.total, balance.eligible, balance.ineligible) == (3, 3, 0)
-    assert balance.sectors_count == 3
-    assert balance.top_category_share == 2 / 3
+    assert (stocks.total, stocks.eligible, stocks.ineligible) == (2, 2, 0)
+    assert stocks.sectors_count == 2
 
 
 def test_universe_balance_is_range_independent(db_session: Session) -> None:

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import timedelta
 
-from cadence.assets.category import UniverseKey
+from cadence.assets.category import AssetUniverse, UniverseKey
 from cadence.paper_trading.constants import Benchmark
 
 
@@ -41,7 +41,7 @@ class Universe:
 
 _FUND_FILES = "https://www.ssga.com/library-content/products/fund-data/etfs/us"
 
-#: All universes in the order they are shown and updated.
+#: All stock universes in the order they are shown and updated.
 UNIVERSES: dict[UniverseKey, Universe] = {
     universe.key: universe
     for universe in (
@@ -73,6 +73,16 @@ UNIVERSES: dict[UniverseKey, Universe] = {
         ),
     )
 }
+
+CRYPTO_UNIVERSE_NAME = "Crypto"
+
+
+def universe_name(universe: AssetUniverse) -> str:
+    """The name users see for any universe."""
+    if universe is AssetUniverse.CRYPTO:
+        return CRYPTO_UNIVERSE_NAME
+    return UNIVERSES[UniverseKey(universe.value)].name
+
 
 #: The sectors of the indexes as their lists name them.
 INDEX_SECTORS = frozenset(

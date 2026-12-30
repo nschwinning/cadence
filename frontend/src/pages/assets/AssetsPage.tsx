@@ -13,13 +13,18 @@ import {
   type AssetPageSize,
 } from '../../api/assets';
 import { BeingRemovedBadge, PinnedBadge } from '../../components/AssetMarks';
-import { CategoryBadge, CATEGORY_STYLES } from '../../components/CategoryBadge';
+import { CATEGORY_STYLES } from '../../components/CategoryBadge';
 import { SectorBadge, SECTOR_STYLES } from '../../components/SectorBadge';
 import { BreakdownTile } from '../../components/dashboard/BreakdownTile';
 import { useDashboardMetrics } from '../../api/dashboard';
 import { describeRequestError } from '../../api/errors';
 import { useUniverses } from '../../api/universe';
-import { inList, parseUniverseKey, UNIVERSE_NAMES } from '../../lib/universes';
+import {
+  inList,
+  isEmptyUniverse,
+  parseAssetUniverse,
+  UNIVERSE_NAMES,
+} from '../../lib/universes';
 import { RecommendAssetsCard } from './RecommendAssetsCard';
 import { MonthlyUpdateCard } from './MonthlyUpdateCard';
 import { UniverseEvaluationPanel } from './UniverseEvaluationPanel';
@@ -29,9 +34,10 @@ import type {
   AssetCategory,
   AssetSortDirection,
   AssetSortField,
+  AssetUniverse,
   CriterionResult,
+  DashboardBreakdownEntry,
   Sector,
-  UniverseKey,
 } from '../../types/api';
 import { RequireRole } from '../../auth/RequireRole';
 
@@ -56,6 +62,11 @@ function humanize(key: string): string {
   return key.replace(/[-_]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+/** The entries of the sector chart; none if no stock has a sector. */
+function sectorEntries(entries: DashboardBreakdownEntry[]): DashboardBreakdownEntry[] {
+  return entries.every(({ key }) => key === 'no sector') ? [] : entries;
+}
+
 /**
  * Human-readable label for a failed eligibility criterion, built from the
  * criterion's own `threshold`. Deriving the label from the actual threshold (not
@@ -78,7 +89,7 @@ function criterionLabel(c: CriterionResult): string {
 }
 
 /** Map an axios error from POST /assets to a user-facing message. */
-function addErrorMessage(error: unknown, universe: UniverseKey): string {
+function addErrorMessage(error: unknown, universe: AssetUniverse): string {
   if (axios.isAxiosError(error)) {
     switch (error.response?.status) {
       case 409:
@@ -149,8 +160,7 @@ function NotTradableBadge({ asset }: { asset: Asset }) {
 }
 
 /** What happens to an asset that is removed from `universe`. */
-function removalConsequence(asset: Asset, universe: UniverseKey): string {
-  if (asset.category === 'crypto') return 'It is in every universe and will be deleted from all.';
+function removalConsequence(asset: Asset, universe: AssetUniverse): string {
   const others = asset.lists.filter((entry) => entry.list !== universe);
   if (others.length === 0) return 'It is in no other list and will be deleted.';
   return `It stays ${others.map((entry) => inList(entry.list)).join(' and ')}.`;
@@ -162,7 +172,7 @@ function DeleteControl({
   universe,
 }: {
   readonly asset: Asset;
-  readonly universe: UniverseKey;
+  readonly universe: AssetUniverse;
 }) {
   const deleteAsset = useDeleteAsset();
   const [isConfirming, setIsConfirming] = useState(false);
@@ -186,9 +196,7 @@ function DeleteControl({
       className="ml-auto flex w-56 flex-col items-end gap-2 text-xs"
     >
       <p className="text-slate-700">
-        {asset.category === 'crypto'
-          ? `Delete ${asset.ticker}?`
-          : `Remove ${asset.ticker} from the ${UNIVERSE_NAMES[universe]} universe?`}{' '}
+        {`Remove ${asset.ticker} from the ${UNIVERSE_NAMES[universe]} universe?`}{' '}
         {removalConsequence(asset, universe)}
       </p>
       <div className="flex gap-2">
@@ -224,7 +232,7 @@ function DeleteControl({
   );
 }
 
-function AssetRow({ asset, universe }: { asset: Asset; universe: UniverseKey }) {
+function AssetRow({ asset, universe }: { asset: Asset; universe: AssetUniverse }) {
   const entry = asset.lists.find(({ list }) => list === universe);
 
   return (
@@ -239,12 +247,11 @@ function AssetRow({ asset, universe }: { asset: Asset; universe: UniverseKey }) 
         </Link>
       </td>
       <td className="px-4 py-3 text-slate-700">{asset.name ?? '—'}</td>
-      <td className="px-4 py-3">
-        <CategoryBadge category={asset.category} />
-      </td>
-      <td className="px-4 py-3">
-        <SectorBadge sector={asset.sector} />
-      </td>
+      {universe !== 'crypto' && (
+        <td className="px-4 py-3">
+          <SectorBadge sector={asset.sector} />
+        </td>
+      )}
       <td className="px-4 py-3 text-right tabular-nums text-slate-700">
         {formatUsd(asset.market_cap_usd)}
       </td>
@@ -434,7 +441,7 @@ function readStoredPageSize(): AssetPageSize {
 
 export function AssetsPage() {
   const [searchParams] = useSearchParams();
-  const universe = parseUniverseKey(searchParams.get('universe'));
+  const universe = parseAssetUniverse(searchParams.get('universe'));
   return (
     <section className="flex flex-col gap-6">
       <h1 className="text-2xl font-bold tracking-tight text-slate-900">Assets</h1>
@@ -446,12 +453,14 @@ export function AssetsPage() {
 }
 
 /** Everything on the page that refers to one universe. */
-function UniverseAssets({ universe }: { readonly universe: UniverseKey }) {
+function UniverseAssets({ universe }: { readonly universe: AssetUniverse }) {
   const name = UNIVERSE_NAMES[universe];
   const addAsset = useAddAsset();
   const { data: metrics } = useDashboardMetrics(universe);
   const { data: universes } = useUniverses();
-  const isWithoutStocks = universes?.find(({ key }) => key === universe)?.current_stocks === 0;
+  const shown = universes?.find(({ key }) => key === universe);
+  const isEmpty = shown !== undefined && isEmptyUniverse(shown);
+  const isCrypto = universe === 'crypto';
 
   const [ticker, setTicker] = useState('');
   const [search, setSearch] = useState('');
@@ -460,7 +469,6 @@ function UniverseAssets({ universe }: { readonly universe: UniverseKey }) {
   const [sort, setSort] = useState<AssetSortField>(DEFAULT_ASSET_SORT);
   const [direction, setDirection] =
     useState<AssetSortDirection>(DEFAULT_ASSET_DIRECTION);
-  const [categories, setCategories] = useState<AssetCategory[]>([]);
   const [sectors, setSectors] = useState<Sector[]>([]);
   const universeHeadingRef = useRef<HTMLHeadingElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -483,7 +491,7 @@ function UniverseAssets({ universe }: { readonly universe: UniverseKey }) {
     search: debouncedSearch,
     sort,
     direction,
-    categories,
+    categories: [],
     sectors,
     lists: [universe],
   });
@@ -495,14 +503,6 @@ function UniverseAssets({ universe }: { readonly universe: UniverseKey }) {
       setSort(field);
       setDirection('asc');
     }
-  };
-
-  const handleCategoryToggle = (category: AssetCategory) => {
-    setCategories((prev) =>
-      prev.includes(category)
-        ? prev.filter((c) => c !== category)
-        : [...prev, category],
-    );
   };
 
   const handleSectorToggle = (sector: Sector) => {
@@ -530,8 +530,7 @@ function UniverseAssets({ universe }: { readonly universe: UniverseKey }) {
 
   const total = data?.pages[0]?.total ?? 0;
   const isSearching = debouncedSearch.trim().length > 0;
-  const isFiltering =
-    isSearching || categories.length > 0 || sectors.length > 0;
+  const isFiltering = isSearching || sectors.length > 0;
 
   const focusUniverse = () => {
     const el = universeHeadingRef.current;
@@ -571,32 +570,31 @@ function UniverseAssets({ universe }: { readonly universe: UniverseKey }) {
 
   return (
     <>
-      {isWithoutStocks && (
+      {isCrypto && (
+        <p className="text-sm text-slate-600">
+          Crypto follows no index and has no monthly update. Assets are added here by hand or by a
+          recommendation.
+        </p>
+      )}
+      {isEmpty && (
         <p className="rounded border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
-          The {name} universe has no stocks yet. Setting a target for the monthly update fills it.
+          {isCrypto
+            ? `The ${name} universe has no assets yet. Add them or get them recommended below.`
+            : `The ${name} universe has no stocks yet. Setting a target for the monthly update fills it.`}
         </p>
       )}
 
-      {/* Composition donuts — equal-sized tiles, sourced from the metrics read. */}
-      {metrics?.assets && (
-        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
-          <BreakdownTile
-            title="By category"
-            entries={metrics.assets.by_category}
-            formatKey={humanize}
-          />
-          <BreakdownTile
-            title="By sector"
-            entries={metrics.assets.by_sector}
-            formatKey={humanize}
-          />
-        </div>
+      {!isCrypto && metrics?.assets && (
+        <BreakdownTile
+          title="By sector"
+          entries={sectorEntries(metrics.assets.by_sector)}
+          formatKey={humanize}
+        />
       )}
 
-      {/* AI assessment of the whole universe, directly below the donuts. */}
       <UniverseEvaluationPanel universe={universe} />
 
-      <MonthlyUpdateCard universe={universe} />
+      {universe !== 'crypto' && <MonthlyUpdateCard universe={universe} />}
 
       {/* Add / Recommend — two-column grid (stacks on mobile, equal height ≥ md).
           Both change the shared universe, so they are admin-only. */}
@@ -607,7 +605,7 @@ function UniverseAssets({ universe }: { readonly universe: UniverseKey }) {
           <h2 className="text-lg font-semibold text-slate-900">Add an asset</h2>
           <p className="mt-1 text-sm text-slate-500">
             Enter a ticker symbol to fetch its market data, evaluate eligibility and add it to the{' '}
-            {name} universe. Crypto is added to every universe.
+            {name} universe.
           </p>
           <form onSubmit={handleAdd} className="mt-4 flex items-start gap-2">
             <div className="flex-1">
@@ -619,7 +617,7 @@ function UniverseAssets({ universe }: { readonly universe: UniverseKey }) {
                 type="text"
                 value={ticker}
                 onChange={(e) => setTicker(e.target.value)}
-                placeholder="e.g. AAPL"
+                placeholder={isCrypto ? 'e.g. BTC-USD' : 'e.g. AAPL'}
                 autoComplete="off"
                 className="w-full rounded border border-slate-300 px-3 py-2 text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
               />
@@ -701,18 +699,14 @@ function UniverseAssets({ universe }: { readonly universe: UniverseKey }) {
                 className="w-full rounded border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
               />
             </div>
-            <MultiSelectDropdown
-              label="Categories"
-              options={CATEGORY_OPTIONS}
-              selected={categories}
-              onToggle={handleCategoryToggle}
-            />
-            <MultiSelectDropdown
-              label="Sectors"
-              options={SECTOR_OPTIONS}
-              selected={sectors}
-              onToggle={handleSectorToggle}
-            />
+            {!isCrypto && (
+              <MultiSelectDropdown
+                label="Sectors"
+                options={SECTOR_OPTIONS}
+                selected={sectors}
+                onToggle={handleSectorToggle}
+              />
+            )}
           </div>
         </div>
 
@@ -765,8 +759,7 @@ function UniverseAssets({ universe }: { readonly universe: UniverseKey }) {
                     onSort={handleSort}
                     className="px-4 py-3"
                   />
-                  <th className="px-4 py-3">Category</th>
-                  <th className="px-4 py-3">Sector</th>
+                  {!isCrypto && <th className="px-4 py-3">Sector</th>}
                   <th className="px-4 py-3 text-right">Market Cap ($)</th>
                   <th className="px-4 py-3 text-right">Avg Daily Turnover ($)</th>
                   <th className="px-4 py-3 text-right">History</th>

@@ -21,6 +21,7 @@ from cadence.recommendations.agent import (
     EligibilityCriteria,
     OpenAIRecommenderAgent,
     RecommendationOutput,
+    build_crypto_recommendation_prompt,
     build_recommendation_prompt,
     default_eligibility_criteria,
 )
@@ -67,18 +68,16 @@ def _populated_composition() -> UniverseComposition:
     )
 
 
-def test_prompt_includes_categories_and_thresholds() -> None:
+def test_prompt_asks_for_stocks_and_names_the_thresholds() -> None:
     prompt = build_recommendation_prompt(
-        categories=["stock", "crypto"],
         count=7,
         criteria=_criteria(),
         composition=_empty_composition(),
         exclude_tickers=[],
     )
 
-    assert "stock" in prompt
-    assert "crypto" in prompt
-    assert "7" in prompt
+    assert "Find up to 7 distinct stocks" in prompt
+    assert "no crypto" in prompt
     # Thresholds appear (thousands-separated).
     assert "2,000,000" in prompt
     assert "1,000,000,000" in prompt
@@ -88,7 +87,6 @@ def test_prompt_includes_categories_and_thresholds() -> None:
 
 def test_prompt_includes_composition_and_diversification_steer() -> None:
     prompt = build_recommendation_prompt(
-        categories=["stock"],
         count=3,
         criteria=_criteria(),
         composition=_populated_composition(),
@@ -109,7 +107,6 @@ def test_prompt_includes_composition_and_diversification_steer() -> None:
 
 def test_prompt_names_the_universe_of_the_run() -> None:
     prompt = build_recommendation_prompt(
-        categories=["stock"],
         count=3,
         criteria=_criteria(),
         composition=_populated_composition(),
@@ -124,7 +121,6 @@ def test_prompt_names_the_universe_of_the_run() -> None:
 
 def test_prompt_handles_empty_universe() -> None:
     prompt = build_recommendation_prompt(
-        categories=["stock"],
         count=3,
         criteria=_criteria(),
         composition=_empty_composition(),
@@ -138,7 +134,6 @@ def test_prompt_handles_empty_universe() -> None:
 
 def test_prompt_lists_excluded_tickers() -> None:
     prompt = build_recommendation_prompt(
-        categories=["stock"],
         count=3,
         criteria=_criteria(),
         composition=_populated_composition(),
@@ -151,6 +146,16 @@ def test_prompt_lists_excluded_tickers() -> None:
     assert "SAP.DE" in prompt
     assert "already in the universe" in prompt
     assert "Do NOT propose" in prompt
+
+
+def test_crypto_prompt_asks_only_for_crypto_and_names_no_index_or_sector() -> None:
+    prompt = build_crypto_recommendation_prompt(4, _criteria(), ["BTC-USD"])
+
+    assert "up to 4 distinct crypto assets for the Crypto universe" in prompt
+    assert "Propose only crypto" in prompt
+    assert "BTC-USD" in prompt
+    assert "index" not in prompt
+    assert "sector" not in prompt
 
 
 def test_default_criteria_match_asset_constants() -> None:

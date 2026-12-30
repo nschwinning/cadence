@@ -23,7 +23,13 @@ from cadence.api.schemas import (
     FundamentalsRefreshRead,
 )
 from cadence.assets import service
-from cadence.assets.category import UNIVERSE_LISTS, AssetCategory, AssetList, UniverseKey
+from cadence.assets.category import (
+    UNIVERSE_LISTS,
+    AssetCategory,
+    AssetList,
+    AssetUniverse,
+    UniverseKey,
+)
 from cadence.assets.errors import (
     AssetBeingRemovedError,
     AssetEvaluationUnavailableError,
@@ -53,7 +59,7 @@ from cadence.broker import Broker
 from cadence.credentials.errors import MissingKeysError
 from cadence.database import get_db
 from cadence.platform_settings.service import get_universe_target
-from cadence.universe.constants import UNIVERSES
+from cadence.universe.constants import universe_name
 
 router = APIRouter(prefix="/assets", tags=["assets"])
 
@@ -105,7 +111,7 @@ def create_asset(
             payload.ticker,
             provider,
             broker,
-            asset_list=AssetList(payload.universe.value),
+            lists=service.lists_for(payload.universe),
             fundamentals=fundamentals,
         )
     except DuplicateAssetError as exc:
@@ -124,11 +130,10 @@ def create_asset(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
-    if (
-        asset.category == AssetCategory.STOCK.value
-        and get_universe_target(db, payload.universe) is not None
-    ):
-        service.set_pinned(db, asset.id, payload.universe, True)
+    if payload.universe is not AssetUniverse.CRYPTO:
+        stock_universe = UniverseKey(payload.universe.value)
+        if get_universe_target(db, stock_universe) is not None:
+            service.set_pinned(db, asset.id, stock_universe, True)
     return AssetRead.model_validate(asset)
 
 
@@ -189,7 +194,7 @@ def list_assets(
 
     Ordered by ``sort``/``direction`` (default ticker asc). ``search`` and the
     repeatable ``category`` and ``sector`` filters compose across the selected ``list``.
-    Every universe includes the crypto assets.
+    Crypto is only in the Crypto universe.
     """
     if limit not in ALLOWED_PAGE_SIZES:
         raise HTTPException(
@@ -273,12 +278,12 @@ def _evaluation_response(
 def get_universe_evaluation(
     db: DbSession,
     agent: EvaluationAgentDep,
-    universe: UniverseKey = UniverseKey.SP500,
+    universe: AssetUniverse = AssetUniverse.SP500,
 ) -> AssetUniverseEvaluationResponse:
     """Return the current evaluation of a universe with a freshly computed outdated flag.
 
     Lazy-fills on first read: when no evaluation exists and the universe is
-    non-empty, one is generated and persisted. A universe without a stock returns a null
+    non-empty, one is generated and persisted. An empty universe returns a null
     evaluation and never calls the AI provider.
     """
     assets = service.get_universe_assets(db, universe)
@@ -311,19 +316,19 @@ def get_universe_evaluation(
 def refresh_universe_evaluation(
     db: DbSession,
     agent: EvaluationAgentDep,
-    universe: UniverseKey = UniverseKey.SP500,
+    universe: AssetUniverse = AssetUniverse.SP500,
 ) -> AssetUniverseEvaluationResponse:
     """Regenerate and replace the evaluation of a universe on demand.
 
     Always regenerates against the current universe and returns the new
-    evaluation as not outdated. A universe without a stock is refused with 409 and
+    evaluation as not outdated. An empty universe is refused with 409 and
     never calls the AI provider.
     """
     assets = service.get_universe_assets(db, universe)
     if not assets:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"The {UNIVERSES[universe].name} universe has no stocks to evaluate yet.",
+            detail=f"The {universe_name(universe)} universe has nothing to evaluate yet.",
         )
     try:
         evaluation = service.generate_evaluation(db, agent, universe, assets)
@@ -410,12 +415,12 @@ def delete_asset(
     db: DbSession,
     asset_list: Annotated[
         AssetList | None,
-        Query(alias="list", description="Remove the stock from this list only"),
+        Query(alias="list", description="Remove the asset from this list only"),
     ] = None,
 ) -> Response:
     """Take a stock off one list, or hard-delete the asset when no list is named.
 
-    A stock taken off its last list is deleted.
+    An asset taken off its last list is deleted.
     """
     if not service.delete_asset(db, asset_id, asset_list):
         raise HTTPException(

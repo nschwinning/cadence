@@ -4,10 +4,19 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
+import { AxiosError, AxiosHeaders } from 'axios';
 import type { AxiosRequestConfig } from 'axios';
 import { AssetsPage } from './AssetsPage';
 import { apiClient } from '../../api/client';
-import { EMPTY_MIDCAP, listEntry, MIDCAP, SP500, UNIVERSES_URL } from '../../lib/universeFixtures';
+import {
+  CRYPTO,
+  EMPTY_CRYPTO,
+  EMPTY_MIDCAP,
+  listEntry,
+  MIDCAP,
+  SP500,
+  UNIVERSES_URL,
+} from '../../lib/universeFixtures';
 import type {
   Asset,
   AssetPage,
@@ -46,7 +55,7 @@ const UNIVERSE_OFF: UniverseState = {
   last_update: null,
 };
 
-function routeAssets(assets: { data: AssetPage }, universes: readonly Universe[] = [SP500, MIDCAP]) {
+function routeAssets(assets: { data: AssetPage }, universes: readonly Universe[] = [SP500, MIDCAP, CRYPTO]) {
   mockedGet.mockImplementation((url: string) => {
     if (url === UNIVERSES_URL) return Promise.resolve({ data: universes });
     return Promise.resolve(url === '/api/v1/universe/update' ? { data: UNIVERSE_OFF } : assets);
@@ -79,7 +88,7 @@ const bitcoin: Asset = {
   name: 'Bitcoin',
   category: 'crypto',
   sector: null,
-  lists: [],
+  lists: [listEntry('crypto')],
 };
 
 function renderWithClient(ui: ReactNode, address = '/assets') {
@@ -116,23 +125,6 @@ describe('AssetsPage', () => {
     expect(screen.getByText('Showing 1 of 7')).toBeInTheDocument();
   });
 
-  it('shows a category badge distinguishing a crypto asset from a stock', async () => {
-    routeAssets(page([apple, bitcoin]));
-
-    renderWithClient(<AssetsPage />);
-
-    const cryptoRow = (await screen.findByText('Bitcoin')).closest('tr');
-    expect(cryptoRow).not.toBeNull();
-    expect(
-      within(cryptoRow as HTMLElement).getByText('Crypto'),
-    ).toBeInTheDocument();
-
-    const stockRow = screen.getByText('Apple Inc.').closest('tr');
-    expect(
-      within(stockRow as HTMLElement).getByText('Stock'),
-    ).toBeInTheDocument();
-  });
-
   it('marks pinned stocks and stocks being removed', async () => {
     const pinned = { ...apple, id: 3, ticker: 'ASML', name: 'ASML Holding', lists: [listEntry('sp500', { is_pinned: true })] };
     const leaving = {
@@ -158,21 +150,6 @@ describe('AssetsPage', () => {
 
     expect(await screen.findByRole('heading', { name: 'Monthly update' })).toBeInTheDocument();
     expect(await screen.findByText(/Baseline index:/)).toHaveTextContent('Baseline index: S&P 500');
-  });
-
-  it('offers only stock and crypto in the category filter', async () => {
-    const user = userEvent.setup();
-
-    renderWithClient(<AssetsPage />);
-    await screen.findByText('Apple Inc.');
-
-    await user.click(screen.getByRole('button', { name: /Categories/ }));
-
-    expect(screen.getByLabelText('Filter by Stock')).toBeInTheDocument();
-    expect(screen.getByLabelText('Filter by Crypto')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Filter by ETF')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Filter by Fund')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Filter by Other')).not.toBeInTheDocument();
   });
 
   it('labels failed criteria from each asset\'s own thresholds (crypto vs stock)', async () => {
@@ -262,42 +239,68 @@ describe('AssetsPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('renders the by-category and by-sector composition donut tiles from dashboard metrics', async () => {
-    const metrics: DashboardMetrics = {
-      assets: {
-        total: 120,
-        eligible: 90,
-        ineligible: 30,
-        by_category: [
-          { key: 'stock', count: 100 },
-          { key: 'crypto', count: 20 },
-        ],
-        by_sector: [{ key: 'technology', count: 40 }],
-      },
-      portfolio_count: 0,
-      paper_trading: { active_sessions: 0, recent_trades: 0 },
-    };
-    mockedGet.mockImplementation((url: string) => {
-      if (url.includes('/dashboard/metrics')) {
-        return Promise.resolve({ data: metrics });
-      }
-      if (url === UNIVERSES_URL) {
-        return Promise.resolve({ data: [SP500, MIDCAP] });
-      }
-      if (url === '/api/v1/universe/update') {
-        return Promise.resolve({ data: UNIVERSE_OFF });
-      }
-      return Promise.resolve(page([apple]));
+  describe('sector chart', () => {
+    function routeSectors(by_sector: DashboardMetrics['assets']['by_sector']) {
+      const metrics: DashboardMetrics = {
+        assets: {
+          total: 40,
+          eligible: 30,
+          ineligible: 10,
+          by_category: [{ key: 'stock', count: 40 }],
+          by_sector,
+        },
+        portfolio_count: 0,
+        paper_trading: { active_sessions: 0, recent_trades: 0 },
+      };
+      mockedGet.mockImplementation((url: string) => {
+        if (url === '/api/v1/dashboard/metrics') return Promise.resolve({ data: metrics });
+        if (url === UNIVERSES_URL) return Promise.resolve({ data: [SP500, MIDCAP, CRYPTO] });
+        if (url === '/api/v1/universe/update') return Promise.resolve({ data: UNIVERSE_OFF });
+        return Promise.resolve(page([apple]));
+      });
+    }
+    const SECTORS = [
+      { key: 'technology', count: 30 },
+      { key: 'energy', count: 10 },
+    ];
+
+    it('shows a stock universe by sector with the total in the center', async () => {
+      routeSectors(SECTORS);
+      renderWithClient(<AssetsPage />);
+
+      const chart = within(await screen.findByRole('region', { name: 'By sector' }));
+      expect(chart.getByText('40')).toBeInTheDocument();
+      expect(screen.queryByText('By category')).not.toBeInTheDocument();
     });
 
-    renderWithClient(<AssetsPage />);
+    it('shows the number and share of a sector on hover', async () => {
+      routeSectors(SECTORS);
+      renderWithClient(<AssetsPage />);
 
-    // Two equal-sized composition tiles, identified by their section labels.
-    expect(await screen.findByText('By category')).toBeInTheDocument();
-    expect(screen.getByText('By sector')).toBeInTheDocument();
-    // Each donut shows its breakdown total in the center (120 category, 40 sector).
-    expect(screen.getByText('120')).toBeInTheDocument();
-    expect(screen.getByText('40')).toBeInTheDocument();
+      const chart = within(await screen.findByRole('region', { name: 'By sector' }));
+      await userEvent.hover(chart.getByRole('button', { name: /^Technology/ }));
+
+      expect(chart.getByText('Technology')).toBeInTheDocument();
+      expect(chart.getByText('30')).toBeInTheDocument();
+      expect(chart.getByText('75.0%')).toBeInTheDocument();
+    });
+
+    it('says that there is no data when no stock has a sector', async () => {
+      routeSectors([{ key: 'no sector', count: 40 }]);
+      renderWithClient(<AssetsPage />);
+
+      const chart = within(await screen.findByRole('region', { name: 'By sector' }));
+      expect(chart.getByText('No data yet')).toBeInTheDocument();
+      expect(chart.queryByRole('button')).not.toBeInTheDocument();
+    });
+
+    it('is not shown for Crypto', async () => {
+      routeSectors([{ key: 'no sector', count: 4 }]);
+      renderWithClient(<AssetsPage />, '/assets?universe=crypto');
+
+      await screen.findByText('Apple Inc.');
+      expect(screen.queryByRole('region', { name: 'By sector' })).not.toBeInTheDocument();
+    });
   });
 
   describe('with several universes', () => {
@@ -370,14 +373,117 @@ describe('AssetsPage', () => {
     });
 
     it('says that a universe has no stocks and requests no evaluation', async () => {
-      routeAssets(page([bitcoin]), [SP500, EMPTY_MIDCAP]);
+      routeAssets(page([]), [SP500, EMPTY_MIDCAP, CRYPTO]);
       renderWithClient(<AssetsPage />, '/assets?universe=sp_midcap_400');
 
       expect(
         await screen.findByText(/The S&P MidCap 400 universe has no stocks yet\. Setting a target/),
       ).toBeInTheDocument();
-      expect(await screen.findByText('Bitcoin')).toBeInTheDocument();
       expect(requestedUniverses('/api/v1/assets/universe-evaluation')).toEqual([]);
+    });
+
+    it.each(['sp500', 'sp_midcap_400', 'crypto'])(
+      'shows no category filter or column for %s',
+      async (universe) => {
+        renderWithClient(<AssetsPage />, `/assets?universe=${universe}`);
+
+        await screen.findByText('Apple Inc.');
+        expect(screen.queryByRole('button', { name: /Categories/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('columnheader', { name: 'Category' })).not.toBeInTheDocument();
+      },
+    );
+  });
+
+  describe('with the Crypto universe', () => {
+    beforeEach(() => {
+      routeAssets(page([bitcoin]));
+    });
+
+    it('lists its assets and says that it has no index and no monthly update', async () => {
+      renderWithClient(<AssetsPage />);
+
+      await userEvent.click(await screen.findByRole('link', { name: /^Crypto.*No index · 4 assets/ }));
+
+      expect(await screen.findByRole('heading', { name: 'Crypto universe' })).toBeInTheDocument();
+      expect(await screen.findByText('Bitcoin')).toBeInTheDocument();
+      expect(
+        screen.getByText(/Crypto follows no index and has no monthly update/),
+      ).toBeInTheDocument();
+      expect(mockedGet).toHaveBeenCalledWith(
+        '/api/v1/assets',
+        expect.objectContaining({ params: expect.objectContaining({ list: ['crypto'] }) }),
+      );
+      expect(screen.queryByRole('heading', { name: 'Monthly update' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Sectors/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('columnheader', { name: 'Sector' })).not.toBeInTheDocument();
+    });
+
+    it('stays chosen after a reload', async () => {
+      renderWithClient(<AssetsPage />, '/assets?universe=crypto');
+
+      expect(await screen.findByRole('link', { name: /^Crypto/ })).toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+    });
+
+    it('adds a coin to the Crypto universe', async () => {
+      mockedPost.mockResolvedValue({ data: bitcoin });
+      renderWithClient(<AssetsPage />, '/assets?universe=crypto');
+
+      await userEvent.type(await screen.findByLabelText('Ticker symbol'), 'ETH-USD');
+      await userEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+      expect(mockedPost).toHaveBeenCalledWith('/api/v1/assets', {
+        ticker: 'ETH-USD',
+        universe: 'crypto',
+      });
+    });
+
+    it('shows why a coin cannot be added to a stock universe', async () => {
+      const reason = 'ETH-USD is crypto, and crypto belongs to the Crypto universe.';
+      mockedPost.mockRejectedValue(
+        new AxiosError('refused', undefined, undefined, undefined, {
+          status: 422,
+          statusText: '',
+          headers: {},
+          config: { headers: new AxiosHeaders() },
+          data: { detail: reason },
+        }),
+      );
+      renderWithClient(<AssetsPage />);
+
+      await userEvent.type(await screen.findByLabelText('Ticker symbol'), 'ETH-USD');
+      await userEvent.click(screen.getByRole('button', { name: 'Add' }));
+
+      expect(await screen.findByText(reason)).toBeInTheDocument();
+    });
+
+    it('says how to fill it while it is empty and requests no evaluation', async () => {
+      routeAssets(page([]), [SP500, MIDCAP, EMPTY_CRYPTO]);
+      renderWithClient(<AssetsPage />, '/assets?universe=crypto');
+
+      expect(
+        await screen.findByText(
+          'The Crypto universe has no assets yet. Add them or get them recommended below.',
+        ),
+      ).toBeInTheDocument();
+      expect(mockedGet.mock.calls.map(([url]) => url)).not.toContain(
+        '/api/v1/assets/universe-evaluation',
+      );
+    });
+
+    it('says that a removed coin will be deleted and removes it from Crypto', async () => {
+      mockedDelete.mockResolvedValue({ data: undefined });
+      renderWithClient(<AssetsPage />, '/assets?universe=crypto');
+
+      await userEvent.click(await screen.findByRole('button', { name: 'Delete BTCUSD' }));
+      const group = screen.getByRole('group', { name: 'Delete BTCUSD' });
+      expect(group).toHaveTextContent('Remove BTCUSD from the Crypto universe?');
+      expect(group).toHaveTextContent('It is in no other list and will be deleted.');
+      await userEvent.click(within(group).getByRole('button', { name: 'Remove' }));
+
+      expect(mockedDelete).toHaveBeenCalledWith('/api/v1/assets/2', { params: { list: 'crypto' } });
     });
   });
 
@@ -391,10 +497,6 @@ describe('AssetsPage', () => {
       {
         asset: { ...apple, lists: [listEntry('sp500'), listEntry('sp_midcap_400')] },
         consequence: 'It stays in the S&P MidCap 400 universe.',
-      },
-      {
-        asset: bitcoin,
-        consequence: 'It is in every universe and will be deleted from all.',
       },
     ])('says "$consequence" and removes it from the shown universe', async (example) => {
       routeAssets(page([example.asset]));

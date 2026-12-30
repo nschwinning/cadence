@@ -2047,7 +2047,7 @@ def test_run_build_event_includes_watchlist_when_opted_in(
     assets_service.add_asset(db_session, "AAPL", _provider(), StubBroker())
     assets_service.add_asset(
         db_session, "WATCH", _provider(), StubBroker(),
-        asset_list=AssetList.WATCHLIST,
+        lists={AssetCategory.STOCK: AssetList.WATCHLIST},
     )
     agent = FakeAIPortfolioAgent(build_result=_build_result("AAPL"))
     event = service.create_build_event(db_session, _params(include_watchlist=True))
@@ -2074,7 +2074,7 @@ def test_run_build_event_excludes_watchlist_when_not_opted_in(
     assets_service.add_asset(db_session, "AAPL", _provider(), StubBroker())
     assets_service.add_asset(
         db_session, "WATCH", _provider(), StubBroker(),
-        asset_list=AssetList.WATCHLIST,
+        lists={AssetCategory.STOCK: AssetList.WATCHLIST},
     )
     agent = FakeAIPortfolioAgent(build_result=_build_result("AAPL"))
     event = service.create_build_event(db_session, _params())  # include_watchlist off
@@ -2101,7 +2101,7 @@ def test_watchlist_candidates_still_honour_asset_scope(
     assets_service.add_asset(db_session, "BTC-USD", _crypto_provider(), StubBroker())
     assets_service.add_asset(
         db_session, "WATCH", _provider(), StubBroker(),
-        asset_list=AssetList.WATCHLIST,
+        lists={AssetCategory.STOCK: AssetList.WATCHLIST},
     )
     agent = FakeAIPortfolioAgent(build_result=_build_result("BTC-USD"))
     event = service.create_build_event(

@@ -21,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from cadence.ai_portfolio.agent import AITargetAllocation, GuardrailInstruction
-from cadence.ai_portfolio.constants import EventStatus
+from cadence.ai_portfolio.constants import RULE_VARIANTS, EventStatus
 from cadence.ai_portfolio.executor import (
     ChurnControl,
     ChurnHold,
@@ -38,6 +38,7 @@ from cadence.assets.category import (
     UniverseKey,
     scope_categories,
 )
+from cadence.assets.errors import AssetError, MarketDataUnavailableError
 from cadence.assets.fundamentals import FundamentalsStatus
 from cadence.assets.market_data import MarketDataProvider
 from cadence.assets.models import Asset, AssetFundamentals
@@ -68,9 +69,17 @@ def _order_action(side: str) -> OrderSide:
 
 
 def lists_of(portfolio: PaperTradingSession) -> tuple[AssetList, ...]:
-    """The lists the portfolio may buy from."""
-    own_universe = AssetList(portfolio.universe)
-    return (own_universe, AssetList.WATCHLIST) if portfolio.include_watchlist else (own_universe,)
+    """The lists the portfolio may buy from; its asset scope still limits the categories.
+
+    An AI portfolio always has the Crypto list, so that a changed scope takes effect at
+    once. A rules-based portfolio trades only stocks and has no scope that is checked.
+    """
+    lists = [AssetList(portfolio.universe)]
+    if portfolio.include_watchlist:
+        lists.append(AssetList.WATCHLIST)
+    if portfolio.strategy_key not in RULE_VARIANTS:
+        lists.append(AssetList.CRYPTO)
+    return tuple(lists)
 
 
 def _asset_class_map(assets: list[Asset]) -> dict[str, AssetClass]:
@@ -526,15 +535,24 @@ def _add_discovered_assets(
     excluded_categories: frozenset[AssetCategory] = frozenset(),
     universe: UniverseKey = UniverseKey.SP500,
 ) -> list[str]:
-    """Best-effort add of newly-proposed tickers to the portfolio's universe (capped).
+    """Best-effort add of newly-proposed tickers to the fitting universe (capped).
 
+    A stock joins the portfolio's stock ``universe``, a coin the Crypto universe.
     Adds at most :data:`settings.AI_PORTFOLIO_MAX_NEW_ASSETS` tickers. Any add that
-    fails (unknown ticker, market data unavailable, duplicate, not tradable on the
-    brokerage, or a category outside the session's ``scope`` or excluded) is logged and
-    skipped — a rejected ticker is not added and (being out of scope) not traded.
+    fails is logged and skipped. Returns the refused tickers (unknown, not tradable on
+    the brokerage, on a conflicting list, or of a category outside the session's
+    ``scope`` or excluded), which must not be traded. A ticker that could not be checked
+    because market data or the brokerage was unavailable is not among them.
     """
-    allowed_categories = scope_categories(scope) - excluded_categories
-    added: list[str] = []
+    list_of_category = {
+        AssetCategory.STOCK: AssetList(universe.value),
+        AssetCategory.CRYPTO: AssetList.CRYPTO,
+    }
+    lists = {
+        category: list_of_category[category]
+        for category in scope_categories(scope) - excluded_categories
+    }
+    refused: list[str] = []
     for ticker in [t for t in discovered if not is_cash_pseudo_ticker(t)][
         : settings.AI_PORTFOLIO_MAX_NEW_ASSETS
     ]:
@@ -544,14 +562,14 @@ def _add_discovered_assets(
                 ticker,
                 provider,
                 broker,
-                allowed_categories=allowed_categories,
-                asset_list=AssetList(universe.value),
+                lists=lists,
             )
-            added.append(ticker)
         except Exception as exc:  # noqa: BLE001 - discovery-add is best-effort
             session.rollback()
             logger.warning("AI discovery: could not add %s: %s", ticker, exc)
-    return added
+            if isinstance(exc, AssetError) and not isinstance(exc, MarketDataUnavailableError):
+                refused.append(ticker)
+    return refused
 
 
 def _normalize_tickers(tickers: list[str]) -> list[str]:

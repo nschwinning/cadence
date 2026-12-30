@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 from cadence.agents import build_agent, log_agent_run, run_config_for
 from cadence.agents.tools import web_search, web_search_budget
 from cadence.assets import constants as asset_constants
-from cadence.assets.category import UniverseKey
+from cadence.assets.category import AssetUniverse, UniverseKey
 from cadence.config import settings
 from cadence.recommendations.composition import UniverseComposition
 from cadence.recommendations.constants import RunTarget
@@ -40,7 +40,7 @@ _REVIEW_AGENT_NAME = "WatchlistReviewAgent"
 
 _AGENT_INSTRUCTIONS = """
 You are an investment universe researcher for a European (EUR) investor.
-Your job is to propose real, currently-listed assets that plausibly satisfy a
+Your job is to propose real, currently-listed stocks that plausibly satisfy a
 fixed set of eligibility rules. Use the web_search tool to check recent facts
 (price, market capitalization, liquidity, listing history) before proposing an
 asset. Base your final answer on tool results from this run; if the evidence is
@@ -65,13 +65,28 @@ is wasted because it will be rejected as a duplicate.
 """.strip()
 
 
-def _agent_instructions(target: RunTarget) -> str:
-    """Return the system instructions for the run's target."""
-    return (
-        _WATCHLIST_AGENT_INSTRUCTIONS
-        if target == RunTarget.WATCHLIST
-        else _AGENT_INSTRUCTIONS
-    )
+_CRYPTO_AGENT_INSTRUCTIONS = """
+You are a crypto researcher for a European (EUR) investor. Your job is to propose
+real, liquid crypto assets that plausibly satisfy a fixed set of eligibility
+rules and that Alpaca offers for trading. Use the web_search tool to check recent
+facts (price, market capitalization, trading volume, history, availability on
+Alpaca) before proposing an asset. Base your final answer on tool results from
+this run; if the evidence is insufficient, return fewer candidates rather than
+guessing. Write every ticker as the coin's symbol against the US dollar, for
+example BTC-USD. Only propose crypto, never stocks, ETFs or funds. Do not invent
+tickers. Never propose an asset that is already in the universe: the prompt lists
+the tickers to exclude, and any such proposal is wasted because it will be
+rejected as a duplicate.
+""".strip()
+
+
+def _agent_instructions(target: RunTarget, universe: AssetUniverse) -> str:
+    """Return the system instructions for the run's target and universe."""
+    if target == RunTarget.WATCHLIST:
+        return _WATCHLIST_AGENT_INSTRUCTIONS
+    if universe is AssetUniverse.CRYPTO:
+        return _CRYPTO_AGENT_INSTRUCTIONS
+    return _AGENT_INSTRUCTIONS
 
 
 @dataclass(frozen=True)
@@ -102,7 +117,7 @@ def default_eligibility_criteria() -> EligibilityCriteria:
 class RecommendationCandidate(BaseModel):
     """A single proposed asset: its ticker and why the agent picked it."""
 
-    ticker: str = Field(description="Exchange ticker symbol, e.g. AAPL or SAP.DE")
+    ticker: str = Field(description="Ticker symbol, e.g. AAPL, or BTC-USD for crypto")
     rationale: str = Field(
         description="Brief reason this asset was proposed and looks eligible"
     )
@@ -147,7 +162,7 @@ class RecommenderAgent(Protocol):
         exclude_tickers: list[str],
         target: RunTarget = RunTarget.UNIVERSE,
         model: str | None = None,
-        universe: UniverseKey = UniverseKey.SP500,
+        universe: AssetUniverse = AssetUniverse.SP500,
     ) -> RecommendationResult:
         """Return up to ``count``-worth of candidates for the given categories.
 
@@ -155,7 +170,7 @@ class RecommenderAgent(Protocol):
         proposed. ``target`` selects the universe (default) or the
         emerging-companies watchlist prompt. ``model`` selects the AI model to
         run on; ``None`` uses the configured default. ``universe`` is the universe a
-        run for stocks fills; a watchlist run ignores it.
+        universe run fills; a watchlist run ignores it.
         """
         ...
 
@@ -167,7 +182,7 @@ class RecommenderAgent(Protocol):
         composition: UniverseComposition,
         exclude_tickers: list[str],
         target: RunTarget = RunTarget.UNIVERSE,
-        universe: UniverseKey = UniverseKey.SP500,
+        universe: AssetUniverse = AssetUniverse.SP500,
     ) -> str:
         """Return the exact prompt text that would be sent for this request."""
         ...
@@ -222,14 +237,13 @@ any of them (proposing one is wasted — it will be rejected as a duplicate):
 
 
 def build_recommendation_prompt(
-    categories: list[str],
     count: int,
     criteria: EligibilityCriteria,
     composition: UniverseComposition,
     exclude_tickers: list[str],
     universe: UniverseKey = UniverseKey.SP500,
 ) -> str:
-    """Compose the agent input from the requested categories and thresholds.
+    """Compose the agent input for a stock universe.
 
     The eligibility thresholds are stated up front so the agent screens for them
     while searching; Cadence still re-validates every candidate server-side. The
@@ -239,32 +253,58 @@ def build_recommendation_prompt(
     already in the universe; the agent is told not to propose any of them.
     """
     name, index = UNIVERSES[universe].name, UNIVERSES[universe].index
-    category_line = ", ".join(categories) if categories else "any"
     return f"""
-Find up to {count} distinct assets for the {name} universe of a EUR investor.
+Find up to {count} distinct stocks for the {name} universe of a EUR investor.
 
-Restrict candidates to these categories: {category_line}.
+Propose only individual stocks — no crypto, ETFs, or funds.
 
 {_render_exclusions(exclude_tickers)}
 
 {_render_composition(composition)}
 
-This universe follows the {index} index, so prefer its current constituents
-when proposing stocks. Use web_search to confirm current index membership;
+This universe follows the {index} index, so prefer its current constituents.
+Use web_search to confirm current index membership;
 eligible names that are not index constituents are still welcome when they
 improve diversification.
 
+{_render_criteria(criteria)}
+
+Use web_search to verify these facts before proposing a stock. Prefer well
+known, liquid, currently-listed companies. Return only valid ticker symbols
+with a one-line rationale each. If you cannot verify enough stocks, return
+fewer rather than guessing.
+""".strip()
+
+
+def build_crypto_recommendation_prompt(
+    count: int, criteria: EligibilityCriteria, exclude_tickers: list[str]
+) -> str:
+    """Compose the agent input for the Crypto universe: no index, sectors or countries."""
+    return f"""
+Find up to {count} distinct crypto assets for the Crypto universe of a EUR investor.
+
+Propose only crypto that Alpaca offers for trading. Write each ticker as the
+coin's symbol against the US dollar, for example BTC-USD.
+
+{_render_exclusions(exclude_tickers)}
+
+{_render_criteria(criteria)}
+
+Use web_search to verify these facts and the availability on Alpaca before
+proposing an asset. Do not propose stablecoins or wrapped versions of another
+coin. Return only valid tickers with a one-line rationale each. If you cannot
+verify enough assets, return fewer rather than guessing.
+""".strip()
+
+
+def _render_criteria(criteria: EligibilityCriteria) -> str:
+    return f"""
 Each asset must plausibly satisfy ALL of these eligibility rules (all monetary
 values in USD, converted from the asset's native currency):
 - Latest price greater than {criteria.min_price_usd:,.0f} USD.
 - Average daily turnover at least {criteria.min_avg_daily_turnover_usd:,.0f} USD.
 - Market capitalization greater than {criteria.min_market_cap_usd:,.0f} USD.
 - At least {criteria.min_history_years:,.0f} years of price history.
-
-Use web_search to verify these facts before proposing an asset. Prefer well
-known, liquid, currently-listed instruments. Return only valid ticker symbols
-with a one-line rationale each. If you cannot verify enough assets, return
-fewer rather than guessing.
 """.strip()
 
 
@@ -322,15 +362,17 @@ def build_prompt_for_target(
     composition: UniverseComposition,
     exclude_tickers: list[str],
     target: RunTarget,
-    universe: UniverseKey = UniverseKey.SP500,
+    universe: AssetUniverse = AssetUniverse.SP500,
 ) -> str:
-    """Dispatch to the universe or watchlist prompt builder for ``target``."""
+    """Dispatch to the watchlist, crypto or stock prompt builder."""
     if target == RunTarget.WATCHLIST:
         return build_watchlist_recommendation_prompt(
             categories, count, criteria, composition, exclude_tickers
         )
+    if universe is AssetUniverse.CRYPTO:
+        return build_crypto_recommendation_prompt(count, criteria, exclude_tickers)
     return build_recommendation_prompt(
-        categories, count, criteria, composition, exclude_tickers, universe
+        count, criteria, composition, exclude_tickers, UniverseKey(universe.value)
     )
 
 
@@ -349,7 +391,7 @@ class OpenAIRecommenderAgent:
         composition: UniverseComposition,
         exclude_tickers: list[str],
         target: RunTarget = RunTarget.UNIVERSE,
-        universe: UniverseKey = UniverseKey.SP500,
+        universe: AssetUniverse = AssetUniverse.SP500,
     ) -> str:
         return build_prompt_for_target(
             categories, count, criteria, composition, exclude_tickers, target, universe
@@ -364,7 +406,7 @@ class OpenAIRecommenderAgent:
         exclude_tickers: list[str],
         target: RunTarget = RunTarget.UNIVERSE,
         model: str | None = None,
-        universe: UniverseKey = UniverseKey.SP500,
+        universe: AssetUniverse = AssetUniverse.SP500,
     ) -> RecommendationResult:
         prompt = self.build_prompt(
             categories, count, criteria, composition, exclude_tickers, target, universe
@@ -372,7 +414,7 @@ class OpenAIRecommenderAgent:
         result = asyncio.run(
             self._run(
                 _AGENT_NAME,
-                _agent_instructions(target),
+                _agent_instructions(target, universe),
                 prompt,
                 RecommendationOutput,
                 model,

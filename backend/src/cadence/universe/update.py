@@ -219,8 +219,7 @@ def _try_candidate(
             candidate.symbol.replace(".", "-"),
             sources.market_data,
             sources.broker,
-            allowed_categories={AssetCategory.STOCK},
-            asset_list=asset_list,
+            lists={AssetCategory.STOCK: asset_list},
             fundamentals=sources.fundamentals,
         )
     except (UnsupportedCategoryError, UntradeableTickerError) as exc:

@@ -66,7 +66,7 @@ import type {
 import { useHasRole } from '../../auth/useRoles';
 import { useIsOwn } from '../../api/me';
 import { ownerLabel } from '../../components/AllUsersToggle';
-import { UNIVERSE_NAMES } from '../../lib/universes';
+import { portfolioUniverses } from '../../lib/universes';
 import { WatchlistIndexHint } from '../portfolios/buildFormControls';
 
 /** The supported asset scopes with their human-readable labels. */
@@ -868,14 +868,12 @@ function SessionHeader({
             </div>
           </>
         )}
-        {session.asset_types !== 'crypto' && (
-          <div>
-            <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Universe
-            </dt>
-            <dd className="text-sm text-slate-900">{UNIVERSE_NAMES[session.universe]}</dd>
-          </div>
-        )}
+        <div>
+          <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+            Universe
+          </dt>
+          <dd className="text-sm text-slate-900">{portfolioUniverses(session)}</dd>
+        </div>
         <div>
           <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">
             Watchlist assets

@@ -130,9 +130,10 @@ def _eligible_provider(
     )
 
 
-def _add(client: TestClient, ticker: str) -> None:
+def _add(client: TestClient, ticker: str, universe: str = "sp500") -> None:
     """Add one asset, asserting the create succeeded."""
-    assert client.post("/api/v1/assets", json={"ticker": ticker}).status_code == 201
+    request = {"ticker": ticker, "universe": universe}
+    assert client.post("/api/v1/assets", json=request).status_code == 201
 
 
 def _use_provider(provider: FakeMarketDataProvider) -> None:
@@ -197,7 +198,7 @@ def test_create_asset_classifies_equity_as_stock(client: TestClient) -> None:
 def test_create_asset_classifies_crypto(client: TestClient) -> None:
     _use_provider(_eligible_provider(quote_type="CRYPTOCURRENCY"))
 
-    response = client.post("/api/v1/assets", json={"ticker": "BTC-USD"})
+    response = client.post("/api/v1/assets", json={"ticker": "BTC-USD", "universe": "crypto"})
 
     assert response.status_code == 201
     assert response.json()["category"] == "crypto"
@@ -290,7 +291,7 @@ def test_list_assets_honors_list_filter_and_count(
         "WATCH",
         _eligible_provider(),
         FakeBroker(),
-        asset_list=AssetList.WATCHLIST,
+        lists={AssetCategory.STOCK: AssetList.WATCHLIST},
     )
 
     # Default listing is the universe only.
@@ -370,7 +371,7 @@ def test_list_assets_filter_by_category(client: TestClient) -> None:
     _add(client, "STK")
     _add(client, "STK2")
     _use_provider(_eligible_provider(quote_type="CRYPTOCURRENCY"))
-    _add(client, "BTC")
+    _add(client, "BTC", "crypto")
 
     only_crypto = client.get("/api/v1/assets", params={"category": "crypto"})
     only_crypto_body = only_crypto.json()
@@ -445,7 +446,7 @@ def test_list_assets_filter_by_sector(client: TestClient) -> None:
     _add(client, "DRUG")
     # Null-sector asset must never match a positive sector filter.
     _use_provider(_eligible_provider(quote_type="CRYPTOCURRENCY"))
-    _add(client, "COIN")
+    _add(client, "COIN", "crypto")
 
     only_fin = client.get(
         "/api/v1/assets", params={"sector": "financial-services"}
@@ -495,7 +496,7 @@ def test_list_assets_sector_composes_with_category_and_search(
             company_name="Apex Coin",
         )
     )
-    _add(client, "BTCX")
+    _add(client, "BTCX", "crypto")
 
     response = client.get(
         "/api/v1/assets",
@@ -538,7 +539,7 @@ def test_list_assets_sort_filter_search_compose_across_pages(
     _use_provider(
         _eligible_provider(quote_type="CRYPTOCURRENCY", company_name="Apex Coin")
     )
-    _add(client, "BTC")
+    _add(client, "BTC", "crypto")
 
     # search "apex" matches STKA/BTC; category stock+crypto keeps both (STKB is
     # excluded by the search). sort name desc -> "Apex Coin" (BTC) before "Apex"
@@ -709,7 +710,7 @@ def test_get_asset_details_absent_fundamentals_serve_null(
     # A crypto asset has no fundamentals row (no fetch is attempted); the detail
     # read reports it as null and still succeeds.
     _use_provider(_detail_provider_crypto())
-    client.post("/api/v1/assets", json={"ticker": "BTC"})
+    client.post("/api/v1/assets", json={"ticker": "BTC", "universe": "crypto"})
 
     response = client.get("/api/v1/assets/btc/details")
 
@@ -810,7 +811,7 @@ def test_create_crypto_asset_persists_no_fundamentals(
     fake = FakeFundamentalsProvider()
     _use_fundamentals(fake)
 
-    body = client.post("/api/v1/assets", json={"ticker": "BTC"}).json()
+    body = client.post("/api/v1/assets", json={"ticker": "BTC", "universe": "crypto"}).json()
 
     assert body["category"] == "crypto"
     # Crypto never triggers a fundamentals fetch and has no fundamentals row.

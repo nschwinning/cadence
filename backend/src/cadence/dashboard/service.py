@@ -30,7 +30,7 @@ from cadence.ai_portfolio import service as ai_portfolio_service
 from cadence.ai_portfolio.constants import RULE_VARIANTS, EventStatus, EventType
 from cadence.ai_portfolio.models import AIPortfolioEvent
 from cadence.assets import service as assets_service
-from cadence.assets.category import UNIVERSE_LISTS, AssetCategory, AssetList, UniverseKey
+from cadence.assets.category import UNIVERSE_LISTS, AssetCategory, AssetList, AssetUniverse
 from cadence.assets.lists import in_lists
 from cadence.assets.models import Asset
 from cadence.assets.sector import Sector
@@ -64,7 +64,7 @@ from cadence.recommendations.composition import (
     CompositionEntry,
     UniverseComposition,
 )
-from cadence.universe.constants import UNIVERSES
+from cadence.universe.constants import universe_name
 
 # US/Eastern — the timezone of the fixed rebalance cron slots used to
 # approximate the automation panel's next scheduled run.
@@ -158,7 +158,7 @@ def _breakdown(
     ]
 
 
-def get_universe_composition(session: Session, universe: UniverseKey) -> UniverseComposition:
+def get_universe_composition(session: Session, universe: AssetUniverse) -> UniverseComposition:
     """Summarize how a universe is currently distributed by sector and country.
 
     The sector list covers *every* :class:`Sector` — those with no assets appear
@@ -196,7 +196,7 @@ def get_universe_composition(session: Session, universe: UniverseKey) -> Univers
 
 
 def _asset_universe_metrics(
-    session: Session, universe: UniverseKey | None
+    session: Session, universe: AssetUniverse | None
 ) -> AssetUniverseMetrics:
     """Size, eligibility split and breakdowns of a universe, or of all, each asset once."""
     lists = UNIVERSE_LISTS if universe is None else [AssetList(universe.value)]
@@ -249,7 +249,7 @@ def get_dashboard_metrics(
     session: Session,
     *,
     owner_ids: set[uuid.UUID] | None = None,
-    universe: UniverseKey | None = None,
+    universe: AssetUniverse | None = None,
 ) -> DashboardMetrics:
     """Compute the full dashboard overview over the current data.
 
@@ -408,18 +408,19 @@ class ActivityEntry:
 
 @dataclass(frozen=True)
 class UniverseBalance:
-    """Current composition of one universe (range-independent)."""
+    """Current composition of one universe (range-independent).
 
-    universe: UniverseKey
+    The sector figures are ``None`` for Crypto, which has no sectors.
+    """
+
+    universe: AssetUniverse
     name: str
     total: int
     eligible: int
     ineligible: int
-    sectors_count: int
+    sectors_count: int | None
     top_sector_key: str | None
-    top_sector_share: float
-    top_category_key: str | None
-    top_category_share: float
+    top_sector_share: float | None
 
 
 @dataclass(frozen=True)
@@ -905,40 +906,34 @@ def _recent_activity(
 
 
 def _universe_balances(session: Session) -> list[UniverseBalance]:
-    """The balance of each universe that has a stock."""
+    """The balance of each universe that has an asset, Crypto last."""
     return [
         _universe_balance(session, universe)
-        for universe in UNIVERSES
-        if assets_service.count_assets(
-            session,
-            lists=[AssetList(universe.value)],
-            categories=[AssetCategory.STOCK.value],
-        )
+        for universe in AssetUniverse
+        if assets_service.count_assets(session, lists=[AssetList(universe.value)])
     ]
 
 
-def _universe_balance(session: Session, universe: UniverseKey) -> UniverseBalance:
-    """Current composition of a universe (eligibility split, sector/category shares)."""
+def _universe_balance(session: Session, universe: AssetUniverse) -> UniverseBalance:
+    """Current composition of a universe that has an asset (eligibility and sector split)."""
     lists = [AssetList(universe.value)]
     total = assets_service.count_assets(session, lists=lists)
     eligible = _count_eligible(session, lists)
-    sectors = _breakdown(session, Asset.sector, lists, null_key=NO_SECTOR_KEY)
-    categories = _breakdown(session, Asset.category, lists)
+    sectors = (
+        []
+        if universe is AssetUniverse.CRYPTO
+        else _breakdown(session, Asset.sector, lists, null_key=NO_SECTOR_KEY)
+    )
     top_sector = sectors[0] if sectors else None
-    top_category = categories[0] if categories else None
     return UniverseBalance(
         universe=universe,
-        name=UNIVERSES[universe].name,
+        name=universe_name(universe),
         total=total,
         eligible=eligible,
         ineligible=total - eligible,
-        sectors_count=len(sectors),
+        sectors_count=len(sectors) or None,
         top_sector_key=top_sector.key if top_sector else None,
-        top_sector_share=(top_sector.count / total) if top_sector and total else 0.0,
-        top_category_key=top_category.key if top_category else None,
-        top_category_share=(
-            top_category.count / total if top_category and total else 0.0
-        ),
+        top_sector_share=top_sector.count / total if top_sector else None,
     )
 
 

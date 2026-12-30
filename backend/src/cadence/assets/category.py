@@ -42,20 +42,40 @@ class UniverseKey(StrEnum):
     SP_MIDCAP_400 = "sp_midcap_400"
 
 
-class AssetList(StrEnum):
-    """A list a stock can belong to: a universe or the watchlist of emerging companies.
+class AssetUniverse(StrEnum):
+    """Any universe: the stock universes and Crypto, which follows no index.
 
-    Being in a list is independent of eligibility. Crypto assets belong to no list and
-    are part of every universe.
+    Values are part of the API contract. Whatever needs an index takes a :class:`UniverseKey`.
     """
 
     SP500 = UniverseKey.SP500.value
     SP_MIDCAP_400 = UniverseKey.SP_MIDCAP_400.value
+    CRYPTO = "crypto"
+
+    @property
+    def category(self) -> AssetCategory:
+        """The only category this universe holds."""
+        return AssetCategory.CRYPTO if self is AssetUniverse.CRYPTO else AssetCategory.STOCK
+
+
+class AssetList(StrEnum):
+    """A list an asset can belong to: a universe or the watchlist of emerging companies.
+
+    Being in a list is independent of eligibility. Crypto is only in the Crypto
+    universe, and the other lists hold only stocks.
+    """
+
+    SP500 = AssetUniverse.SP500.value
+    SP_MIDCAP_400 = AssetUniverse.SP_MIDCAP_400.value
+    CRYPTO = AssetUniverse.CRYPTO.value
     WATCHLIST = "watchlist"
 
 
 #: The lists that are universes, i.e. every list but the watchlist.
-UNIVERSE_LISTS: tuple[AssetList, ...] = tuple(AssetList(key.value) for key in UniverseKey)
+UNIVERSE_LISTS: tuple[AssetList, ...] = tuple(AssetList(key.value) for key in AssetUniverse)
+
+#: The universes that follow an index, for everything that uses only stocks.
+STOCK_UNIVERSE_LISTS: tuple[AssetList, ...] = tuple(AssetList(key.value) for key in UniverseKey)
 
 
 class AssetScope(StrEnum):

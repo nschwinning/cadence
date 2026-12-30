@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from './client';
-import type { AssetUniverseEvaluationResponse, UniverseKey } from '../types/api';
+import type { AssetUniverseEvaluationResponse, AssetUniverse } from '../types/api';
 
 /** Typed query key for the evaluation of a universe. */
 export const assetEvaluationKeys = {
-  evaluation: (universe: UniverseKey) => ['assets', 'universe-evaluation', universe] as const,
+  evaluation: (universe: AssetUniverse) => ['assets', 'universe-evaluation', universe] as const,
 };
 
 /**
@@ -16,7 +16,7 @@ export const assetEvaluationKeys = {
  * specific message.
  */
 export async function getEvaluation(
-  universe: UniverseKey,
+  universe: AssetUniverse,
 ): Promise<AssetUniverseEvaluationResponse> {
   const { data } = await apiClient.get<AssetUniverseEvaluationResponse>(
     '/api/v1/assets/universe-evaluation',
@@ -31,7 +31,7 @@ export async function getEvaluation(
  * error (502 when the provider is unavailable).
  */
 export async function refreshEvaluation(
-  universe: UniverseKey,
+  universe: AssetUniverse,
 ): Promise<AssetUniverseEvaluationResponse> {
   const { data } = await apiClient.post<AssetUniverseEvaluationResponse>(
     '/api/v1/assets/universe-evaluation/refresh',
@@ -50,7 +50,7 @@ export function useAssetUniverseEvaluation({
   universe,
   isEnabled,
 }: {
-  readonly universe: UniverseKey;
+  readonly universe: AssetUniverse;
   readonly isEnabled: boolean;
 }) {
   return useQuery<AssetUniverseEvaluationResponse>({
@@ -64,7 +64,7 @@ export function useAssetUniverseEvaluation({
  * Mutation regenerating the universe evaluation; seeds the query cache with the
  * fresh result on success so the panel updates without a refetch.
  */
-export function useRefreshAssetUniverseEvaluation(universe: UniverseKey) {
+export function useRefreshAssetUniverseEvaluation(universe: AssetUniverse) {
   const queryClient = useQueryClient();
   return useMutation<AssetUniverseEvaluationResponse, unknown, void>({
     mutationFn: () => refreshEvaluation(universe),

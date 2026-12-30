@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from tests.fakes import FakeBroker, FakeMarketDataProvider
 
 from cadence.assets import service
-from cadence.assets.category import UNIVERSE_LISTS, AssetCategory
+from cadence.assets.category import UNIVERSE_LISTS, AssetCategory, AssetList
 from cadence.assets.errors import (
     AssetNotFoundError,
     DuplicateAssetError,
@@ -245,10 +245,10 @@ def test_add_asset_accepts_stock_and_crypto(db_session: Session) -> None:
     }
 
 
-def test_add_asset_allowed_categories_rejects_out_of_scope(
+def test_add_asset_refuses_a_category_without_a_list(
     db_session: Session,
 ) -> None:
-    # A crypto-only scope (allowed_categories={CRYPTO}) rejects a supported-but-
+    # A crypto-only scope (no list for stocks) rejects a supported-but-
     # out-of-scope stock before any persistence — used by AI discovery.
     provider = _eligible_provider(quote_type="EQUITY")
     with pytest.raises(UnsupportedCategoryError):
@@ -257,23 +257,23 @@ def test_add_asset_allowed_categories_rejects_out_of_scope(
             "STK",
             provider,
             _broker(),
-            allowed_categories={AssetCategory.CRYPTO},
+            lists={AssetCategory.CRYPTO: AssetList.CRYPTO},
         )
 
     assert service.list_assets(db_session, lists=UNIVERSE_LISTS) == []
 
 
-def test_add_asset_allowed_categories_admits_in_scope(db_session: Session) -> None:
-    # An in-scope category passes the narrowing gate and persists normally.
+def test_add_asset_stores_a_category_in_its_list(db_session: Session) -> None:
     asset = service.add_asset(
         db_session,
         "BTC-USD",
         _eligible_provider(quote_type="CRYPTOCURRENCY", sector_key=None),
         _broker(),
-        allowed_categories={AssetCategory.CRYPTO},
+        lists={AssetCategory.CRYPTO: AssetList.CRYPTO},
     )
 
     assert asset.category == AssetCategory.CRYPTO.value
+    assert [entry.list for entry in asset.lists] == ["crypto"]
 
 
 @pytest.mark.parametrize("ticker", ["BAYN.DE", "air.pa", "SHEL.L"])

@@ -15,7 +15,12 @@ from tests.test_auth import _bearer, _token, auth_on  # noqa: F401
 from tests.test_strategy_bots_service import _add_asset
 
 from cadence.ai_portfolio._helpers import lists_of
-from cadence.assets.category import UNIVERSE_LISTS, AssetList, UniverseKey
+from cadence.assets.category import (
+    STOCK_UNIVERSE_LISTS,
+    UNIVERSE_LISTS,
+    AssetList,
+    UniverseKey,
+)
 from cadence.assets.lists import entry_of, in_lists, is_kept
 from cadence.assets.models import Asset
 from cadence.config import settings
@@ -24,6 +29,7 @@ from cadence.universe.constants import UNIVERSES
 from cadence.universe.models import UniverseUpdate
 
 SP500, MIDCAP, WATCHLIST = AssetList.SP500, AssetList.SP_MIDCAP_400, AssetList.WATCHLIST
+CRYPTO = AssetList.CRYPTO
 TARGET_URL = "/api/v1/universe/target"
 MONDAY = datetime(2026, 3, 2, 16, 15, tzinfo=UTC)
 
@@ -90,21 +96,44 @@ def test_unknown_universe_is_refused_everywhere(
     assert db_session.scalars(select(Asset)).all() == []
 
 
+def test_crypto_is_refused_where_a_stock_universe_is_needed(
+    client: TestClient, stocks: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "RULES_PORTFOLIOS_ENABLED", True)
+    monkeypatch.setattr(settings, "BACKTESTS_ENABLED", True)
+    crypto = {"universe": "crypto"}
+    pin_url = f"/api/v1/assets/{_asset(stocks, 'BTC-USD').id}/pin"
+    responses = [
+        client.put(TARGET_URL, json={**crypto, "stocks": 130}),
+        client.get("/api/v1/universe/update", params=crypto),
+        client.get("/api/v1/universe/update/preview", params={**crypto, "target": 130}),
+        client.put(pin_url, json={**crypto, "is_pinned": True}),
+        client.post("/api/v1/portfolios/rules", json=crypto),
+        client.post("/api/v1/ai-portfolio/build", json=crypto),
+        client.post("/api/v1/backtests/portfolio", json=crypto),
+    ]
+
+    assert [response.status_code for response in responses] == [422] * len(responses)
+
+
 # --- Which assets are in a list -----------------------------------------------------
 
 
 @pytest.mark.parametrize(
     ("lists", "tickers"),
     [
-        ([SP500], ["BOTH", "BTC-USD", "LARGE"]),
-        ([MIDCAP], ["BOTH", "BTC-USD", "MID", "MIDWATCH"]),
+        ([SP500], ["BOTH", "LARGE"]),
+        ([MIDCAP], ["BOTH", "MID", "MIDWATCH"]),
         ([WATCHLIST], ["MIDWATCH", "WATCH"]),
-        ([MIDCAP, WATCHLIST], ["BOTH", "BTC-USD", "MID", "MIDWATCH", "WATCH"]),
+        ([CRYPTO], ["BTC-USD"]),
+        ([MIDCAP, WATCHLIST], ["BOTH", "MID", "MIDWATCH", "WATCH"]),
+        ([MIDCAP, CRYPTO], ["BOTH", "BTC-USD", "MID", "MIDWATCH"]),
+        (STOCK_UNIVERSE_LISTS, ["BOTH", "LARGE", "MID", "MIDWATCH"]),
         (UNIVERSE_LISTS, ["BOTH", "BTC-USD", "LARGE", "MID", "MIDWATCH"]),
         ([], []),
     ],
 )
-def test_assets_of_lists_are_returned_once_and_crypto_with_every_universe(
+def test_assets_of_lists_are_returned_once_and_crypto_only_with_its_own_universe(
     stocks: Session, lists: Sequence[AssetList], tickers: list[str]
 ) -> None:
     found = stocks.scalars(select(Asset.ticker).where(in_lists(lists)).order_by(Asset.ticker))
@@ -120,7 +149,7 @@ def test_entry_of_finds_the_entry_of_one_list(stocks: Session) -> None:
     assert entry is not None and entry.list == "watchlist"
 
 
-def test_stock_is_kept_by_a_list_that_is_not_removing_it(stocks: Session) -> None:
+def test_asset_is_kept_by_a_list_that_is_not_removing_it(stocks: Session) -> None:
     mark(stocks, "MIDWATCH", asset_list="sp_midcap_400")
     stock, coin = _asset(stocks, "MIDWATCH"), _asset(stocks, "BTC-USD")
 
@@ -128,17 +157,18 @@ def test_stock_is_kept_by_a_list_that_is_not_removing_it(stocks: Session) -> Non
     assert is_kept(stock, [MIDCAP, WATCHLIST])
     assert not is_kept(stock, [SP500])
     assert not is_kept(stock, [])
-    assert is_kept(coin, [MIDCAP])
+    assert is_kept(coin, [CRYPTO])
+    assert not is_kept(coin, [SP500, MIDCAP])
     assert not is_kept(coin, [WATCHLIST])
 
 
 @pytest.mark.parametrize(
     ("universe", "include_watchlist", "lists"),
     [
-        (UniverseKey.SP500, False, (SP500,)),
-        (UniverseKey.SP500, True, (SP500, WATCHLIST)),
-        (UniverseKey.SP_MIDCAP_400, False, (MIDCAP,)),
-        (UniverseKey.SP_MIDCAP_400, True, (MIDCAP, WATCHLIST)),
+        (UniverseKey.SP500, False, (SP500, CRYPTO)),
+        (UniverseKey.SP500, True, (SP500, WATCHLIST, CRYPTO)),
+        (UniverseKey.SP_MIDCAP_400, False, (MIDCAP, CRYPTO)),
+        (UniverseKey.SP_MIDCAP_400, True, (MIDCAP, WATCHLIST, CRYPTO)),
     ],
 )
 def test_lists_of_a_portfolio(
@@ -152,6 +182,14 @@ def test_lists_of_a_portfolio(
     assert lists_of(portfolio) == lists
 
 
+@pytest.mark.parametrize("strategy_key", ["technical_rules", "ranking_rules"])
+def test_rules_based_portfolio_never_uses_crypto(db_session: Session, strategy_key: str) -> None:
+    portfolio = add_portfolio(db_session, include_watchlist=True)
+    portfolio.strategy_key = strategy_key
+
+    assert lists_of(portfolio) == (SP500, WATCHLIST)
+
+
 # --- GET /universes -----------------------------------------------------------------
 
 
@@ -162,13 +200,14 @@ def test_composition_metrics_of_one_universe_and_of_all(
         response = client.get("/api/v1/dashboard/metrics", params=params)
         return int(response.json()["assets"]["total"])
 
-    # LARGE, BOTH and Bitcoin; MID, BOTH, MIDWATCH and Bitcoin; each of them once.
-    assert total({"universe": "sp500"}) == 3
-    assert total({"universe": "sp_midcap_400"}) == 4
+    # LARGE and BOTH; MID, BOTH and MIDWATCH; Bitcoin; each of them once.
+    assert total({"universe": "sp500"}) == 2
+    assert total({"universe": "sp_midcap_400"}) == 3
+    assert total({"universe": "crypto"}) == 1
     assert total({}) == 5
 
 
-def test_every_user_reads_both_universes_with_their_numbers(
+def test_every_user_reads_all_universes_with_their_numbers(
     client: TestClient, stocks: Session, auth_on: None  # noqa: F811
 ) -> None:
     add_stock(stocks, "YOUNG", "sp_midcap_400", eligible=False)
@@ -182,9 +221,10 @@ def test_every_user_reads_both_universes_with_their_numbers(
     )
     stocks.flush()
 
-    large, mid = client.get("/api/v1/universes", headers=_bearer(_token("viewer"))).json()
+    large, mid, crypto = client.get("/api/v1/universes", headers=_bearer(_token("viewer"))).json()
 
     assert large == {
+        "kind": "index",
         "key": "sp500",
         "name": "S&P 500",
         "index": "S&P 500",
@@ -199,6 +239,7 @@ def test_every_user_reads_both_universes_with_their_numbers(
     last_update = mid.pop("last_update")
     assert (last_update["universe"], last_update["status"]) == ("sp_midcap_400", "succeeded")
     assert mid == {
+        "kind": "index",
         "key": "sp_midcap_400",
         "name": "S&P MidCap 400",
         "index": "S&P MidCap 400",
@@ -209,3 +250,16 @@ def test_every_user_reads_both_universes_with_their_numbers(
         "current_stocks": 4,
         "eligible_stocks": 3,
     }
+    assert crypto == {
+        "kind": "crypto",
+        "key": "crypto",
+        "name": "Crypto",
+        "current_assets": 1,
+        "eligible_assets": 1,
+    }
+
+
+def test_crypto_universe_is_listed_without_assets(client: TestClient, db_session: Session) -> None:
+    crypto = client.get("/api/v1/universes").json()[-1]
+
+    assert (crypto["key"], crypto["current_assets"], crypto["eligible_assets"]) == ("crypto", 0, 0)

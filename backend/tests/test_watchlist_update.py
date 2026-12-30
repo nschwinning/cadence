@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from tests.asset_list_fixtures import lists_in
 from tests.backtest_fixtures import add_stock
 from tests.fakes import FakeBroker, FakeFundamentalsProvider, FakeRecommenderAgent
+from tests.test_strategy_bots_service import _add_asset
 from tests.watchlist_fixtures import ListedStocks, Listing
 
 from cadence.assets import service as assets_service
@@ -101,6 +102,15 @@ def test_stock_with_too_little_turnover_is_removed_and_replaced(db_session: Sess
     assert record.added == [{"ticker": "NEW", "name": "NEW Inc.", "reason": "about NEW"}]
     assert _marked(db_session) == ["W2"]
     assert _kept(db_session) == ["NEW", "W1", "W3"]
+
+
+def test_crypto_does_not_raise_the_target_size(db_session: Session) -> None:
+    for number in range(20):
+        _add_asset(db_session, f"C{number}-USD", category="crypto")
+
+    record, _ = _update(db_session, target=2, watchlist=W[:2])
+
+    assert record.target_size == 2
 
 
 def test_stock_the_brokerage_no_longer_trades_is_removed(db_session: Session) -> None:

@@ -14,7 +14,7 @@ from cadence.ai_portfolio.agent import (
     AIRebalanceResult,
     AITargetAllocation,
 )
-from cadence.assets.category import UniverseKey
+from cadence.assets.category import AssetUniverse
 from cadence.assets.fundamentals import (
     SOURCE_SEC_EDGAR,
     Fundamentals,
@@ -228,7 +228,7 @@ class FakeRecommenderAgent:
         composition: UniverseComposition,
         exclude_tickers: list[str],
         target: RunTarget = RunTarget.UNIVERSE,
-        universe: UniverseKey = UniverseKey.SP500,
+        universe: AssetUniverse = AssetUniverse.SP500,
     ) -> str:
         return build_prompt_for_target(
             categories, count, criteria, composition, exclude_tickers, target, universe
@@ -243,7 +243,7 @@ class FakeRecommenderAgent:
         exclude_tickers: list[str],
         target: RunTarget = RunTarget.UNIVERSE,
         model: str | None = None,
-        universe: UniverseKey = UniverseKey.SP500,
+        universe: AssetUniverse = AssetUniverse.SP500,
     ) -> RecommendationResult:
         self.recommend_calls.append((list(categories), count))
         self.exclude_calls.append(list(exclude_tickers))

@@ -13,7 +13,7 @@ from tests.backtest_fixtures import add_stock
 from tests.test_auth import _bearer, _token, auth_on  # noqa: F401
 
 from cadence.assets.category import UniverseKey
-from cadence.assets.models import Asset
+from cadence.assets.models import Asset, AssetListEntry
 from cadence.platform_settings.service import get_universe_target, set_universe_target
 from cadence.universe import service
 from cadence.universe.models import UniverseUpdate
@@ -50,7 +50,7 @@ def test_crypto_and_stocks_being_removed_are_not_counted(
         add_stock(db_session, ticker)
     mark(db_session, "LEAVE")
     coin = db_session.scalars(select(Asset).where(Asset.ticker == "BTC-USD")).one()
-    coin.category, coin.lists = "crypto", []
+    coin.category, coin.lists = "crypto", [AssetListEntry(list="crypto")]
     db_session.flush()
 
     assert client.get(UPDATE_URL).json()["current_stocks"] == 1

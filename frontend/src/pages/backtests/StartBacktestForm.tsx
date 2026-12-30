@@ -6,6 +6,7 @@ import { describeRequestError } from '../../api/errors';
 import { useUniverses } from '../../api/universe';
 import { AssetPicker } from '../../components/AssetPicker';
 import { QueryErrorState } from '../../components/QueryErrorState';
+import { findStockUniverse } from '../../lib/universes';
 import type {
   BacktestBarSize,
   BacktestFeed,
@@ -104,7 +105,7 @@ function BotFields({
   const stockCount =
     wholeUniverse === null
       ? tickers.length
-      : universes?.find((universe) => universe.key === wholeUniverse)?.eligible_stocks;
+      : findStockUniverse(universes, wholeUniverse)?.eligible_stocks;
   const estimate =
     stockCount === undefined || !periodValid
       ? undefined

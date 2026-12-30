@@ -276,7 +276,7 @@ def _run_context_block(run_date: date) -> str:
 
 
 def _universe_block(universe: UniverseKey) -> str:
-    """The universe and its index, appended to every run whatever the frozen prompt version."""
+    """The universe and its index, for every run with stocks whatever the prompt version."""
     name, index = UNIVERSES[universe].name, UNIVERSES[universe].index
     return (
         "\n## Stock universe\n"
@@ -309,7 +309,7 @@ def _build_rebalance_input(
     guardrails: GuardrailInstruction | None = None,
     recent_outcomes: list[dict[str, Any]] | None = None,
     run_date: date | None = None,
-    universe: UniverseKey = UniverseKey.SP500,
+    universe: UniverseKey | None = UniverseKey.SP500,
 ) -> str:
     """Render the versioned rebalance ``input_template`` with the run's values.
 
@@ -317,7 +317,7 @@ def _build_rebalance_input(
     rendered template so the AI can plan within the frozen caps. When
     ``recent_outcomes`` are supplied and distill to a non-empty summary, an advisory
     "Recent run outcomes" section is appended; otherwise the prompt is byte-identical
-    to the no-feedback case.
+    to the no-feedback case. ``universe`` is ``None`` for a run without stocks.
     """
     rendered = _render(
         input_template,
@@ -332,7 +332,9 @@ def _build_rebalance_input(
         summary = _summarize_recent_outcomes(recent_outcomes)
         if summary:
             rendered = f"{rendered}\n{_recent_outcomes_block(summary)}"
-    rendered = f"{rendered}\n{_universe_block(universe)}\n{_cash_block()}"
+    if universe is not None:
+        rendered = f"{rendered}\n{_universe_block(universe)}"
+    rendered = f"{rendered}\n{_cash_block()}"
     if run_date is not None:
         rendered = f"{rendered}\n{_run_context_block(run_date)}"
     return rendered
@@ -354,7 +356,7 @@ def rebalance_ai_portfolio(
     recent_outcomes: list[dict[str, Any]] | None = None,
     model: str | None = None,
     run_date: date | None = None,
-    universe: UniverseKey = UniverseKey.SP500,
+    universe: UniverseKey | None = UniverseKey.SP500,
 ) -> AIRebalanceResult:
     """Run the rebalance agent and return its validated :class:`AIRebalanceResult`.
 
@@ -395,7 +397,7 @@ async def _run_rebalance(
     recent_outcomes: list[dict[str, Any]] | None = None,
     model: str | None = None,
     run_date: date | None = None,
-    universe: UniverseKey = UniverseKey.SP500,
+    universe: UniverseKey | None = UniverseKey.SP500,
 ) -> AIRebalanceResult:
     agent = build_agent(
         name="AIRebalanceEvaluatorAgent",
@@ -462,7 +464,7 @@ class AIPortfolioAgent(Protocol):
         recent_outcomes: list[dict[str, Any]] | None = None,
         model: str | None = None,
         run_date: date | None = None,
-        universe: UniverseKey = UniverseKey.SP500,
+        universe: UniverseKey | None = UniverseKey.SP500,
     ) -> AIRebalanceResult:
         """Return the agent's structured rebalance target weights.
 
@@ -492,7 +494,7 @@ class OpenAIAIPortfolioAgent:
         recent_outcomes: list[dict[str, Any]] | None = None,
         model: str | None = None,
         run_date: date | None = None,
-        universe: UniverseKey = UniverseKey.SP500,
+        universe: UniverseKey | None = UniverseKey.SP500,
     ) -> AIRebalanceResult:
         return rebalance_ai_portfolio(
             holdings=holdings,

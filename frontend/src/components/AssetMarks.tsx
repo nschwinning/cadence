@@ -1,5 +1,5 @@
 import { UNIVERSE_NAMES } from '../lib/universes';
-import type { UniverseKey } from '../types/api';
+import type { AssetUniverse } from '../types/api';
 
 /** Marks a stock an automatic update removed from a list and a portfolio still holds. */
 export function BeingRemovedBadge() {
@@ -26,7 +26,7 @@ export function PinnedBadge() {
 }
 
 /** Names a universe a stock is in. */
-export function UniverseBadge({ universe }: { readonly universe: UniverseKey }) {
+export function UniverseBadge({ universe }: { readonly universe: AssetUniverse }) {
   return (
     <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
       {UNIVERSE_NAMES[universe]}

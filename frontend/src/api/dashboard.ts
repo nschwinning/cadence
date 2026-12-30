@@ -1,18 +1,18 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { apiClient } from './client';
 import type {
+  AssetUniverse,
   DashboardAiCosts,
   DashboardHoldingsOverlap,
   DashboardMetrics,
   DashboardOverview,
   DashboardRange,
-  UniverseKey,
 } from '../types/api';
 
 /** Typed query keys for dashboard-related queries. */
 export const dashboardKeys = {
   all: ['dashboard'] as const,
-  metrics: (universe: UniverseKey) => ['dashboard', 'metrics', universe] as const,
+  metrics: (universe: AssetUniverse) => ['dashboard', 'metrics', universe] as const,
   overview: (range: DashboardRange) =>
     ['dashboard', 'overview', range] as const,
   aiCosts: ['dashboard', 'ai-costs'] as const,
@@ -23,7 +23,7 @@ export const dashboardKeys = {
 export const HOLDINGS_OVERLAP_REFRESH_MS = 5 * 60_000;
 
 /** Fetch the aggregate metrics with the asset figures of one universe. */
-export async function getDashboardMetrics(universe: UniverseKey): Promise<DashboardMetrics> {
+export async function getDashboardMetrics(universe: AssetUniverse): Promise<DashboardMetrics> {
   const { data } = await apiClient.get<DashboardMetrics>(
     '/api/v1/dashboard/metrics',
     { params: { universe } },
@@ -32,7 +32,7 @@ export async function getDashboardMetrics(universe: UniverseKey): Promise<Dashbo
 }
 
 /** React Query hook for the dashboard metrics endpoint. */
-export function useDashboardMetrics(universe: UniverseKey) {
+export function useDashboardMetrics(universe: AssetUniverse) {
   return useQuery<DashboardMetrics>({
     queryKey: dashboardKeys.metrics(universe),
     queryFn: () => getDashboardMetrics(universe),

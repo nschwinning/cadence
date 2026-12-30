@@ -23,6 +23,7 @@ from cadence.assets.category import (
     SUPPORTED_CATEGORIES,
     AssetCategory,
     AssetList,
+    AssetUniverse,
     UniverseKey,
 )
 from cadence.assets.errors import (
@@ -38,6 +39,7 @@ from cadence.assets.service import (
     add_asset,
     delete_asset,
     list_assets,
+    lists_for,
     refresh_evaluation,
 )
 from cadence.broker.base import Broker
@@ -66,7 +68,7 @@ from cadence.recommendations.errors import (
     RunNotFoundError,
 )
 from cadence.recommendations.models import RecommendationRun
-from cadence.universe.constants import UNIVERSES
+from cadence.universe.constants import universe_name
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +77,7 @@ def ensure_run_is_allowed(
     session: Session,
     target: RunTarget,
     categories: Collection[str],
-    universe: UniverseKey = UniverseKey.SP500,
+    universe: AssetUniverse = AssetUniverse.SP500,
 ) -> None:
     """Raise :class:`RunBlockedError` if a scheduled update already fills the target."""
     if target == RunTarget.WATCHLIST and get_watchlist_target(session) is not None:
@@ -85,11 +87,12 @@ def ensure_run_is_allowed(
     includes_stocks = not categories or AssetCategory.STOCK.value in categories
     if (
         target == RunTarget.UNIVERSE
+        and universe is not AssetUniverse.CRYPTO
         and includes_stocks
-        and get_universe_target(session, universe) is not None
+        and get_universe_target(session, UniverseKey(universe.value)) is not None
     ):
         raise RunBlockedError(
-            f"The monthly update chooses the stocks of the {UNIVERSES[universe].name} universe. "
+            f"The monthly update chooses the stocks of the {universe_name(universe)} universe. "
             "Turn it off to get stocks recommended."
         )
 
@@ -100,24 +103,24 @@ def create_run(
     categories: list[str],
     target: RunTarget = RunTarget.UNIVERSE,
     model: str | None = None,
-    universe: UniverseKey = UniverseKey.SP500,
+    universe: AssetUniverse = AssetUniverse.SP500,
 ) -> int:
     """Validate the request and insert a queued run; return its id.
+
+    ``categories`` may be empty: the target and the universe decide the category.
 
     ``model`` is the AI model the run will execute on; when ``None`` it resolves
     to the configured default recommender model. The resolved model is persisted
     on the run so every run records which model produced its candidates.
 
     Raises:
-        RecommendationValidationError: if ``count`` is not positive, no category
-            is provided, a category outside the supported set (stock, crypto) is
-            requested, or a ``watchlist`` target names any non-stock category
-            (watchlist fundamentals come from equity filings).
+        RecommendationValidationError: if ``count`` is not positive, a category
+            outside the supported set (stock, crypto) is requested, or a category
+            that the target cannot take: a stock universe and the watchlist take only
+            stocks, the Crypto universe only crypto.
     """
     if count <= 0:
         raise RecommendationValidationError("count must be greater than zero")
-    if not categories:
-        raise RecommendationValidationError("at least one category is required")
     supported = {c.value for c in SUPPORTED_CATEGORIES}
     unsupported = sorted(set(categories) - supported)
     if unsupported:
@@ -125,10 +128,14 @@ def create_run(
             f"unsupported categories {unsupported}; only "
             f"{sorted(supported)} are supported"
         )
-    if target == RunTarget.WATCHLIST and set(categories) != {AssetCategory.STOCK.value}:
-        raise RecommendationValidationError(
-            "a watchlist run supports only the stock category"
+    category = _category_of(target, universe).value
+    if set(categories) - {category}:
+        place = (
+            "the watchlist"
+            if target == RunTarget.WATCHLIST
+            else f"the {universe_name(universe)} universe"
         )
+        raise RecommendationValidationError(f"a run for {place} supports only {category}")
 
     run = RecommendationRun(
         status=RunPhase.QUEUED.value,
@@ -136,7 +143,7 @@ def create_run(
         universe=universe.value,
         model=model or get_recommender_model(session),
         requested_count=count,
-        requested_categories=list(categories),
+        requested_categories=[category],
         tool_call_count=0,
         results=[],
     )
@@ -144,6 +151,11 @@ def create_run(
     session.commit()
     session.refresh(run)
     return run.id
+
+
+def _category_of(target: RunTarget, universe: AssetUniverse) -> AssetCategory:
+    """The only category a run for this target may add."""
+    return AssetCategory.STOCK if target == RunTarget.WATCHLIST else universe.category
 
 
 def get_run(session: Session, run_id: int) -> RecommendationRun:
@@ -198,9 +210,9 @@ def execute_run(
     run = get_run(session, run_id)
     try:
         target = RunTarget(run.target)
-        universe = UniverseKey(run.universe)
+        universe = AssetUniverse(run.universe)
         criteria = default_eligibility_criteria()
-        categories = list(run.requested_categories)
+        categories = [_category_of(target, universe).value]
         ask_for = _candidate_count(run.requested_count)
         # Snapshot the universe composition now so the agent is steered toward
         # under-represented sectors; the recorded prompt reflects it.
@@ -257,9 +269,9 @@ def execute_run(
         _mark_failed(session, run_id, str(exc) or exc.__class__.__name__)
 
 
-def _excluded_lists(target: RunTarget, universe: UniverseKey) -> tuple[AssetList, ...]:
+def _excluded_lists(target: RunTarget, universe: AssetUniverse) -> tuple[AssetList, ...]:
     """Lists whose assets the target cannot take; the S&P 500 and the watchlist share none."""
-    if target == RunTarget.WATCHLIST or universe == UniverseKey.SP500:
+    if target == RunTarget.WATCHLIST or universe is AssetUniverse.SP500:
         return (AssetList.SP500, AssetList.WATCHLIST)
     return (AssetList(universe.value),)
 
@@ -272,7 +284,7 @@ def _validate_and_add(
     candidates: list[str],
     limit: int,
     target: RunTarget = RunTarget.UNIVERSE,
-    universe: UniverseKey = UniverseKey.SP500,
+    universe: AssetUniverse = AssetUniverse.SP500,
 ) -> list[dict[str, str | None]]:
     """Add new candidates up to ``limit``; return per-candidate outcomes.
 
@@ -281,15 +293,16 @@ def _validate_and_add(
 
     For a **universe** run, an asset that comes back ineligible leaves the universe again
     so the hard eligibility filter holds; a stock of another list stays stored there. For a
-    **watchlist** run, ineligible (emerging) names are kept — that is the point; the add is
-    additionally scoped to the stock category only.
+    **watchlist** run, ineligible (emerging) names are kept — that is the point. An asset
+    of a category that the target does not hold is recorded as an error and not stored.
     SEC EDGAR fundamentals are fetched on creation for every stock candidate
     (regardless of target) by ``add_asset`` itself, which is passed the provider.
     Adding stops once ``limit`` assets have been added.
     """
     is_watchlist = target == RunTarget.WATCHLIST
-    asset_list = AssetList.WATCHLIST if is_watchlist else AssetList(universe.value)
-    allowed_categories = {AssetCategory.STOCK} if is_watchlist else None
+    lists = (
+        {AssetCategory.STOCK: AssetList.WATCHLIST} if is_watchlist else lists_for(universe)
+    )
 
     outcomes: list[dict[str, str | None]] = []
     added = 0
@@ -303,8 +316,7 @@ def _validate_and_add(
                 ticker,
                 provider,
                 broker,
-                allowed_categories=allowed_categories,
-                asset_list=asset_list,
+                lists=lists,
                 fundamentals=fundamentals,
             )
             if len(asset.lists) > 1:
@@ -329,8 +341,7 @@ def _validate_and_add(
         if not is_watchlist and not asset.is_eligible:
             # Hard filter: never keep an ineligible asset in the universe.
             # Any fundamentals fetched during the add cascade-delete with it.
-            is_stock = asset.category == AssetCategory.STOCK.value
-            delete_asset(session, asset.id, asset_list if is_stock else None)
+            delete_asset(session, asset.id, AssetList(universe.value))
             outcomes.append(_outcome(ticker, CandidateOutcome.SKIPPED_INELIGIBLE))
             continue
 

@@ -45,7 +45,7 @@
 
 - [x] 6.1 Let bots and bot backtests name one universe for "all stocks" and use single stocks of every universe; verify with tests for both, for existing bots, and for an empty universe.
 - [x] 6.2 Keep bot orchestrators on the S&P 500; verify that no MidCap stock appears in their briefing or is accepted from their answer.
-- [ ] 6.3 Check with the QA keys that MDY has prices for every period the form allows; if not, stop and suggest a change to the specification.
+- [x] 6.3 Check with the QA keys that MDY has prices for every period the form allows; if not, stop and suggest a change to the specification.
 - [x] 6.4 Run portfolio backtests on one universe and compare MidCap runs with MDY in results, checks and report; verify with tests for both universes, an old run, and fewer than 30 stocks.
 - [x] 6.5 Return one balance summary per universe and take the performers over both; verify with a stock in two lists.
 

@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { apiClient } from '../../api/client';
-import { EMPTY_MIDCAP, MIDCAP, SP500, UNIVERSES_URL } from '../../lib/universeFixtures';
+import { CRYPTO, EMPTY_MIDCAP, MIDCAP, SP500, UNIVERSES_URL } from '../../lib/universeFixtures';
 import type { EnvironmentStatus, Universe } from '../../types/api';
 import { NewPortfolioForm } from './NewPortfolioForm';
 
@@ -27,7 +27,7 @@ const ENVIRONMENT: EnvironmentStatus = {
 
 function renderForm(
   environment: EnvironmentStatus = ENVIRONMENT,
-  universes: readonly Universe[] = [SP500, MIDCAP],
+  universes: readonly Universe[] = [SP500, MIDCAP, CRYPTO],
 ) {
   mockedGet.mockImplementation((url: string) => {
     if (url === UNIVERSES_URL) return Promise.resolve({ data: universes });
@@ -127,6 +127,7 @@ describe('NewPortfolioForm', () => {
     await chooseRules(user);
     const midcap = screen.getByRole('radio', { name: 'S&P MidCap 400' });
     await waitFor(() => expect(midcap).toHaveAccessibleDescription(/55 eligible stocks/));
+    expect(screen.queryByRole('radio', { name: 'Crypto' })).not.toBeInTheDocument();
     const watchlist = screen.getByRole('checkbox', { name: 'Include watchlist assets' });
     expect(watchlist).toHaveAccessibleDescription(/The watchlist refers to the S&P 500/);
     expect(watchlist).not.toHaveAccessibleDescription(/then sells it/);

@@ -18,7 +18,7 @@ import {
   draftToInput,
   type SavingsPlanDraft,
 } from '../../lib/savingsPlan';
-import { UNIVERSE_NAMES, WATCHLIST_INDEX_NAME } from '../../lib/universes';
+import { findStockUniverse, UNIVERSE_NAMES, WATCHLIST_INDEX_NAME } from '../../lib/universes';
 import type { RulesPortfolioBuildRequest, UniverseKey } from '../../types/api';
 
 /** Default benchmark id preselected in the build forms (S&P 500). */
@@ -178,7 +178,7 @@ export function useSharedBuildSettings(
   // The universe suggests its benchmark until the user chooses one.
   const benchmark =
     chosenBenchmark ??
-    universes?.find((candidate) => candidate.key === universe)?.benchmark ??
+    findStockUniverse(universes, universe)?.benchmark ??
     DEFAULT_BENCHMARK;
   const churnValues = churnEnabled ? churnDraftToValues(churnDraft) : null;
   const stopLossFraction = Number.parseFloat(stopLossPercent) / 100;

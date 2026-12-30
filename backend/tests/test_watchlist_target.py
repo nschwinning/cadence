@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from tests.asset_list_fixtures import mark
 from tests.backtest_fixtures import add_stock
 from tests.test_auth import _bearer, _token, auth_on  # noqa: F401
+from tests.test_strategy_bots_service import _add_asset
 
 from cadence.assets.category import UniverseKey
 from cadence.platform_settings.service import get_watchlist_target, set_watchlist_target
@@ -61,6 +62,19 @@ def test_target_follows_the_universe(client: TestClient, db_session: Session) ->
         add_stock(db_session, f"U{number}")
     state = client.get(UPDATE_URL).json()
     assert (state["target_percent"], state["target_size"]) == (50, 5)
+
+
+def test_target_counts_only_the_stocks_of_the_universe(
+    client: TestClient, db_session: Session
+) -> None:
+    for number in range(156):
+        add_stock(db_session, f"U{number}")
+    for coin in ("BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD"):
+        _add_asset(db_session, coin, category="crypto")
+
+    state = client.put(TARGET_URL, json={"percent": 20}).json()
+
+    assert (state["universe_size"], state["target_size"]) == (156, 31)
 
 
 @pytest.mark.parametrize("percent", [0, 60, 2.5, "ten"])

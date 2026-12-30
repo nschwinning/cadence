@@ -41,8 +41,6 @@ describe('UniverseSection', () => {
         sectors_count: 11,
         top_sector_key: 'industrials',
         top_sector_share: 0.24,
-        top_category_key: 'stock',
-        top_category_share: 0.73,
       },
     ];
     render(
@@ -61,6 +59,36 @@ describe('UniverseSection', () => {
     expect(midcap.getByText('72')).toBeInTheDocument();
     expect(midcap.getByText('industrials')).toBeInTheDocument();
     expect(screen.getAllByText('Market performers')).toHaveLength(1);
+    expect(screen.queryByRole('region', { name: 'Crypto composition' })).not.toBeInTheDocument();
+  });
+
+  it('shows crypto with its eligibility and without sector figures', () => {
+    const overview = makeOverview();
+    const crypto: DashboardUniverseBalance = {
+      universe: 'crypto',
+      name: 'Crypto',
+      total: 4,
+      eligible: 3,
+      ineligible: 1,
+      sectors_count: null,
+      top_sector_key: null,
+      top_sector_share: null,
+    };
+    render(
+      <MemoryRouter>
+        <UniverseSection
+          balances={[...overview.universe_balances, crypto]}
+          performers={overview.universe_performers}
+          range="1M"
+        />
+      </MemoryRouter>,
+    );
+
+    const summary = within(screen.getByRole('region', { name: 'Crypto composition' }));
+    expect(summary.getByText('Eligible assets')).toBeInTheDocument();
+    expect(summary.getByText('3')).toBeInTheDocument();
+    expect(summary.queryByText(/sector/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('Top category')).not.toBeInTheDocument();
   });
 
   it('shows a per-list empty state when there are no performers', () => {

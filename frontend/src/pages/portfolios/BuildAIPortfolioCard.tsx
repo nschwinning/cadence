@@ -178,7 +178,7 @@ export function BuildAIPortfolioCard({
 
   const changeAssetTypes = (scope: AssetScope) => {
     setAssetTypes(scope);
-    // Crypto belongs to every universe, so there is nothing to choose.
+    // A crypto-only portfolio uses no stock universe, so there is nothing to choose.
     if (scope === 'crypto') shared.setUniverse('sp500');
   };
 
@@ -206,9 +206,9 @@ export function BuildAIPortfolioCard({
           <p className="rounded border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
             No need to pick tickers — the AI allocates across{' '}
             {assetTypes === 'crypto'
-              ? 'all crypto assets'
+              ? 'the assets of the Crypto universe'
               : `the stocks of the ${UNIVERSE_NAMES[shared.universe]} universe`}
-            {assetTypes === 'both' && ' and crypto'} automatically, deciding
+            {assetTypes === 'both' && ' and the assets of the Crypto universe'} automatically, deciding
             each asset&apos;s weight and researching new assets as it sees fit.
           </p>
 

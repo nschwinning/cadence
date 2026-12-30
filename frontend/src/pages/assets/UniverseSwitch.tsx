@@ -2,10 +2,16 @@ import { Link } from 'react-router-dom';
 import { useUniverses } from '../../api/universe';
 import { QueryErrorState } from '../../components/QueryErrorState';
 import { assetsPath } from '../../lib/universes';
-import type { UniverseKey } from '../../types/api';
+import type { AssetUniverse, Universe } from '../../types/api';
 
-/** Links to each universe on the Assets page, with its index and number of stocks. */
-export function UniverseSwitch({ shown }: { readonly shown: UniverseKey }) {
+function summary(universe: Universe): string {
+  return universe.kind === 'index'
+    ? `Index: ${universe.index} · ${universe.current_stocks} stocks`
+    : `No index · ${universe.current_assets} asset${universe.current_assets === 1 ? '' : 's'}`;
+}
+
+/** Links to each universe on the Assets page, with its index and number of assets. */
+export function UniverseSwitch({ shown }: { readonly shown: AssetUniverse }) {
   const { data: universes, isError, error, refetch, isFetching } = useUniverses();
   if (isError) {
     return (
@@ -31,9 +37,7 @@ export function UniverseSwitch({ shown }: { readonly shown: UniverseKey }) {
           }`}
         >
           <span className="block font-semibold text-slate-900">{universe.name}</span>
-          <span className="block text-sm text-slate-600">
-            Index: {universe.index} · {universe.current_stocks} stocks
-          </span>
+          <span className="block text-sm text-slate-600">{summary(universe)}</span>
         </Link>
       ))}
     </nav>

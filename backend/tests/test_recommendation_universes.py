@@ -11,15 +11,21 @@ from sqlalchemy.orm import Session
 from tests.asset_list_fixtures import lists_in, mark
 from tests.backtest_fixtures import add_stock
 from tests.fakes import FakeRecommenderAgent, ManualExecutor
-from tests.test_recommendations_api import _wire
+from tests.test_ai_portfolio_service import _crypto_provider
+from tests.test_recommendations_api import _fundamentals, _provider, _wire
 from tests.test_strategy_bots_service import _add_asset
 
+from cadence.api.app import app
+from cadence.api.routers.recommendations import get_market_data_provider
 from cadence.assets.models import Asset
+from cadence.broker.stub import StubBroker
+from cadence.recommendations import service as recommendations_service
 from cadence.recommendations.agent import RecommendationCandidate
 from cadence.recommendations.models import RecommendationRun
 
 RUNS_URL = "/api/v1/recommendations"
 STOCKS = {"count": 1, "categories": ["stock"]}
+CRYPTO = {"universe": "crypto", "categories": ["crypto"]}
 
 
 class Runs:
@@ -29,6 +35,7 @@ class Runs:
         self.client = client
         self.session = session
         self.agent = FakeRecommenderAgent()
+        self.provider = _provider()
 
     def start(self, *tickers: str, **options: Any) -> dict[str, Any]:
         self.agent = FakeRecommenderAgent(
@@ -36,6 +43,7 @@ class Runs:
         )
         executor = ManualExecutor()
         _wire(self.client, self.session, self.agent, executor)
+        app.dependency_overrides[get_market_data_provider] = lambda: self.provider
         created = self.client.post(RUNS_URL, json={**STOCKS, **options})
         assert created.status_code == 202, created.text
         executor.run_pending()
@@ -73,14 +81,15 @@ def test_run_without_a_named_universe_is_for_the_sp500(runs: Runs) -> None:
 @pytest.mark.parametrize(
     ("options", "excluded"),
     [
-        ({}, ["BOTH", "BTC-USD", "LARGE", "WATCH"]),
-        ({"universe": "sp_midcap_400"}, ["BOTH", "BTC-USD", "MID"]),
-        ({"target": "watchlist"}, ["BOTH", "BTC-USD", "LARGE", "WATCH"]),
+        ({}, ["BOTH", "LARGE", "WATCH"]),
+        ({"universe": "sp_midcap_400"}, ["BOTH", "MID"]),
+        ({"target": "watchlist"}, ["BOTH", "LARGE", "WATCH"]),
+        (CRYPTO, ["BTC-USD"]),
     ],
-    ids=["S&P 500", "S&P MidCap 400", "watchlist"],
+    ids=["S&P 500", "S&P MidCap 400", "watchlist", "Crypto"],
 )
 def test_ai_is_told_which_tickers_to_leave_out(
-    runs: Runs, options: dict[str, str], excluded: list[str]
+    runs: Runs, options: dict[str, Any], excluded: list[str]
 ) -> None:
     add_stock(runs.session, "LARGE")
     add_stock(runs.session, "MID", "sp_midcap_400")
@@ -151,7 +160,7 @@ def test_target_of_the_midcap_universe_blocks_its_stock_runs(runs: Runs) -> None
     assert refused.status_code == 409
     assert runs.client.get(RUNS_URL).json() == []
     runs.start("ZZTOP")
-    runs.start(universe="sp_midcap_400", categories=["crypto"])
+    runs.start(**CRYPTO)
     runs.client.put("/api/v1/universe/target", json={**target, "stocks": None})
     runs.start(universe="sp_midcap_400")
 
@@ -164,3 +173,57 @@ def test_run_from_before_reports_the_sp500(runs: Runs) -> None:
     runs.session.flush()
 
     assert runs.client.get(f"{RUNS_URL}/{run.id}").json()["universe"] == "sp500"
+
+
+def test_run_for_the_crypto_universe_suggests_and_adds_only_crypto(runs: Runs) -> None:
+    for universe in ("sp500", "sp_midcap_400"):
+        runs.client.put("/api/v1/universe/target", json={"universe": universe, "stocks": 100})
+    runs.provider = _crypto_provider()
+
+    run = runs.start("ETH-USD", **CRYPTO)
+
+    assert (run["universe"], run["requested_categories"]) == ("crypto", ["crypto"])
+    assert "Propose only crypto" in run["prompt"]
+    assert "index" not in run["prompt"] and "sector" not in run["prompt"]
+    assert runs.outcomes(run) == {"ETH-USD": "added"}
+    assert lists_in(runs.session, "ETH-USD") == {"crypto"}
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"universe": "sp500", "categories": ["crypto"]},
+        {"universe": "sp_midcap_400", "categories": ["stock", "crypto"]},
+        {"universe": "crypto", "categories": ["stock"]},
+    ],
+)
+def test_run_whose_category_does_not_fit_the_universe_is_refused(
+    runs: Runs, options: dict[str, Any]
+) -> None:
+    assert runs.client.post(RUNS_URL, json={"count": 1, **options}).status_code == 422
+    assert runs.client.get(RUNS_URL).json() == []
+
+
+def test_proposed_crypto_is_not_stored_by_a_run_for_stocks(runs: Runs) -> None:
+    runs.provider = _crypto_provider()
+
+    run = runs.start("ETH-USD")
+
+    assert "added" not in runs.outcomes(run).values()
+    assert runs.session.scalars(select(Asset)).all() == []
+
+
+def test_run_queued_before_the_crypto_universe_existed_still_completes(runs: Runs) -> None:
+    runs.start()
+    run = RecommendationRun(
+        status="queued", model="m", requested_count=1, requested_categories=["stock", "crypto"]
+    )
+    runs.session.add(run)
+    runs.session.flush()
+
+    recommendations_service.execute_run(
+        runs.session, run.id, runs.agent, _provider(), StubBroker(), _fundamentals()
+    )
+
+    assert run.status == "completed"
+    assert runs.agent.recommend_calls[-1][0] == ["stock"]

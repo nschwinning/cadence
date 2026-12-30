@@ -36,7 +36,7 @@ from tests.watchlist_fixtures import Listing
 from cadence.accounts.models import LEGACY_OWNER_ID
 from cadence.ai_portfolio import service as ai_service
 from cadence.ai_portfolio.constants import EventStatus
-from cadence.assets.models import Asset
+from cadence.assets.models import Asset, AssetListEntry
 from cadence.broker.base import ConnectionError
 from cadence.broker.models import OrderStatus
 from cadence.broker.stub import StubBroker
@@ -358,7 +358,7 @@ def test_pinned_stock_outside_the_index_stays(job: UniverseJob) -> None:  # noqa
 def test_crypto_is_neither_counted_nor_changed(job: UniverseJob) -> None:  # noqa: F811
     coin = job.asset("ENE5")
     assert coin is not None
-    coin.ticker, coin.category, coin.lists = "BTC-USD", "crypto", []
+    coin.ticker, coin.category, coin.lists = "BTC-USD", "crypto", [AssetListEntry(list="crypto")]
     job.rules.db.flush()
     job.set_target()
 

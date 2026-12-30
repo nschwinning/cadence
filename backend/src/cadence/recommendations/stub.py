@@ -11,7 +11,7 @@ requires ``OPENAI_API_KEY`` and fails cleanly when it is missing.
 
 from __future__ import annotations
 
-from cadence.assets.category import UniverseKey
+from cadence.assets.category import AssetUniverse
 from cadence.recommendations.agent import (
     EligibilityCriteria,
     RecommendationCandidate,
@@ -50,7 +50,7 @@ class StubRecommenderAgent:
         composition: UniverseComposition,
         exclude_tickers: list[str],
         target: RunTarget = RunTarget.UNIVERSE,
-        universe: UniverseKey = UniverseKey.SP500,
+        universe: AssetUniverse = AssetUniverse.SP500,
     ) -> str:
         return build_prompt_for_target(
             categories, count, criteria, composition, exclude_tickers, target, universe
@@ -65,15 +65,15 @@ class StubRecommenderAgent:
         exclude_tickers: list[str],
         target: RunTarget = RunTarget.UNIVERSE,
         model: str | None = None,
-        universe: UniverseKey = UniverseKey.SP500,
+        universe: AssetUniverse = AssetUniverse.SP500,
     ) -> RecommendationResult:
-        # The offline stub makes no agent call and has one stock pool for every universe.
+        # The offline stub makes no agent call and has one pool per category.
         _ = model, universe
         tickers = self._pool_for(categories, exclude_tickers)
         candidates = [
             RecommendationCandidate(
                 ticker=ticker,
-                rationale="Stub proposal: large-cap, liquid, long-listed.",
+                rationale="Stub proposal: large, liquid, long-listed.",
             )
             for ticker in tickers
         ]

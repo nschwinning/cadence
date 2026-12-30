@@ -7,7 +7,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { MonthlyUpdateCard } from './MonthlyUpdateCard';
 import { apiClient } from '../../api/client';
 import type { Role } from '../../auth/roles';
-import { MIDCAP, SP500, UNIVERSES_URL } from '../../lib/universeFixtures';
+import { CRYPTO, MIDCAP, SP500, UNIVERSES_URL } from '../../lib/universeFixtures';
 import type {
   UniverseKey,
   UniversePreview,
@@ -92,7 +92,7 @@ function routeGet({
   readonly loadPreview?: () => Promise<{ data: UniversePreview }>;
 }) {
   mockedGet.mockImplementation((url: string) => {
-    if (url === UNIVERSES_URL) return Promise.resolve({ data: [SP500, MIDCAP] });
+    if (url === UNIVERSES_URL) return Promise.resolve({ data: [SP500, MIDCAP, CRYPTO] });
     return url === PREVIEW_URL ? loadPreview() : Promise.resolve({ data: state });
   });
 }

@@ -648,7 +648,7 @@ def run_rebalance_event(
                 recent_outcomes=recent_outcomes,
                 model=session_row.model,
                 run_date=run_date,
-                universe=universe,
+                universe=universe if AssetCategory.STOCK in allowed_categories else None,
             )
         agent_output = result.model_dump(mode="json")
         targets, cash_fraction = _split_cash_targets(
@@ -679,7 +679,7 @@ def run_rebalance_event(
             if trend_context is not None:
                 trend_context["dropped_candidates"].extend(discovered_dropped)
         has_universe_target = get_universe_target(session, universe) is not None
-        _add_discovered_assets(
+        refused = _add_discovered_assets(
             session,
             discovered,
             provider,
@@ -701,12 +701,15 @@ def run_rebalance_event(
             symbol_key(asset.ticker)
             for asset in assets_service.list_assets(session, lists=own_lists)
         } | {symbol_key(ticker) for ticker in positions}
-        stored = {symbol_key(asset.ticker) for asset in assets}
+        not_tradable = {
+            symbol_key(ticker) for ticker in [*refused, *(asset.ticker for asset in assets)]
+        }
+        may_buy_unlisted = not has_universe_target and AssetCategory.STOCK in allowed_categories
         targets = [
             target
             for target in targets
             if symbol_key(target.ticker) in own
-            or (not has_universe_target and symbol_key(target.ticker) not in stored)
+            or (may_buy_unlisted and symbol_key(target.ticker) not in not_tradable)
         ]
 
         # Read the guardrail config back off the frozen session row; a disabled or

@@ -1,5 +1,5 @@
 import { useUniverses } from '../api/universe';
-import { UNIVERSE_KEYS, UNIVERSE_NAMES } from '../lib/universes';
+import { findStockUniverse, UNIVERSE_KEYS, UNIVERSE_NAMES } from '../lib/universes';
 import type { UniverseKey } from '../types/api';
 
 const COMPANIES = {
@@ -13,7 +13,7 @@ function stockCountText(eligibleStocks: number, minStocks: number): string {
   return eligibleStocks < minStocks ? `${count} At least ${minStocks} are needed.` : count;
 }
 
-/** The choice of one universe; one with fewer than `minStocks` eligible stocks is disabled. */
+/** The choice of one stock universe; one with fewer than `minStocks` eligible stocks is disabled. */
 export function UniverseChoice({
   name,
   value,
@@ -33,7 +33,7 @@ export function UniverseChoice({
       <legend className="text-sm font-medium text-slate-700">Universe</legend>
       <div className="mt-1 grid gap-2 sm:auto-cols-fr sm:grid-flow-col">
         {UNIVERSE_KEYS.map((key) => {
-          const universe = universes?.find((candidate) => candidate.key === key);
+          const universe = findStockUniverse(universes, key);
           const isDisabled = universe !== undefined && universe.eligible_stocks < minStocks;
           return (
             <label

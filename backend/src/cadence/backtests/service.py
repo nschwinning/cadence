@@ -15,7 +15,7 @@ from typing import Any, cast
 from sqlalchemy import CursorResult, Result, case, delete, func, select, update
 from sqlalchemy.orm import Session, defer
 
-from cadence.assets.category import UNIVERSE_LISTS, AssetList, UniverseKey
+from cadence.assets.category import STOCK_UNIVERSE_LISTS, AssetList, UniverseKey
 from cadence.assets.models import Asset
 from cadence.assets.service import list_eligible_stocks
 from cadence.backtests.calendar import MARKET_TIMEZONE, trading_days
@@ -213,7 +213,7 @@ def _validated_days(request: BacktestRequest, today: date) -> list[date]:
 
 
 def eligible_stocks(
-    session: Session, lists: Collection[AssetList] = UNIVERSE_LISTS
+    session: Session, lists: Collection[AssetList] = STOCK_UNIVERSE_LISTS
 ) -> list[Stock]:
     """Every stock of these lists that is eligible now, by ticker."""
     assets = sorted(list_eligible_stocks(session, lists), key=lambda asset: asset.ticker)
@@ -223,7 +223,7 @@ def eligible_stocks(
 def _stocks(
     session: Session, tickers: Sequence[str] | None, universe: UniverseKey
 ) -> list[Stock]:
-    lists = UNIVERSE_LISTS if tickers is not None else (AssetList(universe.value),)
+    lists = STOCK_UNIVERSE_LISTS if tickers is not None else (AssetList(universe.value),)
     eligible = {stock.ticker: stock for stock in eligible_stocks(session, lists)}
     if tickers is None:
         chosen: Collection[str] = eligible

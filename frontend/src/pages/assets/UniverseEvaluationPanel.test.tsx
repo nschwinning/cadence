@@ -5,8 +5,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { UniverseEvaluationPanel } from './UniverseEvaluationPanel';
 import { apiClient } from '../../api/client';
-import { EMPTY_MIDCAP, SP500, UNIVERSES_URL } from '../../lib/universeFixtures';
-import type { AssetUniverseEvaluation } from '../../types/api';
+import { EMPTY_CRYPTO, EMPTY_MIDCAP, SP500, UNIVERSES_URL } from '../../lib/universeFixtures';
+import type { AssetUniverse, AssetUniverseEvaluation } from '../../types/api';
 
 vi.mock('../../api/client', () => ({
   apiClient: { get: vi.fn(), post: vi.fn() },
@@ -18,7 +18,7 @@ const mockedPost = vi.mocked(apiClient.post);
 /** Answers the list of universes itself and passes the evaluation request to `load`. */
 function routeEvaluation(load: () => Promise<{ data: unknown }>) {
   mockedGet.mockImplementation((url: string) =>
-    url === UNIVERSES_URL ? Promise.resolve({ data: [SP500, EMPTY_MIDCAP] }) : load(),
+    url === UNIVERSES_URL ? Promise.resolve({ data: [SP500, EMPTY_MIDCAP, EMPTY_CRYPTO] }) : load(),
   );
 }
 
@@ -140,16 +140,21 @@ describe('UniverseEvaluationPanel', () => {
     ).toBeInTheDocument();
   });
 
-  it('requests no evaluation of a universe without stocks', async () => {
+  it.each<{ readonly universe: AssetUniverse; readonly text: string }>([
+    {
+      universe: 'sp_midcap_400',
+      text: 'The S&P MidCap 400 universe has no stocks yet, so there is nothing to evaluate.',
+    },
+    {
+      universe: 'crypto',
+      text: 'The Crypto universe has no assets yet, so there is nothing to evaluate.',
+    },
+  ])('requests no evaluation of the empty $universe universe', async ({ universe, text }) => {
     routeEvaluation(() => Promise.resolve({ data: { evaluation: EVALUATION } }));
 
-    renderWithClient(<UniverseEvaluationPanel universe="sp_midcap_400" />);
+    renderWithClient(<UniverseEvaluationPanel universe={universe} />);
 
-    expect(
-      await screen.findByText(
-        'The S&P MidCap 400 universe has no stocks yet, so there is nothing to evaluate.',
-      ),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(text)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Refresh/ })).toBeDisabled();
     expect(mockedGet.mock.calls.map(([url]) => url)).toEqual([UNIVERSES_URL]);
   });

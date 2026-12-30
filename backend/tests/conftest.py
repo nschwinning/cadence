@@ -63,15 +63,13 @@ from cadence.watchlist import models as _watchlist_models  # noqa: F401
 
 
 @event.listens_for(Session, "before_flush")
-def _put_new_stocks_on_the_sp500(session: Session, *_: object) -> None:
-    """Let tests that do not care about lists create a stock without naming one."""
+def _put_new_assets_on_a_list(session: Session, *_: object) -> None:
+    """Let tests that do not care about lists create an asset without naming one."""
     for asset in session.new:
-        if (
-            isinstance(asset, _assets_models.Asset)
-            and asset.category != AssetCategory.CRYPTO.value
-            and not asset.lists
-        ):
-            asset.lists.append(_assets_models.AssetListEntry(list=AssetList.SP500.value))
+        if isinstance(asset, _assets_models.Asset) and not asset.lists:
+            is_crypto = asset.category == AssetCategory.CRYPTO.value
+            asset_list = AssetList.CRYPTO if is_crypto else AssetList.SP500
+            asset.lists.append(_assets_models.AssetListEntry(list=asset_list.value))
 
 
 def _ensure_database_exists(url: str) -> None:

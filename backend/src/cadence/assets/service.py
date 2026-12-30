@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
@@ -21,10 +21,11 @@ from sqlalchemy.sql.expression import ColumnElement, UnaryExpression
 
 from cadence.agents import llm_trace
 from cadence.assets.category import (
+    STOCK_UNIVERSE_LISTS,
     SUPPORTED_CATEGORIES,
-    UNIVERSE_LISTS,
     AssetCategory,
     AssetList,
+    AssetUniverse,
     UniverseKey,
 )
 from cadence.assets.errors import (
@@ -65,7 +66,7 @@ from cadence.broker.models import AssetClass, BrokerAsset
 from cadence.credentials.context import run_keys
 from cadence.credentials.service import PLATFORM, key_set
 from cadence.price_history import service as price_history_service
-from cadence.universe.constants import UNIVERSES
+from cadence.universe.constants import UNIVERSES, universe_name
 
 logger = logging.getLogger(__name__)
 
@@ -75,13 +76,23 @@ def normalize_ticker(ticker: str) -> str:
     return ticker.strip().upper()
 
 
+_DEFAULT_LISTS: Mapping[AssetCategory, AssetList] = {
+    AssetCategory.STOCK: AssetList.SP500,
+    AssetCategory.CRYPTO: AssetList.CRYPTO,
+}
+
+
+def lists_for(universe: AssetUniverse) -> dict[AssetCategory, AssetList]:
+    """The ``lists`` of :func:`add_asset` for adding only what fits this universe."""
+    return {universe.category: AssetList(universe.value)}
+
+
 def add_asset(
     session: Session,
     ticker: str,
     provider: MarketDataProvider,
     broker: Broker,
-    allowed_categories: Collection[AssetCategory] | None = None,
-    asset_list: AssetList = AssetList.SP500,
+    lists: Mapping[AssetCategory, AssetList] = _DEFAULT_LISTS,
     fundamentals: FundamentalsProvider | None = None,
 ) -> Asset:
     """Fetch, classify, convert, verify tradability, evaluate, and persist an asset.
@@ -90,17 +101,12 @@ def add_asset(
     (``broker``) and rejected unless the broker lists it as tradable. The broker's
     canonical symbol is stored on the row so trading never has to reconstruct it.
 
-    ``allowed_categories`` optionally narrows which categories may be added below
-    the always-enforced :data:`SUPPORTED_CATEGORIES` gate — used by the AI
-    discovery path to reject an asset outside the session's chosen scope (e.g. a
-    stock discovered for a crypto-only portfolio). When ``None`` (the default,
-    used by manual add and the recommender) only the supported-category gate
-    applies, so those callers are unchanged.
-
-    ``asset_list`` is the universe or the watchlist a stock joins; a stock that is
-    already stored because of another list joins it without a second record. Crypto
-    joins no list, because it is part of every universe. Eligibility is recorded the
-    same way regardless; this method never rejects an asset for being ineligible.
+    ``lists`` names the list an asset joins for each category that may be added; an
+    asset of any other category is rejected. The category is known only after the
+    provider's answer, so a caller that accepts stocks and crypto names both lists.
+    A stock that is already stored because of another list joins the new one without
+    a second record. Eligibility is recorded the same way regardless; this method
+    never rejects an asset for being ineligible.
 
     ``fundamentals`` optionally supplies a :class:`FundamentalsProvider`; when
     given and the created asset is a stock, its SEC EDGAR fundamentals are fetched
@@ -112,13 +118,13 @@ def add_asset(
     and the quarterly refresh backfills the asset later.
 
     Raises:
-        DuplicateAssetError: if the (normalized) ticker is already in the list, is
-            stored crypto, or would be on the watchlist and in the S&P 500 at once.
+        DuplicateAssetError: if the (normalized) ticker is already in the list or
+            would be on the watchlist and in the S&P 500 at once.
         UnknownTickerError: if the provider has no data for the ticker.
         MarketDataUnavailableError: on provider/FX failure (nothing persisted).
         UnsupportedCategoryError: if the instrument's category is not tradeable
-            (only stock and crypto are supported) or falls outside
-            ``allowed_categories``; nothing is persisted.
+            (only stock and crypto are supported) or has no list in ``lists``;
+            nothing is persisted.
         UntradeableTickerError: if the brokerage does not list the asset as
             tradable (e.g. a non-US listing like ``BAYN.DE``); nothing persisted.
         broker.ConnectionError: if the brokerage is unreachable/unconfigured;
@@ -130,8 +136,7 @@ def add_asset(
         select(Asset).where(Asset.ticker == normalized)
     ).scalar_one_or_none()
     if existing is not None:
-        _require_allowed(normalized, AssetCategory(existing.category), allowed_categories)
-        return _join_list(session, existing, asset_list)
+        return _join_list(session, existing, lists)
 
     # May raise UnknownTickerError / MarketDataUnavailableError before any
     # persistence, guaranteeing no partial rows.
@@ -153,20 +158,9 @@ def add_asset(
             select(Asset).where(Asset.ticker == normalized)
         ).scalar_one_or_none()
         if existing is not None:
-            _require_allowed(normalized, AssetCategory(existing.category), allowed_categories)
-            return _join_list(session, existing, asset_list)
+            return _join_list(session, existing, lists)
 
-    # Only tradeable categories (stock, crypto) may enter the universe; reject
-    # anything else before persistence so no untradeable row is ever stored.
-    if derived.category not in SUPPORTED_CATEGORIES:
-        raise UnsupportedCategoryError(
-            f"Asset {normalized!r} has unsupported category "
-            f"{derived.category.value!r}; only stock and crypto are supported"
-        )
-
-    # Optional scope narrowing (AI discovery): reject an otherwise-supported
-    # category that the caller did not allow, before persistence.
-    _require_allowed(normalized, derived.category, allowed_categories)
+    asset_list = _list_for(normalized, derived.category, lists)
 
     # Authoritative tradability check: confirm the brokerage lists the asset and
     # capture its canonical symbol. A missing/untradable asset is rejected before
@@ -191,11 +185,7 @@ def add_asset(
         city=derived.city,
         employees=derived.employees,
         website=derived.website,
-        lists=(
-            []
-            if derived.category == AssetCategory.CRYPTO
-            else [AssetListEntry(list=asset_list.value)]
-        ),
+        lists=[AssetListEntry(list=asset_list.value)],
     )
     _store_evaluation(
         asset, derived.metrics, evaluate(derived.metrics, derived.category)
@@ -225,25 +215,35 @@ _EXCLUDED_LIST = {
 }
 
 
-def _require_allowed(
-    ticker: str, category: AssetCategory, allowed_categories: Collection[AssetCategory] | None
-) -> None:
-    """Raise :class:`UnsupportedCategoryError` for a category the caller did not allow."""
-    if allowed_categories is not None and category not in allowed_categories:
-        allowed = ", ".join(sorted(c.value for c in allowed_categories))
+def _list_for(
+    ticker: str, category: AssetCategory, lists: Mapping[AssetCategory, AssetList]
+) -> AssetList:
+    """The list an asset of this category joins, or :class:`UnsupportedCategoryError`."""
+    asset_list = lists.get(category)
+    if asset_list is not None:
+        return asset_list
+    if category not in SUPPORTED_CATEGORIES:
         raise UnsupportedCategoryError(
-            f"Asset {ticker!r} has category {category.value!r} "
-            f"outside the allowed scope ({allowed})"
+            f"Asset {ticker!r} has unsupported category {category.value!r}; "
+            "only stock and crypto are supported"
         )
+    if category == AssetCategory.CRYPTO:
+        raise UnsupportedCategoryError(
+            f"{ticker} is crypto, and crypto belongs to the Crypto universe."
+        )
+    raise UnsupportedCategoryError(
+        f"{ticker} is a stock, and stocks belong to a stock universe."
+    )
 
 
-def _join_list(session: Session, asset: Asset, asset_list: AssetList) -> Asset:
-    """Add a stored stock to another list, or raise :class:`DuplicateAssetError`."""
+def _join_list(
+    session: Session, asset: Asset, lists: Mapping[AssetCategory, AssetList]
+) -> Asset:
+    """Add a stored asset to its list, or raise :class:`DuplicateAssetError`."""
+    asset_list = _list_for(asset.ticker, AssetCategory(asset.category), lists)
     excluded = _EXCLUDED_LIST.get(asset_list)
-    if (
-        asset.category == AssetCategory.CRYPTO.value
-        or entry_of(asset, asset_list) is not None
-        or (excluded is not None and entry_of(asset, excluded) is not None)
+    if entry_of(asset, asset_list) is not None or (
+        excluded is not None and entry_of(asset, excluded) is not None
     ):
         raise DuplicateAssetError(f"Asset {asset.ticker!r} already exists")
     asset.lists.append(AssetListEntry(list=asset_list.value))
@@ -617,9 +617,8 @@ def list_assets(
     substring), ``categories`` restricts to the given instrument categories,
     and ``sectors`` restricts to the given economic sectors (empty/``None`` =
     all for each); all are applied across the chosen lists and compose (AND).
-    ``lists`` restricts to the assets of any of these lists, each once, with all
-    crypto as soon as a universe is among them. Trading candidates always name
-    their lists; ``None`` returns every stored asset, for reads that must also
+    ``lists`` restricts to the assets of any of these lists, each once. Trading
+    candidates always name their lists; ``None`` returns every stored asset, for reads that must also
     find stocks an owner still holds. ``sort``
     (``ticker``/``name``) and ``direction`` (``asc``/``desc``) order the result
     deterministically (default ``ticker asc``). ``limit``/``offset`` page the
@@ -671,7 +670,7 @@ def list_marked_assets(session: Session) -> list[Asset]:
 
 
 def list_eligible_stocks(
-    session: Session, lists: Collection[AssetList] = UNIVERSE_LISTS
+    session: Session, lists: Collection[AssetList] = STOCK_UNIVERSE_LISTS
 ) -> list[Asset]:
     """Every stock of these lists that is eligible and not being removed from all of them."""
     stocks = list_assets(
@@ -711,7 +710,7 @@ def set_pinned(session: Session, asset_id: int, universe: UniverseKey, is_pinned
 def delete_asset(session: Session, asset_id: int, asset_list: AssetList | None = None) -> bool:
     """Hard-delete an asset, or with ``asset_list`` only take it out of this list.
 
-    A stock taken out of its last list is deleted. Returns whether there was
+    An asset taken out of its last list is deleted. Returns whether there was
     something to delete.
     """
     asset = session.get(Asset, asset_id)
@@ -839,33 +838,25 @@ def _serialize_criteria(result: EvaluationResult) -> list[dict[str, Any]]:
 _TOP_CONCENTRATIONS = 3
 
 
-def _universe_summary(universe: UniverseKey, assets: list[Asset]) -> UniverseSummary:
+def _universe_summary(universe: AssetUniverse, assets: list[Asset]) -> UniverseSummary:
     """Build the compact, prompt-ready summary of the universe for the agent.
 
-    Counts by category and by sector ("none" for a null sector), the eligibility
-    split, the largest sector concentrations, and the tickers with no brokerage
-    symbol (foreign/unpriceable listings). Per-row prices are deliberately
-    excluded — the agent assesses structure, not individual quotes.
+    Counts by sector ("none" for a null sector), the eligibility split, the largest
+    sector concentrations, and the tickers with no brokerage symbol
+    (foreign/unpriceable listings). Per-row prices are deliberately excluded — the
+    agent assesses structure, not individual quotes.
     """
     total = len(assets)
     eligible = sum(1 for asset in assets if asset.is_eligible)
-    category_counts: dict[str, int] = {}
     sector_counts: dict[str, int] = {}
     unpriceable: list[str] = []
     roster_groups: dict[str, list[RosterEntry]] = {}
     for asset in assets:
-        category_counts[asset.category] = category_counts.get(asset.category, 0) + 1
         sector_key = asset.sector if asset.sector else "none"
         sector_counts[sector_key] = sector_counts.get(sector_key, 0) + 1
         if asset.alpaca_symbol is None:
             unpriceable.append(asset.ticker)
-        if asset.category == AssetCategory.CRYPTO.value:
-            roster_label = "Crypto"
-        elif asset.sector:
-            roster_label = asset.sector
-        else:
-            roster_label = "Unsectored"
-        roster_groups.setdefault(roster_label, []).append(
+        roster_groups.setdefault(asset.sector or "Unsectored", []).append(
             RosterEntry(
                 ticker=asset.ticker,
                 name=asset.name or asset.ticker,
@@ -887,12 +878,15 @@ def _universe_summary(universe: UniverseKey, assets: list[Asset]) -> UniverseSum
         )
     )
     return UniverseSummary(
-        name=UNIVERSES[universe].name,
-        index=UNIVERSES[universe].index,
+        name=universe_name(universe),
+        index=(
+            None
+            if universe is AssetUniverse.CRYPTO
+            else UNIVERSES[UniverseKey(universe.value)].index
+        ),
         total=total,
         eligible_count=eligible,
         ineligible_count=total - eligible,
-        category_counts=category_counts,
         sector_counts=sector_counts,
         top_concentrations=top_concentrations,
         unpriceable_listings=sorted(unpriceable),
@@ -939,17 +933,12 @@ def _universe_fingerprint(assets: list[Asset]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def get_universe_assets(session: Session, universe: UniverseKey) -> list[Asset]:
-    """The universe's stocks and crypto (ticker asc), or nothing while it has no stock.
-
-    A universe is only evaluated when it has a stock of its own.
-    """
-    assets = list_assets(session, lists=[AssetList(universe.value)])
-    has_stock = any(asset.category != AssetCategory.CRYPTO.value for asset in assets)
-    return assets if has_stock else []
+def get_universe_assets(session: Session, universe: AssetUniverse) -> list[Asset]:
+    """The assets of this universe (ticker asc)."""
+    return list_assets(session, lists=[AssetList(universe.value)])
 
 
-def get_evaluation(session: Session, universe: UniverseKey) -> AssetUniverseEvaluation | None:
+def get_evaluation(session: Session, universe: AssetUniverse) -> AssetUniverseEvaluation | None:
     """Return the current evaluation of this universe, or ``None`` if none exists."""
     return session.scalars(
         select(AssetUniverseEvaluation).where(AssetUniverseEvaluation.universe == universe.value)
@@ -966,7 +955,7 @@ def evaluation_outdated(
 def generate_evaluation(
     session: Session,
     agent: UniverseEvaluationAgent,
-    universe: UniverseKey,
+    universe: AssetUniverse,
     assets: list[Asset],
 ) -> AssetUniverseEvaluation | None:
     """Generate and persist the evaluation of one universe, replacing its prior record.

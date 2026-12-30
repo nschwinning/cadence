@@ -10,11 +10,12 @@ import { CategoryBadge } from '../../components/CategoryBadge';
 import { SectorBadge } from '../../components/SectorBadge';
 import { FundamentalsPanel } from '../../components/FundamentalsPanel';
 import { TechnicalPanel } from '../../components/TechnicalPanel';
-import { assetsPath, parseUniverseKey, UNIVERSE_NAMES } from '../../lib/universes';
+import { assetsPath, parseAssetUniverse, UNIVERSE_NAMES } from '../../lib/universes';
 import type {
   AssetDetail,
   AssetDetailHistoryPoint,
   AssetListEntry,
+  AssetUniverse,
   UniverseKey,
 } from '../../types/api';
 
@@ -139,14 +140,14 @@ function PriceSparkline({
  */
 type DetailOrigin =
   | { readonly page: 'watchlist' }
-  | { readonly page: 'assets'; readonly universe: UniverseKey };
+  | { readonly page: 'assets'; readonly universe: AssetUniverse };
 
 function parseOrigin(state: unknown): DetailOrigin {
   if (typeof state !== 'object' || state === null) return { page: 'assets', universe: 'sp500' };
   if ('from' in state && state.from === 'watchlist') return { page: 'watchlist' };
   return {
     page: 'assets',
-    universe: parseUniverseKey('universe' in state ? state.universe : null),
+    universe: parseAssetUniverse('universe' in state ? state.universe : null),
   };
 }
 
@@ -274,7 +275,7 @@ function ListEntry({
         {entry.is_pinned && <PinnedBadge />}
         {entry.removal_requested_at !== null && <BeingRemovedBadge />}
       </div>
-      {entry.list !== 'watchlist' && entry.removal_requested_at === null && (
+      {entry.list !== 'watchlist' && entry.list !== 'crypto' && entry.removal_requested_at === null && (
         <RequireRole role="admin">
           <PinControl assetId={assetId} universe={entry.list} isPinned={entry.is_pinned} />
         </RequireRole>
@@ -283,7 +284,7 @@ function ListEntry({
   );
 }
 
-/** Every list the asset belongs to; crypto belongs to all universes. */
+/** Every list the asset belongs to. */
 function Lists({ detail }: { readonly detail: AssetDetail }) {
   return (
     <section
@@ -293,15 +294,11 @@ function Lists({ detail }: { readonly detail: AssetDetail }) {
       <h2 id="asset-lists-heading" className="text-lg font-semibold text-slate-900">
         Lists
       </h2>
-      {detail.category === 'crypto' ? (
-        <p className="mt-2 text-sm text-slate-700">Available in every universe.</p>
-      ) : (
-        <ul className="mt-3 divide-y divide-slate-100">
-          {detail.lists.map((entry) => (
-            <ListEntry key={entry.list} assetId={detail.id} entry={entry} />
-          ))}
-        </ul>
-      )}
+      <ul className="mt-3 divide-y divide-slate-100">
+        {detail.lists.map((entry) => (
+          <ListEntry key={entry.list} assetId={detail.id} entry={entry} />
+        ))}
+      </ul>
     </section>
   );
 }

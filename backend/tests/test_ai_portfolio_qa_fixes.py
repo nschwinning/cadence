@@ -67,14 +67,14 @@ def test_discovery_never_adds_a_cash_pseudo_ticker(
         calls.append(ticker)
 
     monkeypatch.setattr(_helpers.assets_service, "add_asset", fake_add)
-    added = _add_discovered_assets(
+    refused = _add_discovered_assets(
         object(),  # type: ignore[arg-type]
         ["USD", "NVDA"],
         object(),  # type: ignore[arg-type]
         object(),  # type: ignore[arg-type]
     )
     assert calls == ["NVDA"]
-    assert added == ["NVDA"]
+    assert refused == []
 
 
 def test_split_cash_folds_pseudo_ticker_weight_into_cash() -> None:

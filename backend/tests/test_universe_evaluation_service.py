@@ -12,7 +12,7 @@ from tests.fakes import FakeUniverseEvaluationAgent
 
 from cadence.api.schemas import AssetUniverseEvaluationRead
 from cadence.assets import service
-from cadence.assets.category import AssetCategory, UniverseKey
+from cadence.assets.category import AssetCategory, AssetUniverse, UniverseKey
 from cadence.assets.errors import AssetEvaluationUnavailableError
 from cadence.assets.models import Asset, AssetUniverseEvaluation
 from cadence.assets.universe_agent import UniverseEvaluationOutput
@@ -71,18 +71,27 @@ def test_universe_summary_counts(db_session: Session) -> None:
         UniverseKey.SP500, service.get_universe_assets(db_session, UniverseKey.SP500)
     )
 
-    assert summary.total == 5
-    assert summary.eligible_count == 4
+    # The coin belongs to the Crypto universe.
+    assert summary.total == 4
+    assert summary.eligible_count == 3
     assert summary.ineligible_count == 1
-    assert summary.category_counts == {"stock": 4, "crypto": 1}
-    assert summary.sector_counts == {
-        "technology": 2,
-        "energy": 1,
-        "none": 1,
-        "industrials": 1,
-    }
+    assert summary.sector_counts == {"technology": 2, "energy": 1, "industrials": 1}
     assert summary.top_concentrations[0] == ("technology", 2)
     assert summary.unpriceable_listings == ["AIR.PA"]
+
+
+def test_summary_of_the_crypto_universe_has_only_crypto_and_no_index(db_session: Session) -> None:
+    _seed(
+        db_session,
+        [_asset("AAA"), _asset("DDD", category=AssetCategory.CRYPTO.value, sector=None)],
+    )
+
+    summary = service._universe_summary(
+        AssetUniverse.CRYPTO, service.get_universe_assets(db_session, AssetUniverse.CRYPTO)
+    )
+
+    assert (summary.name, summary.index, summary.total) == ("Crypto", None, 1)
+    assert [entry.ticker for _, group in summary.sector_roster for entry in group] == ["DDD"]
 
 
 def test_universe_summary_builds_sector_grouped_roster(
@@ -101,14 +110,13 @@ def test_universe_summary_builds_sector_grouped_roster(
         UniverseKey.SP500, service.get_universe_assets(db_session, UniverseKey.SP500)
     )
 
-    # Groups ordered by descending count then label; crypto under "Crypto",
-    # no-sector equities under "Unsectored"; tickers sorted within a group.
+    # Groups ordered by descending count then label; stocks without a sector
+    # under "Unsectored"; tickers sorted within a group.
     labels = [label for label, _ in summary.sector_roster]
-    assert labels == ["technology", "Crypto", "Unsectored", "energy"]
+    assert labels == ["technology", "Unsectored", "energy"]
 
     roster = dict(summary.sector_roster)
     assert [entry.ticker for entry in roster["technology"]] == ["AAA", "BBB"]
-    assert roster["Crypto"][0].ticker == "DDD"
     assert roster["Unsectored"][0].ticker == "EEE"
     # The ineligible holding is flagged.
     assert roster["energy"][0] == ("CCC", "CCC Co", False)

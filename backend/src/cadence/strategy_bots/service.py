@@ -32,7 +32,7 @@ from cadence import database
 from cadence.accounts.models import LEGACY_OWNER_ID
 from cadence.agents import llm_trace
 from cadence.assets import service as assets_service
-from cadence.assets.category import UNIVERSE_LISTS, AssetCategory, AssetList, UniverseKey
+from cadence.assets.category import STOCK_UNIVERSE_LISTS, AssetCategory, AssetList, UniverseKey
 from cadence.assets.lists import is_kept
 from cadence.assets.models import Asset
 from cadence.broker.base import Broker, BrokerError
@@ -343,13 +343,13 @@ def _resolve_equity_asset(session: Session, ticker: str) -> Asset:
     """Resolve an eligible equity in the universe by ticker, or reject it."""
     normalized = assets_service.normalize_ticker(ticker)
     matches = assets_service.list_assets(
-        session, search=normalized, lists=UNIVERSE_LISTS
+        session, search=normalized, lists=STOCK_UNIVERSE_LISTS
     )
     asset = next((a for a in matches if a.ticker == normalized), None)
     if (
         asset is None
         or not asset.is_eligible
-        or not is_kept(asset, UNIVERSE_LISTS)
+        or not is_kept(asset, STOCK_UNIVERSE_LISTS)
         or asset.category != AssetCategory.STOCK.value
     ):
         raise IneligibleAssetError(

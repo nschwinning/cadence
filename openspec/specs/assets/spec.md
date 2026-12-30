@@ -31,7 +31,8 @@ The system SHALL allow a client to add an asset by its ticker symbol. The system
 
 #### Scenario: Duplicate ticker
 
-- **WHEN** a client adds a ticker that already exists (after normalization)
+- **WHEN** a client adds a ticker (after normalization) that is already in the chosen universe, that is an
+  existing crypto asset, or that is on the watchlist while the S&P 500 universe is chosen
 - **THEN** the system SHALL NOT create a second record and SHALL respond 409
 
 #### Scenario: Unknown ticker
@@ -46,26 +47,21 @@ The system SHALL allow a client to add an asset by its ticker symbol. The system
 
 ### Requirement: List assets with pagination, search, sorting, and filtering
 
-The system SHALL return a paginated list of assets with a total count. It SHALL
-support a bounded page size chosen from an allowed set, an offset, a
-case-insensitive substring search over ticker and name, sorting by an allowed
-field and direction with deterministic tie-breaking, and repeatable filters by
-category and by sector validated against the known value sets. The list SHALL
-also support filtering by **membership**; when no membership filter is supplied
-the list SHALL return only `universe` members so the universe management view is
-unaffected by watchlist assets.
+The system SHALL return a paginated list of assets with a total count. It SHALL support a bounded page
+size chosen from an allowed set, an offset, a case-insensitive substring search over ticker and name,
+sorting by an allowed field and direction with deterministic tie-breaking, and repeatable filters by
+category and by sector validated against the known value sets. It SHALL also support filtering by one
+universe or the watchlist; without this filter it SHALL return no stock that is only on the watchlist.
 
 #### Scenario: Default listing
 
 - **WHEN** a client requests the asset list without parameters
-- **THEN** the system SHALL return the first page of `universe` members and the
-  total count of `universe` members
+- **THEN** the system SHALL return the first page of the assets of all universes and their total count
 
 #### Scenario: Filter by membership
 
-- **WHEN** a client requests the asset list filtered to `watchlist` membership
-- **THEN** the system SHALL return only `watchlist` members with the total
-  reflecting that filtered set
+- **WHEN** a client requests the asset list filtered to the watchlist
+- **THEN** the system SHALL return only watchlist stocks with the total reflecting that filtered set
 
 #### Scenario: Search and filter
 
@@ -75,8 +71,8 @@ unaffected by watchlist assets.
 
 #### Scenario: Invalid pagination or sort parameter
 
-- **WHEN** a client supplies a page size, sort field, direction, category,
-  sector, or membership outside the allowed set
+- **WHEN** a client supplies a page size, sort field, direction, category, sector, or list outside the
+  allowed set
 - **THEN** the system SHALL respond with a validation error (422)
 
 ### Requirement: View asset detail with a daily snapshot
@@ -105,12 +101,13 @@ The system SHALL provide detail for a single asset by ticker, including a cached
 
 ### Requirement: Delete an asset
 
-The system SHALL allow removal of an asset by its identifier, cascading to its dependent snapshot data. A
-bot that trades or traded the asset SHALL NOT prevent the removal.
+The system SHALL allow removal of a stock from one list, and of an asset as a whole, by its identifier. A
+stock removed from its last list SHALL be deleted. Deleting an asset SHALL cascade to its dependent
+snapshot data. A bot that trades or traded the asset SHALL NOT prevent the removal.
 
 #### Scenario: Delete an existing asset
 
-- **WHEN** a client deletes an existing asset by id
+- **WHEN** a client deletes an existing asset by id without naming a list
 - **THEN** the system SHALL remove the asset and its snapshots and respond 204
 
 #### Scenario: Asset of a bot
@@ -118,51 +115,60 @@ bot that trades or traded the asset SHALL NOT prevent the removal.
 - **WHEN** a client deletes an asset that a running or stopped bot refers to
 - **THEN** the system SHALL remove the asset and respond 204, and the bot SHALL stay unchanged
 
+#### Scenario: Remove from one of two lists
+
+- **WHEN** a client removes a stock from the S&P MidCap 400 universe that is also on the watchlist
+- **THEN** the system SHALL respond 204, and the stock SHALL stay on the watchlist
+
+#### Scenario: Remove from the last list
+
+- **WHEN** a client removes a stock from its only list
+- **THEN** the system SHALL delete the stock and respond 204
+
+#### Scenario: Not in the list
+
+- **WHEN** a client removes a stock from a list that does not contain it
+- **THEN** the system SHALL respond 404 and change nothing
+
 ### Requirement: Classify assets by universe membership
 
-The system SHALL record a **membership** for every asset that is one of
-`universe` (the tradable, curated universe) or `watchlist` (an emerging,
-tracked candidate that only portfolios including the watchlist may trade). Membership SHALL default to `universe`:
-manual adds and universe-recommendation additions SHALL create `universe`
-assets, and every asset existing before this change SHALL be treated as a
-`universe` member. Membership SHALL be **orthogonal to eligibility** — a
-watchlist asset is still evaluated and carries an eligibility flag; its
-membership does not change its eligibility and its eligibility does not change
-its membership.
+The system SHALL record for every stock its **memberships**: one or more universes (tradable, curated) and
+the watchlist (emerging, tracked candidates that only portfolios including the watchlist may trade).
+Manual adds and universe-recommendation additions SHALL join the chosen universe, and every universe stock
+existing before this change SHALL be in the S&P 500 universe. Membership SHALL be **orthogonal to
+eligibility** — a watchlist asset is still evaluated and carries an eligibility flag; its membership does
+not change its eligibility and its eligibility does not change its membership.
 
-Every internal read of "the asset universe" SHALL be restricted to `universe`
-members so that watchlist assets never participate as trading candidates, in the
-recommender's exclusion/aggregate inputs, or in the universe evaluation. The only
-exception SHALL be a portfolio whose user chose to include watchlist assets: its
-trading candidates also contain them. Reading
+Every internal read of a universe SHALL be restricted to its own stocks and crypto, so that stocks that
+are only on the watchlist or in another universe never participate as trading candidates, in the
+recommender's exclusion/aggregate inputs, or in the universe evaluation. The only exception SHALL be a
+portfolio whose user chose to include watchlist assets: its trading candidates also contain them. Reading
 or deleting a single asset by id/ticker SHALL work regardless of its membership.
 
 #### Scenario: Existing assets are universe members
 
 - **WHEN** the membership classification is introduced over an existing universe
-- **THEN** every pre-existing asset SHALL be a `universe` member and continue to
+- **THEN** every pre-existing universe stock SHALL be a member of the S&P 500 universe and continue to
   appear and behave exactly as before
 
 #### Scenario: Manual and universe-recommendation adds are universe members
 
-- **WHEN** an asset is added manually by ticker, or added by a universe-targeted
-  recommendation run
-- **THEN** the system SHALL persist it as a `universe` member
+- **WHEN** an asset is added manually by ticker, or added by a universe-targeted recommendation run
+- **THEN** the system SHALL persist a stock as a member of the universe the add or the run names
 
 #### Scenario: Watchlist assets are excluded from universe reads
 
 - **WHEN** a portfolio without the watchlist option or a bot reads trading candidates, the recommender
-  computes its exclusion/aggregate inputs, or the universe evaluation summarizes
-  the universe
-- **THEN** only `universe` members SHALL be included and `watchlist` members
-  SHALL be excluded
+  computes its exclusion/aggregate inputs, or the universe evaluation summarizes the universe
+- **THEN** only assets of the universe concerned SHALL be included, and stocks that are only on the
+  watchlist SHALL be excluded
 
 #### Scenario: A watchlist asset can be an ineligible member
 
-- **WHEN** a watchlist asset fails one or more maturity criteria (for example
-  insufficient history or market capitalization)
-- **THEN** the system SHALL still store it as a `watchlist` member with its
-  eligibility flag set to false and its per-criterion results recorded
+- **WHEN** a watchlist asset fails one or more maturity criteria (for example insufficient history or market
+  capitalization)
+- **THEN** the system SHALL still store it as a watchlist stock with its eligibility flag set to false and
+  its per-criterion results recorded
 
 #### Scenario: Portfolio that includes the watchlist
 
@@ -344,14 +350,12 @@ The system SHALL evaluate each asset against category-specific eligibility crite
 
 ### Requirement: Generate and persist an AI evaluation of the asset universe
 
-The system SHALL generate an AI-authored evaluation of the entire asset universe
-and persist exactly one current evaluation. The evaluation SHALL be markdown
-narrative plus bulleted key findings (strengths, concerns, and suggestions)
-assessing diversification, sector/category concentration, quality, notable gaps,
-and foreign or unpriceable listings. The persisted record SHALL include the
-generated content, the time it was generated, and a fingerprint of the universe
-captured at generation time. Generating a new evaluation SHALL replace the
-previous record; no history is retained.
+The system SHALL generate an AI-authored evaluation of an entire universe and persist one current
+evaluation per universe. The evaluation SHALL be markdown narrative plus bulleted key findings (strengths,
+concerns, and suggestions) assessing diversification, sector/category concentration, quality, notable
+gaps, and foreign or unpriceable listings. The persisted record SHALL include the generated content, the
+time it was generated, and a fingerprint of the universe captured at generation time. Generating a new
+evaluation SHALL replace its previous record; no history is retained.
 
 The prompt given to the AI SHALL include the universe's current roster of
 holdings grouped by sector, with each holding identified by its ticker and name,
@@ -429,12 +433,11 @@ subsequent reads.
 
 ### Requirement: Flag the evaluation as outdated when the universe changes
 
-On read, the system SHALL recompute a fingerprint over the current universe and
-compare it to the fingerprint stored with the evaluation. The evaluation SHALL be
-reported as outdated when the two fingerprints differ. The fingerprint SHALL be
-derived from each asset's mutable attributes so that it changes when assets are
-added or removed and when an existing asset's attributes change (including the
-nightly metric refresh).
+On read, the system SHALL recompute a fingerprint over the current state of the evaluated universe and
+compare it to the fingerprint stored with the evaluation. The evaluation SHALL be reported as outdated
+when the two fingerprints differ. The fingerprint SHALL be derived from each asset's mutable attributes so
+that it changes when assets are added or removed and when an existing asset's attributes change (including
+the nightly metric refresh).
 
 #### Scenario: Universe unchanged since generation
 
@@ -452,6 +455,11 @@ nightly metric refresh).
 - **WHEN** an existing asset's attributes have changed since the evaluation was
   generated (for example a metric refresh or eligibility change)
 - **THEN** reading the evaluation reports it as outdated
+
+#### Scenario: Another universe changed
+
+- **WHEN** a stock was added to the S&P MidCap 400 universe only
+- **THEN** the evaluation of the S&P 500 universe SHALL NOT become outdated
 
 ### Requirement: Read and refresh the asset universe evaluation via the API
 
@@ -506,10 +514,10 @@ The system SHALL provide a one-off, re-runnable operation that resolves the brok
 
 ### Requirement: Pinned universe stocks
 
-An administrator SHALL be able to pin and unpin a universe stock, whether a target is set or not. A stock
-added by hand while a target number of universe stocks is set SHALL be pinned at once. Stocks that existed
-before this change SHALL NOT be pinned. Pinning a stock that is already being removed SHALL be refused.
-Assets SHALL report whether they are pinned.
+An administrator SHALL be able to pin and unpin a stock in one universe, whether a target is set or not. A
+stock added by hand to a universe with a target SHALL be pinned there at once. Stocks that existed before
+this change SHALL NOT be pinned. Pinning a stock that is already being removed SHALL be refused. Assets
+SHALL report in which universe they are pinned.
 
 #### Scenario: Pin a stock
 
@@ -518,12 +526,12 @@ Assets SHALL report whether they are pinned.
 
 #### Scenario: Added by hand with a target
 
-- **WHEN** an administrator adds a stock by ticker while the target is 130
+- **WHEN** an administrator adds a stock by ticker to a universe with the target 130
 - **THEN** the stock SHALL be pinned
 
 #### Scenario: Added by hand without a target
 
-- **WHEN** an administrator adds a stock by ticker while no target is set
+- **WHEN** an administrator adds a stock by ticker to a universe without a target
 - **THEN** the stock SHALL NOT be pinned
 
 #### Scenario: Already being removed
@@ -533,10 +541,58 @@ Assets SHALL report whether they are pinned.
 
 #### Scenario: Not a universe stock
 
-- **WHEN** an administrator pins a watchlist stock or a crypto asset
+- **WHEN** an administrator pins a crypto asset, or a stock in a universe that does not contain it
 - **THEN** the system SHALL answer 422
 
 #### Scenario: Not an administrator
 
 - **WHEN** a user without the admin role pins a stock
 - **THEN** the system SHALL answer 403
+
+### Requirement: Adding an asset to a universe
+
+A client SHALL be able to name the universe a ticker is added to; without one it SHALL be the S&P 500. A
+stock that is already stored because of another list SHALL join the chosen universe without a second
+record. A crypto asset SHALL be added for all universes at once.
+
+#### Scenario: Universe named
+
+- **WHEN** a client adds a new stock to the S&P MidCap 400 universe
+- **THEN** the stock SHALL be a member of that universe only
+
+#### Scenario: Stock is stored because of another list
+
+- **WHEN** a client adds a ticker to the S&P MidCap 400 universe that is only on the watchlist
+- **THEN** the system SHALL respond 201, the stock SHALL be in both lists, and no second record SHALL exist
+
+### Requirement: Lists in asset reads
+
+Each asset read SHALL report the lists the stock belongs to, with its pin and its removal mark in each. The
+filter of the asset list by one universe SHALL return the stocks of that universe and all crypto assets.
+Without this filter the list SHALL contain the assets of all universes, each once.
+
+#### Scenario: Filter by universe
+
+- **WHEN** a client requests the asset list filtered to the S&P MidCap 400 universe
+- **THEN** the system SHALL return the stocks of that universe and the crypto assets
+
+#### Scenario: Stock in two lists
+
+- **WHEN** a stock is in the S&P MidCap 400 universe and on the watchlist
+- **THEN** both filtered lists SHALL contain it, and it SHALL report both lists
+
+### Requirement: Evaluations of several universes
+
+The system SHALL keep the AI evaluation of each universe separately. The prompt SHALL name the evaluated
+universe and its index and SHALL contain only its stocks and crypto. A universe without a stock SHALL NOT be
+evaluated.
+
+#### Scenario: Evaluations of two universes
+
+- **WHEN** an evaluation of the S&P MidCap 400 universe is generated while one of the S&P 500 universe exists
+- **THEN** both SHALL be stored and the one of the S&P 500 universe SHALL stay unchanged
+
+#### Scenario: Universe without stocks
+
+- **WHEN** an evaluation is requested for a universe without a stock
+- **THEN** the system SHALL answer 409, call no AI and store nothing

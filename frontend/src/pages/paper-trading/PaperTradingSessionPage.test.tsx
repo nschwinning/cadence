@@ -297,25 +297,21 @@ describe('PaperTradingSessionPage', () => {
     expect(label.nextElementSibling).toHaveTextContent(text);
   });
 
-  it.each<{ readonly manager: string; readonly change: Partial<PaperTradingSession> }>([
-    { manager: 'AI-managed', change: { strategy_key: 'ai_buy_hold' } },
-    { manager: 'rules-based', change: { strategy_key: 'technical_rules', model: null } },
-  ])('names the universe of a portfolio that is $manager', async ({ change }) => {
-    installGet(() => 'running', KPIS, { ...session, ...change, universe: 'sp_midcap_400' });
+  it.each<{ readonly change: Partial<PaperTradingSession>; readonly universes: string }>([
+    { change: { asset_types: 'both' }, universes: 'S&P MidCap 400 + Crypto' },
+    { change: { asset_types: 'stocks' }, universes: 'S&P MidCap 400' },
+    { change: { asset_types: 'crypto' }, universes: 'Crypto' },
+    {
+      change: { asset_types: 'both', strategy_key: 'technical_rules', model: null },
+      universes: 'S&P MidCap 400',
+    },
+  ])('names the universes "$universes" of a portfolio with $change', async (example) => {
+    installGet(() => 'running', KPIS, { ...session, ...example.change, universe: 'sp_midcap_400' });
 
     renderPage(<PaperTradingSessionPage />);
 
     const label = await screen.findByText('Universe');
-    expect(label.nextElementSibling).toHaveTextContent('S&P MidCap 400');
-  });
-
-  it('names no universe for a crypto-only portfolio', async () => {
-    installGet(() => 'running', KPIS, { ...session, asset_types: 'crypto' });
-
-    renderPage(<PaperTradingSessionPage />);
-
-    await screen.findByText('Watchlist assets');
-    expect(screen.queryByText('Universe')).not.toBeInTheDocument();
+    expect(label.nextElementSibling?.textContent).toBe(example.universes);
   });
 
   it('names the index of the watchlist only when the portfolio includes it', async () => {

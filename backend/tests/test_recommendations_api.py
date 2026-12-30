@@ -235,14 +235,17 @@ def test_universe_run_with_stocks_is_409_while_the_universe_has_a_target(
     assert client.get("/api/v1/recommendations").json() == []
 
 
-def test_universe_run_for_crypto_is_queued_while_the_universe_has_a_target(
+def test_run_for_the_crypto_universe_is_queued_while_a_stock_universe_has_a_target(
     client: TestClient, db_session: Session
 ) -> None:
     executor = ManualExecutor()
     _wire(client, db_session, FakeRecommenderAgent(candidates=[], tool_call_count=0), executor)
     client.put("/api/v1/universe/target", json={"stocks": 130})
 
-    queued = client.post("/api/v1/recommendations", json={"count": 1, "categories": ["crypto"]})
+    queued = client.post(
+        "/api/v1/recommendations",
+        json={"count": 1, "categories": ["crypto"], "universe": "crypto"},
+    )
 
     assert queued.status_code == 202
 

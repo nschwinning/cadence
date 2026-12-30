@@ -103,7 +103,7 @@ SerpAPI (AI web research) and optionally Pushover. Without keys a user can brows
 run the AI; actions answer "Add your keys in Settings". Their portfolios, bots, orchestrators and
 scheduled jobs use only their own keys. Admins also edit the **platform keys** on the Admin page,
 which only the shared jobs use (universe evaluations, asset recommendations, the weekly watchlist
-update, the monthly updates of both universes, asset lookups, bot summaries, the market clock). The watchlist
+update, the monthly updates of both stock universes, asset lookups, bot summaries, the market clock). The watchlist
 update needs the platform's Alpaca keys and the key of the recommender model's provider, the universe
 updates only the Alpaca keys. The result of each goes to the Pushover keys of the admin who last set its
 target, a portfolio's sales to those of the portfolio's owner. The universe updates also need outgoing

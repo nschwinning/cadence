@@ -24,9 +24,8 @@ export const ASSET_PAGE_SIZES = [20, 50, 100] as const;
 export type AssetPageSize = (typeof ASSET_PAGE_SIZES)[number];
 
 /**
- * The asset categories Cadence supports as user-facing choices — the single
- * source of truth for every selectable/filterable category control (the assets
- * list category filter and the recommendation-run form). Cadence supports
+ * The asset categories Cadence supports as user-facing choices, offered by the
+ * category filter of the watchlist. Cadence supports
  * stocks and crypto only; legacy `etf`/`fund`/`other` values may still be stored
  * on existing assets and are still rendered by `CategoryBadge`, but they are not
  * offered as choices here.
@@ -63,7 +62,7 @@ export interface AssetsListParams {
   direction: AssetSortDirection;
   categories: AssetCategory[];
   sectors: Sector[];
-  /** The lists whose assets are wanted; crypto counts as part of every universe. */
+  /** The lists whose assets are wanted. */
   lists: readonly AssetList[];
 }
 

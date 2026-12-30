@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { MemoryRouter } from 'react-router-dom';
 import { apiClient } from '../../api/client';
-import { EMPTY_MIDCAP, MIDCAP, SP500, UNIVERSES_URL } from '../../lib/universeFixtures';
+import { CRYPTO, EMPTY_MIDCAP, MIDCAP, SP500, UNIVERSES_URL } from '../../lib/universeFixtures';
 import type { BacktestListItem, Universe } from '../../types/api';
 import { BacktestsPage } from './BacktestsPage';
 import {
@@ -30,7 +30,7 @@ const PRESETS = [
 ];
 
 let runs: BacktestListItem[] = [];
-let universes: readonly Universe[] = [SP500, MIDCAP];
+let universes: readonly Universe[] = [SP500, MIDCAP, CRYPTO];
 
 function rejection(detail: string): AxiosError {
   const config = { headers: new AxiosHeaders() };
@@ -67,7 +67,7 @@ async function openPortfolioForm() {
 beforeEach(() => {
   vi.clearAllMocks();
   runs = [];
-  universes = [SP500, MIDCAP];
+  universes = [SP500, MIDCAP, CRYPTO];
   mockedGet.mockImplementation((url: string) => {
     if (url.endsWith('/backtests/options')) return Promise.resolve({ data: OPTIONS });
     if (url.endsWith('/bots/presets')) return Promise.resolve({ data: PRESETS });
@@ -320,6 +320,7 @@ describe('portfolio start form', () => {
     renderPage();
     await openPortfolioForm();
     expect(screen.getByText(/compared with SPY/)).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: 'Crypto' })).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('radio', { name: 'S&P MidCap 400' }));
     expect(screen.getByText(/compared with MDY/)).toBeInTheDocument();

@@ -16,6 +16,8 @@ from cadence.api.routers.ai_portfolio import get_ai_job_runner
 from cadence.api.routers.recommendations import Fundamentals, Provider
 from cadence.api.schemas import (
     ChangedStockRead,
+    CryptoUniverseRead,
+    StockUniverseRead,
     UniverseJobRead,
     UniversePreviewRead,
     UniverseRead,
@@ -51,9 +53,14 @@ Index = Annotated[IndexSource, Depends(get_index_source)]
 
 
 @universes_router.get("", response_model=list[UniverseRead])
-def list_universes(db: DbSession) -> list[UniverseRead]:
-    """Every universe with its index, limits, numbers of stocks and last automatic update."""
-    return [UniverseRead.model_validate(universe) for universe in service.list_universes(db)]
+def list_universes(db: DbSession) -> list[StockUniverseRead | CryptoUniverseRead]:
+    """The stock universes with their index, limits, numbers and last update, then Crypto."""
+    return [
+        StockUniverseRead.model_validate(universe)
+        if universe.kind == "index"
+        else CryptoUniverseRead.model_validate(universe)
+        for universe in service.list_universes(db)
+    ]
 
 
 @router.get("/update", response_model=UniverseStateRead)

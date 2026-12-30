@@ -106,23 +106,22 @@ def test_create_run_rejects_nonpositive_count(db_session: Session) -> None:
         service.create_run(db_session, count=0, categories=["stock"])
 
 
-def test_create_run_rejects_empty_categories(db_session: Session) -> None:
-    with pytest.raises(RecommendationValidationError):
-        service.create_run(db_session, count=3, categories=[])
+def test_create_run_without_categories_uses_the_one_of_the_universe(db_session: Session) -> None:
+    run_id = service.create_run(db_session, count=3, categories=[])
+
+    assert service.get_run(db_session, run_id).requested_categories == ["stock"]
 
 
 def test_create_run_rejects_unsupported_categories(db_session: Session) -> None:
-    # Only stock and crypto are supported; anything else is rejected.
     with pytest.raises(RecommendationValidationError):
         service.create_run(db_session, count=3, categories=["etf"])
     with pytest.raises(RecommendationValidationError):
         service.create_run(db_session, count=3, categories=["stock", "fund"])
 
 
-def test_create_run_accepts_stock_and_crypto(db_session: Session) -> None:
-    run_id = service.create_run(db_session, count=3, categories=["stock", "crypto"])
-    run = service.get_run(db_session, run_id)
-    assert run.requested_categories == ["stock", "crypto"]
+def test_create_run_rejects_crypto_for_a_stock_universe(db_session: Session) -> None:
+    with pytest.raises(RecommendationValidationError):
+        service.create_run(db_session, count=3, categories=["stock", "crypto"])
 
 
 def test_create_run_defaults_model_to_configured_default(db_session: Session) -> None:

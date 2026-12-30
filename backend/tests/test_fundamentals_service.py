@@ -48,7 +48,7 @@ def _add_watchlist_asset(db_session: Session, ticker: str = "WATCH") -> Asset:
         ticker,
         _provider(),
         FakeBroker(),
-        asset_list=AssetList.WATCHLIST,
+        lists={AssetCategory.STOCK: AssetList.WATCHLIST},
     )
 
 

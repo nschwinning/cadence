@@ -14,9 +14,10 @@ import { BUTTON_CLASS, Card } from '../../components/Card';
 import { ChangedStockText } from '../../components/ChangedStockText';
 import { LastUpdateSummary } from '../../components/LastUpdateSummary';
 import { QueryErrorState } from '../../components/QueryErrorState';
+import { findStockUniverse } from '../../lib/universes';
 import type {
   ChangedStock,
-  Universe,
+  StockUniverse,
   UniverseKey,
   UniversePreview,
   UniverseSalePreview,
@@ -26,7 +27,7 @@ import type {
 } from '../../types/api';
 
 /** The allowed target numbers of stocks of a universe. */
-type TargetLimits = Pick<Universe, 'min_target_stocks' | 'max_target_stocks'>;
+type TargetLimits = Pick<StockUniverse, 'min_target_stocks' | 'max_target_stocks'>;
 
 /** The entered number, or `null` unless it is a whole number within `limits`. */
 function parseTarget(text: string, limits: TargetLimits): number | null {
@@ -309,7 +310,7 @@ export function MonthlyUpdateCard({ universe }: { readonly universe: UniverseKey
   const { data: state, isPending, isError, error, refetch, isFetching } =
     useUniverseState(universe);
   const { data: universes } = useUniverses();
-  const limits = universes?.find(({ key }) => key === universe);
+  const limits = findStockUniverse(universes, universe);
   return (
     <Card title="Monthly update">
       <div className="flex flex-col gap-4 p-4">

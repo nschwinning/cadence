@@ -63,8 +63,11 @@ export type Sector =
 /** A universe of stocks that follows one index. Mirrors the backend `UniverseKey` enum. */
 export type UniverseKey = 'sp500' | 'sp_midcap_400';
 
-/** A list a stock can be in. Mirrors the backend `AssetList` enum. */
-export type AssetList = UniverseKey | 'watchlist';
+/** Any universe, Crypto included. */
+export type AssetUniverse = UniverseKey | 'crypto';
+
+/** A list an asset can be in. Mirrors the backend `AssetList` enum. */
+export type AssetList = AssetUniverse | 'watchlist';
 
 /** That a stock is in a list, with its pin and removal there. Mirrors `AssetListRead`. */
 export interface AssetListEntry {
@@ -137,7 +140,7 @@ export interface Asset {
   sector: Sector | null;
   exchange: string | null;
   currency: string;
-  /** The universes and the watchlist a stock is in; empty for crypto, which is in all. */
+  /** The universes and the watchlist the asset is in. */
   lists: readonly AssetListEntry[];
   market_cap_usd: number | null;
   avg_daily_turnover_usd: number | null;
@@ -219,10 +222,11 @@ export interface UniverseUpdateListResponse {
 }
 
 /**
- * A universe with its index, limits and numbers of stocks, crypto and stocks being
- * removed left out. Mirrors the backend `UniverseRead`.
+ * A stock universe with its index, limits and numbers of stocks; stocks being removed
+ * are left out. Mirrors the backend `StockUniverseRead`.
  */
-export interface Universe {
+export interface StockUniverse {
+  readonly kind: 'index';
   readonly key: UniverseKey;
   readonly name: string;
   /** The name of the index it follows. */
@@ -236,6 +240,17 @@ export interface Universe {
   readonly eligible_stocks: number;
   readonly last_update: UniverseUpdate | null;
 }
+
+/** The universe of all crypto assets; it follows no index. Mirrors `CryptoUniverseRead`. */
+export interface CryptoUniverse {
+  readonly kind: 'crypto';
+  readonly key: 'crypto';
+  readonly name: string;
+  readonly current_assets: number;
+  readonly eligible_assets: number;
+}
+
+export type Universe = StockUniverse | CryptoUniverse;
 
 /**
  * A universe's baseline index, target and last update. Mirrors the backend
@@ -277,7 +292,7 @@ export interface UniversePreview {
 /** Request body for `POST /api/v1/assets`. */
 export interface AssetCreate {
   readonly ticker: string;
-  readonly universe: UniverseKey;
+  readonly universe: AssetUniverse;
 }
 
 /**
@@ -338,7 +353,7 @@ export interface AssetDetail {
   avg_volume: number | null;
   price_history: AssetDetailHistoryPoint[];
   snapshot_date: string;
-  /** The universes and the watchlist a stock is in; empty for crypto, which is in all. */
+  /** The universes and the watchlist the asset is in. */
   lists: readonly AssetListEntry[];
   /**
    * The asset's SEC EDGAR fundamentals when a record exists (populated for
@@ -414,20 +429,20 @@ export interface RecommendationRun {
 
 /**
  * Request body for `POST /api/v1/recommendations`. `count` is the number of
- * assets to find (integer >= 1); `categories` limits the search (>= 1 entry).
+ * assets to find (integer >= 1); the target and the universe decide the category.
  * Responds 202 with the created `RecommendationRun` or 422 on validation failure.
  */
 export interface RecommendationRunCreate {
   count: number;
-  categories: AssetCategory[];
+  categories?: AssetCategory[];
   /**
    * Which asset bucket to add results to. Omitted/`universe` targets the
    * tradable universe; `watchlist` seeks emerging companies. A `watchlist`
    * target rejects any non-stock category (422).
    */
   target?: RunTarget;
-  /** The universe a `universe` run adds stocks to; the S&P 500 when omitted. */
-  universe?: UniverseKey;
+  /** The universe a `universe` run adds assets to; the S&P 500 when omitted. */
+  universe?: AssetUniverse;
   /**
    * AI model (a shared-catalog model id) to run on. Omit to use the configured
    * default recommender model; an id outside the catalog is rejected (422).
@@ -902,7 +917,7 @@ export type AIEventStatus =
 
 /**
  * Request body for `POST /api/v1/ai-portfolio/build`. Every build allocates
- * across the chosen universe (and crypto) automatically — the AI decides each
+ * across the chosen stock universe, the Crypto universe or both, automatically — the AI decides each
  * asset's weight (long-only, no caps) and may research and add new assets — so
  * callers no longer supply tickers or a position count. Backend defaults:
  * `allocated_capital` 10000, `risk_profile` "balanced", `asset_types` "both".
@@ -1424,16 +1439,15 @@ export interface DashboardActivityEntry {
 
 /** Current composition of one universe (range-independent). */
 export interface DashboardUniverseBalance {
-  universe: UniverseKey;
+  universe: AssetUniverse;
   name: string;
   total: number;
   eligible: number;
   ineligible: number;
-  sectors_count: number;
+  /** The three sector figures are `null` for crypto, which has no sectors. */
+  sectors_count: number | null;
   top_sector_key: string | null;
-  top_sector_share: number;
-  top_category_key: string | null;
-  top_category_share: number;
+  top_sector_share: number | null;
 }
 
 /** One asset's market return over the range, for the performer rankings. */

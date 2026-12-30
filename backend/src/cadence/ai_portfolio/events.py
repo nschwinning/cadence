@@ -148,7 +148,7 @@ def create_build_event(
                 f"The {UNIVERSES[universe].name} universe has no eligible stocks yet."
             )
     elif not assets_service.list_assets(
-        session, lists=None, categories=[AssetCategory.CRYPTO.value], limit=1
+        session, lists=[AssetList.CRYPTO], limit=1
     ):
         raise AIPortfolioValidationError("There are no crypto assets yet.")
 

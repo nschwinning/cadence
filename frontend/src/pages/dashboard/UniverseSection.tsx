@@ -66,34 +66,29 @@ function BalanceSummary({ balance }: { balance: DashboardUniverseBalance }) {
           · composition as it stands now
         </span>
       </h3>
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
       <StatTile
         label="Eligible assets"
         value={balance.eligible.toLocaleString()}
         hint={`${balance.ineligible.toLocaleString()} ineligible · ${balance.total.toLocaleString()} total`}
       />
-      <StatTile
-        label="Sectors covered"
-        value={balance.sectors_count.toLocaleString()}
-      />
-      <StatTile
-        label="Top sector"
-        value={balance.top_sector_key ?? '—'}
-        hint={
-          balance.top_sector_key
-            ? `${formatPercent(balance.top_sector_share)} of universe`
-            : 'no sector data'
-        }
-      />
-      <StatTile
-        label="Top category"
-        value={balance.top_category_key ?? '—'}
-        hint={
-          balance.top_category_key
-            ? `${formatPercent(balance.top_category_share)} of universe`
-            : 'no category data'
-        }
-      />
+      {balance.sectors_count !== null && (
+        <>
+          <StatTile
+            label="Sectors covered"
+            value={balance.sectors_count.toLocaleString()}
+          />
+          <StatTile
+            label="Top sector"
+            value={balance.top_sector_key ?? '—'}
+            hint={
+              balance.top_sector_key !== null && balance.top_sector_share !== null
+                ? `${formatPercent(balance.top_sector_share)} of universe`
+                : 'no sector data'
+            }
+          />
+        </>
+      )}
       </div>
     </section>
   );

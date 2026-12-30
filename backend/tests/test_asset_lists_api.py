@@ -25,6 +25,7 @@ from cadence.platform_settings.service import set_universe_target
 ASSETS_URL = "/api/v1/assets"
 EVALUATION_URL = f"{ASSETS_URL}/universe-evaluation"
 MIDCAP = {"universe": "sp_midcap_400"}
+CRYPTO = {"universe": "crypto"}
 
 
 def _asset(session: Session, ticker: str) -> Asset:
@@ -79,7 +80,7 @@ def test_watchlist_stock_joins_the_midcap_universe_as_the_same_record(
 
 @pytest.mark.parametrize(
     ("ticker", "universe"),
-    [("LARGE", "sp500"), ("BTC-USD", "sp_midcap_400"), ("SMALL", "sp500"), ("LEAVE", "sp500")],
+    [("LARGE", "sp500"), ("BTC-USD", "crypto"), ("SMALL", "sp500"), ("LEAVE", "sp500")],
     ids=["already in the universe", "crypto", "watchlist stock for the S&P 500", "being removed"],
 )
 def test_duplicate_is_409_and_changes_nothing(
@@ -97,12 +98,39 @@ def test_duplicate_is_409_and_changes_nothing(
     assert lists_in(db_session, ticker) == before
 
 
-def test_added_crypto_belongs_to_every_universe(client: TestClient, db_session: Session) -> None:
+def test_added_crypto_belongs_to_the_crypto_universe_only(
+    client: TestClient, db_session: Session
+) -> None:
     _use_provider(_eligible_provider("CRYPTOCURRENCY"))
 
-    assert _add(client, "BTC-USD", **MIDCAP) == 201
-    assert lists_in(db_session, "BTC-USD") == set()
-    assert _listed(client, list="sp500") == _listed(client, list="sp_midcap_400") == ["BTC-USD"]
+    assert _add(client, "BTC-USD", **CRYPTO) == 201
+    assert lists_in(db_session, "BTC-USD") == {"crypto"}
+    assert _listed(client, list="sp500") == _listed(client, list="sp_midcap_400") == []
+
+
+@pytest.mark.parametrize(
+    ("quote_type", "options", "reason"),
+    [
+        ("CRYPTOCURRENCY", {}, "Crypto universe"),
+        ("CRYPTOCURRENCY", {"universe": "sp500"}, "Crypto universe"),
+        ("CRYPTOCURRENCY", MIDCAP, "Crypto universe"),
+        ("EQUITY", CRYPTO, "stock universe"),
+    ],
+)
+def test_ticker_that_does_not_fit_the_universe_is_refused_with_the_right_one(
+    client: TestClient,
+    db_session: Session,
+    quote_type: str,
+    options: dict[str, str],
+    reason: str,
+) -> None:
+    _use_provider(_eligible_provider(quote_type))
+
+    refused = client.post(ASSETS_URL, json={"ticker": "NEW", **options})
+
+    assert refused.status_code == 422
+    assert reason in refused.json()["detail"]
+    assert db_session.scalars(select(Asset)).all() == []
 
 
 def test_stock_is_pinned_only_in_a_universe_with_a_target(
@@ -131,8 +159,9 @@ def test_listing_by_universe_watchlist_or_all_universes(
     add_stock(db_session, "MIDWATCH", "sp_midcap_400", "watchlist")
     _add_asset(db_session, "BTC-USD", category="crypto")
 
-    assert _listed(client, list="sp500") == ["BOTH", "BTC-USD", "LARGE"]
-    assert _listed(client, list="sp_midcap_400") == ["BOTH", "BTC-USD", "MID", "MIDWATCH"]
+    assert _listed(client, list="sp500") == ["BOTH", "LARGE"]
+    assert _listed(client, list="sp_midcap_400") == ["BOTH", "MID", "MIDWATCH"]
+    assert _listed(client, list="crypto") == ["BTC-USD"]
     assert _listed(client, list="watchlist") == ["MIDWATCH", "WATCH"]
     assert _listed(client) == ["BOTH", "BTC-USD", "LARGE", "MID", "MIDWATCH"]
     item = client.get(ASSETS_URL, params={"list": "watchlist"}).json()["items"][0]
@@ -155,6 +184,14 @@ def test_stock_taken_off_one_list_stays_in_the_other(
     assert lists_in(db_session, "BOTH") == {"sp_midcap_400"}
 
     assert client.delete(url, params={"list": "sp_midcap_400"}).status_code == 204
+    assert db_session.scalars(select(Asset)).all() == []
+
+
+def test_crypto_taken_off_its_universe_is_deleted(client: TestClient, db_session: Session) -> None:
+    url = f"{ASSETS_URL}/{_add_asset(db_session, 'BTC-USD', category='crypto').id}"
+
+    assert client.delete(url, params={"list": "sp500"}).status_code == 404
+    assert client.delete(url, params={"list": "crypto"}).status_code == 204
     assert db_session.scalars(select(Asset)).all() == []
 
 
@@ -292,6 +329,24 @@ def test_evaluation_of_a_universe_without_stocks_is_409_without_an_ai_call(
     assert client.get(EVALUATION_URL, params=MIDCAP).json()["evaluation"] is None
     assert agent.evaluate_calls == []
     assert db_session.scalars(select(AssetUniverseEvaluation)).all() == []
+
+
+def test_crypto_universe_has_its_own_evaluation_without_an_index(
+    client: TestClient, db_session: Session, agent: FakeUniverseEvaluationAgent
+) -> None:
+    add_stock(db_session, "LARGE")
+    stocks = client.get(EVALUATION_URL).json()["evaluation"]
+    refused = client.post(f"{EVALUATION_URL}/refresh", params=CRYPTO)
+    assert (refused.status_code, len(agent.evaluate_calls)) == (409, 1)
+    assert "Crypto" in refused.json()["detail"]
+
+    _add_asset(db_session, "BTC-USD", category="crypto")
+    crypto = client.get(EVALUATION_URL, params=CRYPTO).json()["evaluation"]
+
+    assert crypto["outdated"] is False
+    call = agent.evaluate_calls[-1]
+    assert (call.name, call.index, call.total) == ("Crypto", None, 1)
+    assert client.get(EVALUATION_URL).json()["evaluation"] == stocks
 
 
 def test_failed_evaluation_keeps_the_stored_ones(

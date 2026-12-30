@@ -17,7 +17,7 @@ const UNIVERSE_PREVIEW_KEY = [...assetKeys.all, 'universe-preview'] as const;
 
 const UNIVERSE_UPDATES_KEY = ['universe-updates'] as const;
 
-/** Fetch every universe with its index, limits and numbers of stocks, the S&P 500 first. */
+/** Fetch every universe with its numbers, the S&P 500 first and Crypto last. */
 export async function listUniverses(): Promise<readonly Universe[]> {
   const { data } = await apiClient.get<readonly Universe[]>('/api/v1/universes');
   return data;

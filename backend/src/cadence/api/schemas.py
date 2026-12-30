@@ -10,7 +10,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 
 from cadence.ai_portfolio.constants import RuleVersion
-from cadence.assets.category import AssetList, AssetScope, UniverseKey
+from cadence.assets.category import AssetList, AssetScope, AssetUniverse, UniverseKey
 from cadence.backtests.constants import (
     DEFAULT_FEE_BPS,
     DEFAULT_INITIAL_CAPITAL,
@@ -80,8 +80,9 @@ class AssetCreate(BaseModel):
     """Request body for adding an asset by ticker."""
 
     ticker: str = Field(..., min_length=1, description="Ticker symbol, e.g. AAPL")
-    universe: UniverseKey = Field(
-        default=UniverseKey.SP500, description="The universe a stock joins; crypto joins all"
+    universe: AssetUniverse = Field(
+        default=AssetUniverse.SP500,
+        description="The universe the asset joins; crypto fits only 'crypto', a stock any other",
     )
 
 
@@ -151,7 +152,7 @@ class PriceMlRefreshRead(BaseModel):
 
 
 class AssetListRead(BaseModel):
-    """That a stock is in a list, with its pin and its removal mark there."""
+    """That an asset is in a list, with its pin and its removal mark there."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -175,7 +176,7 @@ class AssetRead(BaseModel):
     sector: str | None
     exchange: str | None
     currency: str
-    # The universes and the watchlist the stock is in; empty for crypto.
+    # The universes and the watchlist the asset is in.
     lists: list[AssetListRead] = []
     market_cap_usd: float | None
     avg_daily_turnover_usd: float | None
@@ -276,7 +277,7 @@ class UniverseStateRead(BaseModel):
     """The baseline index, the target number of stocks and the last automatic update.
 
     ``target_stocks`` is ``None`` while automatic updates are off. ``current_stocks``
-    leaves out crypto and stocks that are being removed.
+    leaves out stocks that are being removed.
     """
 
     model_config = ConfigDict(from_attributes=True)
@@ -288,14 +289,15 @@ class UniverseStateRead(BaseModel):
     last_update: UniverseUpdateRead | None
 
 
-class UniverseRead(BaseModel):
+class StockUniverseRead(BaseModel):
     """A universe with its index, its allowed and current target, and its size.
 
-    ``current_stocks`` and ``eligible_stocks`` leave out crypto and stocks being removed.
+    ``current_stocks`` and ``eligible_stocks`` leave out stocks being removed.
     """
 
     model_config = ConfigDict(from_attributes=True)
 
+    kind: Literal["index"]
     key: UniverseKey
     name: str
     index: str
@@ -306,6 +308,21 @@ class UniverseRead(BaseModel):
     current_stocks: int
     eligible_stocks: int
     last_update: UniverseUpdateRead | None
+
+
+class CryptoUniverseRead(BaseModel):
+    """The Crypto universe, which follows no index and has no target."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    kind: Literal["crypto"]
+    key: Literal[AssetUniverse.CRYPTO]
+    name: str
+    current_assets: int
+    eligible_assets: int
+
+
+UniverseRead = Annotated[StockUniverseRead | CryptoUniverseRead, Field(discriminator="kind")]
 
 
 class UniverseTargetUpdate(BaseModel):
@@ -444,15 +461,15 @@ class RecommendationRunCreate(BaseModel):
     )
     categories: list[str] = Field(
         default_factory=list,
-        description="Asset categories to restrict candidates to; at least one is required",
+        description="Optional; the universe decides the category, and another one is rejected",
     )
     target: RunTarget = Field(
         default=RunTarget.UNIVERSE,
         description="Which bucket to populate: 'universe' (default) or "
         "'watchlist' (emerging companies; stock-only).",
     )
-    universe: UniverseKey = Field(
-        default=UniverseKey.SP500,
+    universe: AssetUniverse = Field(
+        default=AssetUniverse.SP500,
         description="The universe to populate; without effect for the watchlist",
     )
     model: AIModel | None = Field(
@@ -480,8 +497,8 @@ class RecommendationRunRead(BaseModel):
     status: str
     # Which bucket the run populates ('universe' default, or 'watchlist').
     target: str = RunTarget.UNIVERSE.value
-    # The universe a run for stocks fills.
-    universe: UniverseKey = UniverseKey.SP500
+    # The universe a universe run fills.
+    universe: AssetUniverse = AssetUniverse.SP500
     # The AI model the run executed on (a catalog AIModel value).
     model: str
     requested_count: int
@@ -1946,20 +1963,21 @@ class DashboardActivityEntry(BaseModel):
 
 
 class DashboardUniverseBalance(BaseModel):
-    """Current composition of one universe (range-independent)."""
+    """Current composition of one universe (range-independent).
+
+    The sector figures are ``None`` for Crypto, which has no sectors.
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
-    universe: UniverseKey
+    universe: AssetUniverse
     name: str
     total: int
     eligible: int
     ineligible: int
-    sectors_count: int
+    sectors_count: int | None = None
     top_sector_key: str | None = None
-    top_sector_share: float
-    top_category_key: str | None = None
-    top_category_share: float
+    top_sector_share: float | None = None
 
 
 class DashboardPerformerEntry(BaseModel):

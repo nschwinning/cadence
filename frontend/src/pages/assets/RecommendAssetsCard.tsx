@@ -1,31 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { assetKeys, SUPPORTED_CATEGORIES } from '../../api/assets';
+import { assetKeys } from '../../api/assets';
 import { dashboardKeys } from '../../api/dashboard';
 import {
   isTerminalPhase,
   useCreateRecommendationRun,
   useRecommendationRun,
 } from '../../api/recommendations';
-import { useModels } from '../../api/paperTrading';
-import { useUniverseState } from '../../api/universe';
-import { CATEGORY_STYLES } from '../../components/CategoryBadge';
+import { useRecommenderModelChoice } from '../../api/recommenderModel';
+import { useUniverses } from '../../api/universe';
 import type {
-  AssetCategory,
+  AssetUniverse,
   CandidateOutcome,
   RecommendationCandidateResult,
   RunPhase,
-  UniverseKey,
 } from '../../types/api';
-import { UNIVERSE_NAMES } from '../../lib/universes';
-
-/**
- * Default AI model for a recommendation run — mirrors the backend
- * `settings.RECOMMENDER_MODEL`. Seeds the selector so the controlled value
- * always matches a catalog option, and is what the backend uses when the field
- * is omitted. A member of the shared model catalog (GPT-5 Mini).
- */
-const DEFAULT_RECOMMENDER_MODEL = 'gpt-5-mini';
+import { findStockUniverse, UNIVERSE_NAMES } from '../../lib/universes';
 
 /** The three in-flight phases rendered as stepper nodes (in order). */
 const PHASE_STEPS: { phase: RunPhase; label: string; caption: string }[] = [
@@ -78,41 +68,6 @@ function formatElapsed(totalSeconds: number): string {
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return `${minutes}:${seconds.toString().padStart(2, '0')}`;
-}
-
-/** A single toggle chip for a category, `role="checkbox"`, reusing badge colors. */
-function CategoryChip({
-  category,
-  selected,
-  disabled,
-  describedBy,
-  onToggle,
-}: {
-  category: AssetCategory;
-  selected: boolean;
-  disabled: boolean;
-  describedBy: string | undefined;
-  onToggle: () => void;
-}) {
-  const { label, className } = CATEGORY_STYLES[category];
-  return (
-    <button
-      type="button"
-      role="checkbox"
-      aria-checked={selected}
-      aria-describedby={describedBy}
-      disabled={disabled}
-      onClick={onToggle}
-      className={
-        selected
-          ? `inline-flex items-center gap-1 rounded-full px-3 py-1 text-sm font-medium ring-1 ring-emerald-500 ${className} focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-1`
-          : 'inline-flex items-center gap-1 rounded-full border border-slate-300 px-3 py-1 text-sm text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-1'
-      }
-    >
-      {selected && <span aria-hidden="true">✓</span>}
-      {label}
-    </button>
-  );
 }
 
 /** Node visual state within the horizontal stepper. */
@@ -238,8 +193,8 @@ function rollup(results: RecommendationCandidateResult[]) {
 }
 
 export interface RecommendAssetsCardProps {
-  /** The universe the found stocks are added to. */
-  universe: UniverseKey;
+  /** The universe the found assets are added to; it decides between stocks and crypto. */
+  universe: AssetUniverse;
   /** Called when the user follows the "appears below" link; scrolls/focuses the table. */
   onViewUniverse?: () => void;
 }
@@ -247,22 +202,14 @@ export interface RecommendAssetsCardProps {
 export function RecommendAssetsCard({ universe, onViewUniverse }: RecommendAssetsCardProps) {
   const queryClient = useQueryClient();
   const createRun = useCreateRecommendationRun();
-  const { data: universeState } = useUniverseState(universe);
-  const isTargetSet = universeState != null && universeState.target_stocks !== null;
+  const { data: universes } = useUniverses();
+  const stockUniverse =
+    universe === 'crypto' ? undefined : findStockUniverse(universes, universe);
+  const isTargetSet = stockUniverse !== undefined && stockUniverse.target_stocks !== null;
 
   const [count, setCount] = useState('5');
-  const [chosenCategories, setCategories] = useState<AssetCategory[]>([]);
-  const [model, setModel] = useState<string>(DEFAULT_RECOMMENDER_MODEL);
+  const { model, options, choose } = useRecommenderModelChoice();
   const [runId, setRunId] = useState<number | null>(null);
-
-  const categories = isTargetSet
-    ? chosenCategories.filter((category) => category !== 'stock')
-    : chosenCategories;
-
-  const { data: models } = useModels();
-  const modelCatalog = Array.isArray(models)
-    ? models.filter((m) => !m.retired)
-    : null;
 
   const runQuery = useRecommendationRun(runId);
   const run = runQuery.data;
@@ -271,7 +218,7 @@ export function RecommendAssetsCard({ universe, onViewUniverse }: RecommendAsset
 
   const countValue = Number.parseInt(count, 10);
   const countValid = Number.isFinite(countValue) && countValue >= 1;
-  const canSubmit = countValid && categories.length >= 1;
+  const canSubmit = countValid && !isTargetSet;
 
   // One-shot: invalidate the assets list exactly once when a run completes so the
   // universe table renders newly added assets. Guarded per run id.
@@ -308,19 +255,11 @@ export function RecommendAssetsCard({ universe, onViewUniverse }: RecommendAsset
     return () => window.clearInterval(timer);
   }, [runId, terminal]);
 
-  const toggleCategory = (category: AssetCategory) => {
-    setCategories((prev) =>
-      prev.includes(category)
-        ? prev.filter((c) => c !== category)
-        : [...prev, category],
-    );
-  };
-
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSubmit) return;
     createRun.mutate(
-      { count: countValue, categories, model, universe },
+      { count: countValue, model, universe },
       { onSuccess: (created) => setRunId(created.id) },
     );
   };
@@ -340,8 +279,8 @@ export function RecommendAssetsCard({ universe, onViewUniverse }: RecommendAsset
     <div className="flex h-full flex-col rounded-lg border border-slate-200 bg-white p-6 shadow-sm">
       <h2 className="text-lg font-semibold text-slate-900">Recommend assets</h2>
       <p className="mt-1 text-sm text-slate-500">
-        Let Cadence&apos;s AI suggest new assets and auto-add the ones that pass
-        eligibility.
+        Let Cadence&apos;s AI suggest {universe === 'crypto' ? 'crypto' : 'stocks'} for the{' '}
+        {UNIVERSE_NAMES[universe]} universe and auto-add the ones that pass eligibility.
       </p>
 
       {/* ---------------------------------------------------------------- IDLE */}
@@ -364,8 +303,9 @@ export function RecommendAssetsCard({ universe, onViewUniverse }: RecommendAsset
                 value={count}
                 onChange={(e) => setCount(e.target.value)}
                 onBlur={handleBlurCount}
+                disabled={isTargetSet}
                 aria-describedby="rec-count-help"
-                className="w-28 rounded border border-slate-300 px-3 py-2 text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                className="w-28 rounded border border-slate-300 px-3 py-2 text-slate-900 placeholder:text-slate-400 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
               />
               <span id="rec-count-help" className="text-xs text-slate-500">
                 We&apos;ll add at most this many eligible new assets.
@@ -373,42 +313,11 @@ export function RecommendAssetsCard({ universe, onViewUniverse }: RecommendAsset
             </div>
           </div>
 
-          <div>
-            <span
-              id="rec-cat-label"
-              className="block text-sm font-medium text-slate-700"
-            >
-              Categories
-            </span>
-            <div
-              role="group"
-              aria-labelledby="rec-cat-label"
-              className="mt-1 flex flex-wrap gap-2"
-            >
-              {SUPPORTED_CATEGORIES.map((category) => (
-                <CategoryChip
-                  key={category}
-                  category={category}
-                  selected={categories.includes(category)}
-                  disabled={isTargetSet && category === 'stock'}
-                  describedBy={
-                    isTargetSet && category === 'stock' ? 'rec-stock-disabled' : undefined
-                  }
-                  onToggle={() => toggleCategory(category)}
-                />
-              ))}
-            </div>
-            {isTargetSet && (
-              <p id="rec-stock-disabled" className="mt-1 text-sm text-slate-700">
-                The monthly update adds the stocks. Turn it off to get stocks recommended.
-              </p>
-            )}
-            {categories.length === 0 && (
-              <p className="mt-1 text-xs text-slate-500">
-                Select at least one category.
-              </p>
-            )}
-          </div>
+          {isTargetSet && (
+            <p id="rec-disabled" className="text-sm text-slate-700">
+              The monthly update adds the stocks. Turn it off to get stocks recommended.
+            </p>
+          )}
 
           <div>
             <label
@@ -419,15 +328,13 @@ export function RecommendAssetsCard({ universe, onViewUniverse }: RecommendAsset
             </label>
             <select
               id="rec-model"
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+              value={model ?? ''}
+              onChange={(e) => choose(e.target.value)}
+              disabled={isTargetSet}
+              className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-slate-900 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
             >
-              {(
-                modelCatalog ?? [
-                  { id: DEFAULT_RECOMMENDER_MODEL, name: 'GPT-5 Mini' },
-                ]
-              ).map((m) => (
+              {options.length === 0 && <option value="">Default model</option>}
+              {options.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name}
                 </option>
@@ -448,6 +355,7 @@ export function RecommendAssetsCard({ universe, onViewUniverse }: RecommendAsset
             <button
               type="submit"
               disabled={!canSubmit || createRun.isPending}
+              aria-describedby={isTargetSet ? 'rec-disabled' : undefined}
               aria-busy={createRun.isPending}
               className="rounded bg-emerald-500 px-4 py-2 font-medium text-white hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -492,11 +400,7 @@ export function RecommendAssetsCard({ universe, onViewUniverse }: RecommendAsset
 
           {run && (
             <p className="text-xs text-slate-500">
-              Requested up to {run.requested_count} · categories:{' '}
-              {run.requested_categories
-                .map((c) => CATEGORY_STYLES[c as AssetCategory]?.label ?? c)
-                .join(', ')}{' '}
-              · model: {run.model}
+              Requested up to {run.requested_count} · model: {run.model}
             </p>
           )}
         </div>
@@ -558,7 +462,7 @@ function CompletedSummary({
 }: {
   results: RecommendationCandidateResult[];
   headingRef: React.RefObject<HTMLHeadingElement | null>;
-  universe: UniverseKey;
+  universe: AssetUniverse;
   onViewUniverse?: () => void;
   onReset: () => void;
 }) {

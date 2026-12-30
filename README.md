@@ -103,18 +103,22 @@ outside the repository:
 |---|---|---|---|---|
 | S&P 500 | S&P 500 | 55–400 stocks | S&P 500 | SPY |
 | S&P MidCap 400 | S&P MidCap 400 | 55–300 stocks | S&P MidCap 400 | MDY |
+| Crypto | no index | no target | – | – |
 
-- Each universe has its own target, pins, evaluation and monthly update. The S&P MidCap 400 is empty
+- Each stock universe has its own target, pins, evaluation and monthly update. The S&P MidCap 400 is empty
   until an admin sets a target on the Assets page.
+- Crypto is a universe of its own with its own evaluation. It has no monthly update: assets are added by
+  hand or with "Recommend assets". The stock universes contain only stocks.
 - A stock can be in several lists. Its prices and fundamentals are stored once. It is deleted when it is
-  in no list any more. Crypto belongs to every universe.
-- A portfolio uses exactly one universe, chosen when it is built and fixed afterwards. Portfolios from
-  before this choice use the S&P 500. Crypto-only portfolios have none.
+  in no list any more. Crypto is only in the Crypto universe.
+- A portfolio uses exactly one stock universe, chosen when it is built and fixed afterwards. Portfolios from
+  before this choice use the S&P 500. An AI portfolio for stocks and crypto also uses the Crypto universe,
+  and a crypto-only portfolio uses only that one.
 - A portfolio sells a stock that left a universe only if none of the portfolio's own lists still has it.
 - There is **one watchlist** for all portfolios, and its **reference index is the S&P 500**: its size is a
   percentage of the S&P 500 universe, and a watchlist stock that joins the S&P 500 moves to that universe.
   Portfolios of the S&P MidCap 400 that include the watchlist then sell the stock.
-- Trading bots can use stocks of both universes, or all stocks of one. Orchestrators use the S&P 500.
+- Trading bots can use stocks of both stock universes, or all stocks of one. Orchestrators use the S&P 500.
 
 ## Rules-based portfolios
 
@@ -313,7 +317,7 @@ Configured via the root `.env` (see `.env.example`):
   reasons. While a target size is set, "Discover emerging companies" is disabled
 - Monthly universe update: `UNIVERSE_UPDATE_SCHEDULE` (default `15 10-15 * * 1-5` —
   hourly from 10:15 to 15:15 ET on weekdays; the sidecar POSTs `/universe/update-due`).
-  An admin sets the target number of stocks of each universe on the Assets page (S&P 500
+  An admin sets the target number of stocks of each stock universe on the Assets page (S&P 500
   55–400, S&P MidCap 400 55–300, off by default) after a preview of the changes. Each run
   carries out at most one update, the S&P 500 first, so with both due the S&P MidCap 400
   follows an hour later. The first run in a calendar month with an open market aligns the
@@ -328,9 +332,9 @@ Configured via the root `.env` (see `.env.example`):
   their stocks. The members come from the lists on Wikipedia and the holdings files of the
   SPY and MDY funds. If one of them cannot be loaded or they differ too much, nothing
   changes and the update is tried again on the next trading day. Every update is listed
-  on the Runs page. While a universe has a target, "Recommend assets" and AI portfolios
-  can only add crypto to it. While the S&P 500 has one, the watchlist update skips stocks
-  that are in that index
+  on the Runs page. While a universe has a target, "Recommend assets" is disabled for it,
+  and AI portfolios add no stocks to it; crypto still joins the Crypto universe. While the
+  S&P 500 has a target, the watchlist update skips stocks that are in that index
 - Quarterly fundamentals refresh: `FUNDAMENTALS_SCHEDULE` (default
   `0 6 1 1,4,7,10 *` — 06:00 ET on the 1st of Jan/Apr/Jul/Oct; the sidecar POSTs
   `/assets/fundamentals/refresh` to re-fetch SEC EDGAR fundamentals for **every

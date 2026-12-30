@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import { BuildAIPortfolioCard } from './BuildAIPortfolioCard';
 import { apiClient } from '../../api/client';
 import { aiPortfolioKeys } from '../../api/aiPortfolio';
-import { EMPTY_MIDCAP, MIDCAP, SP500, UNIVERSES_URL } from '../../lib/universeFixtures';
+import { CRYPTO, EMPTY_MIDCAP, MIDCAP, SP500, UNIVERSES_URL } from '../../lib/universeFixtures';
 import type { AIEventStatus, AIPortfolioEvent, Universe } from '../../types/api';
 
 vi.mock('../../api/client', () => ({
@@ -54,7 +54,7 @@ const MODELS = [
  */
 function routeGet(
   status: () => AIEventStatus,
-  universes: readonly Universe[] = [SP500, MIDCAP],
+  universes: readonly Universe[] = [SP500, MIDCAP, CRYPTO],
 ) {
   return (url: string) => {
     if (url === UNIVERSES_URL) return Promise.resolve({ data: universes });
@@ -177,7 +177,7 @@ describe('BuildAIPortfolioCard', () => {
     // Route the build event with a populated actions_taken to prove the UI never
     // renders an "N orders placed" style summary for a build result.
     mockedGet.mockImplementation((url: string) => {
-      if (url === UNIVERSES_URL) return Promise.resolve({ data: [SP500, MIDCAP] });
+      if (url === UNIVERSES_URL) return Promise.resolve({ data: [SP500, MIDCAP, CRYPTO] });
       if (url.endsWith('/paper-trading/benchmarks')) {
         return Promise.resolve({ data: BENCHMARKS });
       }
@@ -779,6 +779,7 @@ describe('BuildAIPortfolioCard', () => {
 
       const midcap = screen.getByRole('radio', { name: 'S&P MidCap 400' });
       await waitFor(() => expect(midcap).toHaveAccessibleDescription(/55 eligible stocks/));
+      expect(screen.queryByRole('radio', { name: 'Crypto' })).not.toBeInTheDocument();
       expect(screen.getByRole('radio', { name: 'S&P 500' })).toBeChecked();
       await user.click(midcap);
       await build(user);
@@ -820,13 +821,34 @@ describe('BuildAIPortfolioCard', () => {
       await user.click(screen.getByRole('radio', { name: 'S&P MidCap 400' }));
       await user.selectOptions(screen.getByLabelText('Asset types'), 'crypto');
       expect(screen.queryByRole('group', { name: 'Universe' })).not.toBeInTheDocument();
-      expect(screen.getByText(/allocates across all crypto assets/)).toBeInTheDocument();
+      expect(
+        screen.getByText(/allocates across the assets of the Crypto universe/),
+      ).toBeInTheDocument();
       await build(user);
 
       expect(mockedPost).toHaveBeenCalledWith(
         '/api/v1/ai-portfolio/build',
         expect.objectContaining({ asset_types: 'crypto', universe: 'sp500', benchmark: 'SP500' }),
       );
+    });
+
+    it.each<{ readonly assetTypes: 'stocks' | 'both'; readonly text: RegExp }>([
+      {
+        assetTypes: 'stocks',
+        text: /across the stocks of the S&P MidCap 400 universe automatically/,
+      },
+      {
+        assetTypes: 'both',
+        text: /across the stocks of the S&P MidCap 400 universe and the assets of the Crypto universe automatically/,
+      },
+    ])('says where the assets come from for $assetTypes', async ({ assetTypes, text }) => {
+      const user = userEvent.setup();
+      renderWithClient(<BuildAIPortfolioCard />);
+
+      await user.click(screen.getByRole('radio', { name: 'S&P MidCap 400' }));
+      await user.selectOptions(screen.getByLabelText('Asset types'), assetTypes);
+
+      expect(screen.getByText(text)).toBeInTheDocument();
     });
 
     it('names the reference index of the watchlist and the sale after a move', async () => {

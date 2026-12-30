@@ -7,7 +7,7 @@ import type { ReactNode } from 'react';
 import { PaperTradingPage } from './PaperTradingPage';
 import { apiClient } from '../../api/client';
 import { formatAge } from '../../lib/format';
-import { MIDCAP, SP500, UNIVERSES_URL } from '../../lib/universeFixtures';
+import { CRYPTO, MIDCAP, SP500, UNIVERSES_URL } from '../../lib/universeFixtures';
 import type { PaperTradingSession } from '../../types/api';
 
 vi.mock('../../api/client', () => ({
@@ -65,7 +65,7 @@ const session: PaperTradingSession = {
 function routeGet(sessions: PaperTradingSession[]) {
   return (url: string) =>
     Promise.resolve({
-      data: url === UNIVERSES_URL ? [SP500, MIDCAP] : { items: sessions, total: sessions.length },
+      data: url === UNIVERSES_URL ? [SP500, MIDCAP, CRYPTO] : { items: sessions, total: sessions.length },
     });
 }
 
@@ -110,28 +110,30 @@ describe('PaperTradingPage', () => {
     expect(await screen.findByText(label)).toBeInTheDocument();
   });
 
-  it('shows the universe of each portfolio and none for a crypto-only one', async () => {
+  it('shows the universes of each portfolio', async () => {
     mockedGet.mockImplementation(
       routeGet([
-        { ...session, id: 's1', portfolio_name: 'Large' },
+        { ...session, id: 's1', portfolio_name: 'Mixed', asset_types: 'both' },
+        { ...session, id: 's2', portfolio_name: 'Shares', asset_types: 'stocks' },
+        { ...session, id: 's3', portfolio_name: 'Coins', asset_types: 'crypto' },
         {
           ...session,
-          id: 's2',
-          portfolio_name: 'Middle',
+          id: 's4',
+          portfolio_name: 'Rules',
           strategy_key: 'technical_rules',
           universe: 'sp_midcap_400',
         },
-        { ...session, id: 's3', portfolio_name: 'Coins', asset_types: 'crypto' },
       ]),
     );
 
     renderWithClient(<PaperTradingPage />);
 
-    await screen.findByText('Large');
-    const row = (name: string) => screen.getByRole('row', { name: new RegExp(name) });
-    expect(row('Large')).toHaveTextContent('S&P 500');
-    expect(row('Middle')).toHaveTextContent('S&P MidCap 400');
-    expect(row('Coins')).not.toHaveTextContent('S&P');
+    await screen.findByText('Mixed');
+    const row = (name: string) => within(screen.getByRole('row', { name: new RegExp(name) }));
+    expect(row('Mixed').getByText('· S&P 500 + Crypto')).toBeInTheDocument();
+    expect(row('Shares').getByText('· S&P 500')).toBeInTheDocument();
+    expect(row('Coins').getByText('· Crypto')).toBeInTheDocument();
+    expect(row('Rules').getByText('· S&P MidCap 400')).toBeInTheDocument();
   });
 
   it('counts the open positions of a portfolio', async () => {

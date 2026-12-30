@@ -253,7 +253,7 @@ def test_run_stored_before_the_universes_reports_the_sp500(
 # --- Dashboard ----------------------------------------------------------------------
 
 
-def test_dashboard_has_one_balance_per_universe_with_a_stock(db_session: Session) -> None:
+def test_dashboard_has_one_balance_per_universe_with_an_asset(db_session: Session) -> None:
     add_stock(db_session, "AAPL", "sp500")
     add_stock(db_session, "WATCH", "watchlist")
     db_session.add(
@@ -273,10 +273,13 @@ def test_dashboard_has_one_balance_per_universe_with_a_stock(db_session: Session
     db_session.flush()
     both = _overview(db_session).universe_balances
 
-    assert [(balance.universe, balance.total) for balance in only_large] == [("sp500", 2)]
+    assert [(balance.universe, balance.total) for balance in only_large] == [
+        ("sp500", 1),
+        ("crypto", 1),
+    ]
     assert [
         (balance.name, balance.total, balance.eligible, balance.ineligible) for balance in both
-    ] == [("S&P 500", 3, 2, 1), ("S&P MidCap 400", 3, 2, 1)]
+    ] == [("S&P 500", 2, 1, 1), ("S&P MidCap 400", 2, 1, 1), ("Crypto", 1, 1, 0)]
 
 
 def test_performers_cover_every_universe_with_each_stock_once(

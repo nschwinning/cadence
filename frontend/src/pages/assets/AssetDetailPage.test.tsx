@@ -12,6 +12,7 @@ import type {
   AssetDetail,
   AssetFundamentals,
   AssetIndicatorResponse,
+  AssetUniverse,
   WatchlistIndicator,
 } from '../../types/api';
 
@@ -245,14 +246,17 @@ describe('AssetDetailPage', () => {
     });
   });
 
-  it('says that crypto is available in every universe', async () => {
+  it('names the Crypto universe as the only list of a crypto asset and offers no pin', async () => {
     mockRoutes(
-      { ...baseDetail, category: 'crypto', lists: [] },
+      { ...baseDetail, category: 'crypto', lists: [listEntry('crypto')] },
       { min_bars: 250, indicator: null },
     );
     renderAt('/assets/AAPL', <AssetDetailPage />);
 
-    expect(await screen.findByText('Available in every universe.')).toBeInTheDocument();
+    const lists = within(await screen.findByRole('region', { name: 'Lists' }));
+    expect(lists.getAllByRole('listitem')).toHaveLength(1);
+    expect(lists.getByText('Crypto universe')).toBeInTheDocument();
+    expect(lists.queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('renders the asset name, price, and company facts', async () => {
@@ -330,14 +334,17 @@ describe('AssetDetailPage', () => {
     expect(back).toHaveAttribute('href', '/assets');
   });
 
-  it('points the back link to the universe it was opened from', async () => {
-    mockRoutes(baseDetail, { min_bars: 250, indicator: indicator() });
+  it.each<AssetUniverse>(['sp_midcap_400', 'crypto'])(
+    'points the back link to the %s universe it was opened from',
+    async (universe) => {
+      mockRoutes(baseDetail, { min_bars: 250, indicator: indicator() });
 
-    renderAt('/assets/AAPL', <AssetDetailPage />, { from: 'assets', universe: 'sp_midcap_400' });
+      renderAt('/assets/AAPL', <AssetDetailPage />, { from: 'assets', universe });
 
-    const back = await screen.findByRole('link', { name: /Back to assets/ });
-    expect(back).toHaveAttribute('href', '/assets?universe=sp_midcap_400');
-  });
+      const back = await screen.findByRole('link', { name: /Back to assets/ });
+      expect(back).toHaveAttribute('href', `/assets?universe=${universe}`);
+    },
+  );
 
   it('points the back link to the watchlist when navigated from it', async () => {
     mockRoutes(baseDetail, { min_bars: 250, indicator: indicator() });

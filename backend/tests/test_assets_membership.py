@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from tests.fakes import FakeBroker, FakeMarketDataProvider
 
 from cadence.assets import service
-from cadence.assets.category import UNIVERSE_LISTS, AssetList, UniverseKey
+from cadence.assets.category import UNIVERSE_LISTS, AssetCategory, AssetList, UniverseKey
 from cadence.assets.market_data import AssetInfo, HistoryBar
 from cadence.assets.models import Asset
 
@@ -48,7 +48,7 @@ def _seed(db_session: Session) -> None:
         "WATCH",
         _provider(),
         _broker(),
-        asset_list=AssetList.WATCHLIST,
+        lists={AssetCategory.STOCK: AssetList.WATCHLIST},
     )
 
 

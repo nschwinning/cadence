@@ -4,16 +4,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, time
+from typing import Literal
 
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from cadence.ai_portfolio.scheduling import MARKET_TIMEZONE
-from cadence.assets.category import AssetCategory, UniverseKey
+from cadence.assets.category import AssetCategory, AssetUniverse, UniverseKey
 from cadence.assets.models import Asset, AssetListEntry
 from cadence.paper_trading.constants import Benchmark
 from cadence.platform_settings.service import get_universe_target
-from cadence.universe.constants import UNIVERSES, UPDATE_TIMEOUT
+from cadence.universe.constants import CRYPTO_UNIVERSE_NAME, UNIVERSES, UPDATE_TIMEOUT
 from cadence.universe.models import UniverseUpdate
 from cadence.watchlist.constants import UpdateStatus
 
@@ -32,7 +33,7 @@ class UniverseState:
 
 
 @dataclass(frozen=True)
-class UniverseOverview:
+class StockUniverseOverview:
     """A universe with its limits and its numbers of stocks, without those being removed."""
 
     key: UniverseKey
@@ -45,15 +46,30 @@ class UniverseOverview:
     current_stocks: int
     eligible_stocks: int
     last_update: UniverseUpdate | None
+    kind: Literal["index"] = "index"
+
+
+@dataclass(frozen=True)
+class CryptoUniverseOverview:
+    """The Crypto universe, which follows no index and has no target."""
+
+    current_assets: int
+    eligible_assets: int
+    key: Literal[AssetUniverse.CRYPTO] = AssetUniverse.CRYPTO
+    name: str = CRYPTO_UNIVERSE_NAME
+    kind: Literal["crypto"] = "crypto"
+
+
+UniverseOverview = StockUniverseOverview | CryptoUniverseOverview
 
 
 def list_universes(session: Session, *, now: datetime | None = None) -> list[UniverseOverview]:
-    """Every universe in display order."""
+    """Every universe in display order: the stock universes, then Crypto."""
     overviews: list[UniverseOverview] = []
     for universe in UNIVERSES.values():
         state = get_state(session, universe.key, now=now)
         overviews.append(
-            UniverseOverview(
+            StockUniverseOverview(
                 key=universe.key,
                 name=universe.name,
                 index=universe.index,
@@ -68,11 +84,21 @@ def list_universes(session: Session, *, now: datetime | None = None) -> list[Uni
                 last_update=state.last_update,
             )
         )
+    coins = session.scalars(
+        select(Asset)
+        .join(AssetListEntry)
+        .where(AssetListEntry.list == AssetUniverse.CRYPTO.value)
+    ).all()
+    overviews.append(
+        CryptoUniverseOverview(
+            current_assets=len(coins), eligible_assets=sum(coin.is_eligible for coin in coins)
+        )
+    )
     return overviews
 
 
 def list_stocks(session: Session, universe: UniverseKey) -> list[Asset]:
-    """The universe's stocks by ticker, without crypto and without those being removed."""
+    """The universe's stocks by ticker, without those being removed."""
     return list(
         session.scalars(
             select(Asset)

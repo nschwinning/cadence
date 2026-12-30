@@ -19,7 +19,7 @@ from typing import Protocol, cast
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from cadence.assets.category import UniverseKey
+from cadence.assets.category import AssetUniverse
 from cadence.assets.fundamentals import FundamentalsProvider
 from cadence.assets.market_data import MarketDataProvider
 from cadence.broker.base import Broker
@@ -84,7 +84,7 @@ class RecommendationJobRunner:
         fundamentals: FundamentalsProvider,
         target: RunTarget = RunTarget.UNIVERSE,
         model: str | None = None,
-        universe: UniverseKey = UniverseKey.SP500,
+        universe: AssetUniverse = AssetUniverse.SP500,
     ) -> tuple[RecommendationRun, bool]:
         """Create and submit a run, or return the in-flight one.
 

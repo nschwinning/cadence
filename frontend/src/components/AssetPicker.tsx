@@ -2,7 +2,12 @@ import { useId, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { listAssets } from '../api/assets';
 import { useUniverses } from '../api/universe';
-import { parseUniverseKey, UNIVERSE_KEYS, UNIVERSE_NAMES } from '../lib/universes';
+import {
+  findStockUniverse,
+  parseUniverseKey,
+  UNIVERSE_KEYS,
+  UNIVERSE_NAMES,
+} from '../lib/universes';
 import type { Asset, UniverseKey } from '../types/api';
 
 /** The universes the stock is in, without those it is being removed from. */
@@ -98,7 +103,7 @@ export function AssetPicker({
             className="mt-1 w-full rounded border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500"
           >
             {UNIVERSE_KEYS.map((key) => {
-              const eligible = universes?.find((universe) => universe.key === key)?.eligible_stocks;
+              const eligible = findStockUniverse(universes, key)?.eligible_stocks;
               return (
                 <option key={key} value={key} disabled={eligible === 0}>
                   {UNIVERSE_NAMES[key]}

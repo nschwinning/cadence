@@ -276,8 +276,7 @@ def _add_if_valid(session: Session, ticker: str, sources: UpdateSources) -> Asse
             ticker,
             sources.market_data,
             sources.broker,
-            allowed_categories={AssetCategory.STOCK},
-            asset_list=AssetList.WATCHLIST,
+            lists={AssetCategory.STOCK: AssetList.WATCHLIST},
             fundamentals=sources.fundamentals,
         )
     except (

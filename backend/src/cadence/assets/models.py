@@ -100,7 +100,7 @@ class Asset(Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
-    # A crypto asset is in no list (it belongs to every universe); a stock is in at least one.
+    # Every asset is in at least one list; crypto is only in the Crypto universe.
     lists: Mapped[list[AssetListEntry]] = relationship(
         back_populates="asset",
         cascade="all, delete-orphan",

@@ -32,9 +32,12 @@ from tests.test_ai_portfolio_service import (
 )
 
 from cadence.ai_portfolio import service
+from cadence.ai_portfolio.agent import _build_rebalance_input
 from cadence.ai_portfolio.constants import EventStatus
 from cadence.assets import service as assets_service
-from cadence.assets.category import AssetList, UniverseKey
+from cadence.assets.category import AssetCategory, AssetList, UniverseKey
+from cadence.assets.errors import MarketDataUnavailableError
+from cadence.assets.market_data import AssetInfo
 from cadence.assets.models import Asset
 from cadence.assets.sector import Sector
 from cadence.paper_trading import service as paper_service
@@ -52,9 +55,17 @@ def _add(
     provider = _provider()
     for ticker in tickers:
         assets_service.add_asset(
-            session, ticker, provider, _StopLossBroker(), asset_list=asset_list
+            session,
+            ticker,
+            provider,
+            _StopLossBroker(),
+            lists={AssetCategory.STOCK: asset_list},
         )
     return provider
+
+
+def _add_coin(session: Session, ticker: str) -> None:
+    assets_service.add_asset(session, ticker, _crypto_provider(), _StopLossBroker())
 
 
 class AIPortfolio:
@@ -137,6 +148,28 @@ def test_crypto_only_portfolio_needs_no_stock_in_its_universe(
     assert portfolio["universe"] == "sp_midcap_400"
 
 
+def test_crypto_only_portfolio_needs_a_crypto_asset(
+    client: TestClient, db_session: Session
+) -> None:
+    _add(db_session, "AAPL", asset_list=AssetList.SP500)
+    _wire(db_session, ManualExecutor(run_immediately=True), agent=FakeAIPortfolioAgent())
+
+    refused = client.post(AI_BUILD_URL, json={"asset_types": "crypto"})
+
+    assert refused.status_code == 422
+    assert refused.json()["detail"] == "There are no crypto assets yet."
+    assert db_session.scalar(select(func.count()).select_from(PaperTradingSession)) == 0
+
+
+def test_portfolio_of_stocks_and_crypto_can_be_built_without_crypto_assets(
+    client: TestClient, db_session: Session
+) -> None:
+    _add(db_session, "AAPL", asset_list=AssetList.SP500)
+    _wire(db_session, ManualExecutor(run_immediately=True), agent=FakeAIPortfolioAgent())
+
+    assert _build(client, AI_BUILD_URL, asset_types="both")["universe"] == "sp500"
+
+
 # --- Candidates ---------------------------------------------------------------------
 
 
@@ -153,6 +186,54 @@ def test_ai_sees_its_universe_and_crypto_but_no_stock_of_another_list(
 
     assert sorted(portfolio.candidates) == ["BTC-USD", "MID1", "MID2"]
     assert portfolio.held == {"MID1", "MID2"}
+
+
+@pytest.mark.parametrize(
+    ("asset_types", "candidates"),
+    [
+        ("stocks", ["MID1", "MID2"]),
+        ("both", ["BTC-USD", "MID1", "MID2"]),
+        ("crypto", ["BTC-USD"]),
+    ],
+)
+def test_scope_decides_whether_the_crypto_universe_is_used(
+    db_session: Session, asset_types: str, candidates: list[str]
+) -> None:
+    _add(db_session, "MID1", "MID2")
+    _add_coin(db_session, "BTC-USD")
+    portfolio = AIPortfolio(db_session, *candidates[:2], asset_types=asset_types)
+
+    assert portfolio.rebalance() is EventStatus.SUCCEEDED
+
+    assert sorted(portfolio.candidates) == candidates
+    expected = None if asset_types == "crypto" else MIDCAP
+    assert portfolio.agent.rebalance_calls[-1]["universe"] == expected
+
+
+def test_changed_scope_counts_from_the_next_rebalance(
+    client: TestClient, db_session: Session
+) -> None:
+    _add(db_session, "MID1", "MID2")
+    _add_coin(db_session, "BTC-USD")
+    portfolio = AIPortfolio(db_session, "MID1", asset_types="stocks")
+    portfolio.rebalance()
+    assert sorted(portfolio.candidates) == ["MID1", "MID2"]
+
+    changed = client.put(
+        f"/api/v1/paper-trading/sessions/{portfolio.id}/scope", json={"asset_types": "both"}
+    )
+    assert changed.status_code == 200, changed.text
+    portfolio.rebalance()
+
+    assert sorted(portfolio.candidates) == ["BTC-USD", "MID1", "MID2"]
+
+
+def test_prompt_of_a_crypto_only_run_names_no_stock_universe() -> None:
+    def rendered(universe: UniverseKey | None) -> str:
+        return _build_rebalance_input("{candidates_json}", [], {}, [], "balanced", universe=universe)
+
+    assert "## Stock universe" in rendered(MIDCAP)
+    assert "## Stock universe" not in rendered(None)
 
 
 def test_ai_sees_a_stock_of_universe_and_watchlist_once(db_session: Session) -> None:
@@ -240,6 +321,79 @@ def test_discovered_stock_of_another_universe_joins_without_a_second_record(
     assert lists_in(db_session, "AAPL") == {"sp500", "sp_midcap_400"}
     assert db_session.scalar(select(func.count()).select_from(Asset)) == 2
     assert portfolio.held == {"MID1", "AAPL"}
+
+
+@pytest.mark.parametrize("universe", ["sp500", "sp_midcap_400"])
+def test_discovered_crypto_joins_only_the_crypto_universe(
+    db_session: Session, universe: str
+) -> None:
+    _add(db_session, "MID1", asset_list=AssetList(universe))
+    portfolio = AIPortfolio(db_session, "MID1", "ETH-USD", universe=universe)
+
+    portfolio.rebalance(_crypto_provider())
+
+    assert lists_in(db_session, "ETH-USD") == {"crypto"}
+
+
+def test_no_crypto_is_discovered_for_a_portfolio_of_stocks(db_session: Session) -> None:
+    _add(db_session, "MID1")
+    portfolio = AIPortfolio(db_session, "MID1", "ETH-USD", asset_types="stocks")
+
+    assert portfolio.rebalance(_crypto_provider()) is EventStatus.SUCCEEDED
+
+    assert lists_in(db_session, "ETH-USD") == set()
+    assert portfolio.held == {"MID1"}
+
+
+def _fund_provider() -> FakeMarketDataProvider:
+    return FakeMarketDataProvider(
+        info=AssetInfo(
+            company_name="Some Fund",
+            exchange="PCX",
+            currency="USD",
+            price=50.0,
+            market_cap=5_000_000_000.0,
+            quote_type="ETF",
+            sector_key=None,
+        )
+    )
+
+
+def test_fund_proposed_by_the_ai_is_neither_added_nor_bought(db_session: Session) -> None:
+    _add(db_session, "MID1")
+    portfolio = AIPortfolio(db_session, "MID1", "FUND")
+
+    assert portfolio.rebalance(_fund_provider()) is EventStatus.SUCCEEDED
+
+    assert lists_in(db_session, "FUND") == set()
+    assert portfolio.held == {"MID1"}
+
+
+def test_stock_without_market_data_is_still_bought(db_session: Session) -> None:
+    _add(db_session, "MID1")
+    portfolio = AIPortfolio(db_session, "MID1", "NEW")
+
+    portfolio.rebalance(FakeMarketDataProvider(info_error=MarketDataUnavailableError("down")))
+
+    assert lists_in(db_session, "NEW") == set()
+    assert portfolio.held == {"MID1", "NEW"}
+
+
+@pytest.mark.parametrize(
+    "provider",
+    [_provider(), FakeMarketDataProvider(info_error=MarketDataUnavailableError("down"))],
+    ids=["stock", "unknown category"],
+)
+def test_stock_is_never_bought_for_a_crypto_only_portfolio(
+    db_session: Session, provider: FakeMarketDataProvider
+) -> None:
+    _add_coin(db_session, "BTC-USD")
+    portfolio = AIPortfolio(db_session, "BTC-USD", "NEW", asset_types="crypto")
+
+    assert portfolio.rebalance(provider) is EventStatus.SUCCEEDED
+
+    assert lists_in(db_session, "NEW") == set()
+    assert portfolio.held == {"BTC-USD"}
 
 
 def test_watchlist_stock_is_not_discovered_for_an_sp500_portfolio(db_session: Session) -> None:

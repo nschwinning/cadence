@@ -8,7 +8,12 @@ import type { ReactNode } from 'react';
 import { WatchlistPage } from './WatchlistPage';
 import { apiClient } from '../../api/client';
 import { listEntry } from '../../lib/universeFixtures';
-import type { Asset, RecommendationRun, WatchlistState } from '../../types/api';
+import type {
+  Asset,
+  ModelCatalogEntry,
+  RecommendationRun,
+  WatchlistState,
+} from '../../types/api';
 
 vi.mock('../../api/client', () => ({
   apiClient: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
@@ -297,8 +302,6 @@ describe('WatchlistPage', () => {
         count: 3,
         categories: ['stock'],
         target: 'watchlist',
-        // Defaults to the configured recommender model when unchanged.
-        model: 'gpt-5-mini',
       }),
     );
 
@@ -306,6 +309,36 @@ describe('WatchlistPage', () => {
     expect(
       await screen.findByText(/Added 1 company to your watchlist/),
     ).toBeInTheDocument();
+  });
+
+  it.each([
+    { configured: 'claude-opus-5-5', shown: 'claude-opus-5-5' },
+    { configured: 'gpt-5-mini', shown: 'gpt-5.6-luna' },
+  ])('shows and sends $shown when Admin is set to $configured', async ({ configured, shown }) => {
+    const models: ModelCatalogEntry[] = [
+      { id: 'gpt-5-mini', name: 'GPT-5 Mini', retired: true },
+      { id: 'gpt-5.6-luna', name: 'GPT-5.6 Luna', retired: false },
+      { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', retired: false },
+    ];
+    routeGet([]);
+    const routeOthers = mockedGet.getMockImplementation();
+    mockedGet.mockImplementation((url: string) => {
+      if (url.endsWith('/paper-trading/models')) return Promise.resolve({ data: models });
+      if (url === '/api/v1/admin/settings') {
+        return Promise.resolve({ data: { recommender_model: configured, models } });
+      }
+      return routeOthers?.(url) ?? Promise.resolve({ data: null });
+    });
+    mockedPost.mockResolvedValue({ data: makeRun({ status: 'queued' }) });
+    renderPage(<WatchlistPage />);
+
+    await waitFor(() => expect(screen.getByLabelText('AI model')).toHaveValue(shown));
+    await userEvent.click(screen.getByRole('button', { name: 'Discover' }));
+
+    expect(mockedPost).toHaveBeenCalledWith(
+      '/api/v1/recommendations',
+      expect.objectContaining({ target: 'watchlist', model: shown }),
+    );
   });
 
   it('disables the discovery and says why while a target is set', async () => {
