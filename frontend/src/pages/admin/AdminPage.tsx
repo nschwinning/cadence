@@ -8,8 +8,8 @@ import { modelDisplayName } from '../../components/ModelPicker';
 
 /**
  * The model platform AI features use when no model is chosen per call (asset
- * recommendations, the universe evaluation, bot summaries). Admins only; the deployment's
- * `RECOMMENDER_MODEL` applies until one is saved here.
+ * recommendations, bot summaries). Admins only; the deployment's `RECOMMENDER_MODEL`
+ * applies until one is saved here.
  */
 function RecommenderModelCard() {
   const { data, isPending, isError, error, refetch, isFetching } = useAdminSettings();
@@ -65,9 +65,8 @@ function RecommenderModelCard() {
                   role="alert"
                   className="rounded border border-red-300 bg-red-50 p-3 text-sm text-red-800"
                 >
-                  This model is retired by the provider. Asset recommendations, the universe
-                  evaluation and bot summaries fail until you choose another model below
-                  and save.
+                  This model is retired by the provider. Asset recommendations and
+                  bot summaries fail until you choose another model below and save.
                 </div>
               )}
               <div className="flex flex-wrap items-center gap-2">
@@ -158,7 +157,7 @@ export function AdminPage() {
       <KeySetCard
         scope="platform"
         title="Platform keys"
-        description="Shared jobs run on these keys: the universe evaluation, asset recommendations, asset lookups, bot summaries and the market clock for scheduled jobs. Users' portfolios and bots never use them."
+        description="Shared jobs run on these keys: asset recommendations, asset lookups, bot summaries and the market clock for scheduled jobs. Users' portfolios and bots never use them."
         canEdit
         providers={['openai', 'anthropic', 'web_search', 'alpaca']}
       />

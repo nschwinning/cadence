@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 
 from cadence.accounts.models import LEGACY_OWNER_ID
 from cadence.agents import build_agent
-from cadence.assets.universe_agent import get_universe_evaluation_model
 from cadence.config import settings
 from cadence.paper_trading.errors import InvalidModelError
 from cadence.platform_settings import service as platform_settings
@@ -120,7 +119,6 @@ def test_unknown_updated_by_user_is_not_required(db_session: Session, env_model:
 def test_every_consumer_reads_the_resolved_model(own_session: Session, env_model: str) -> None:
     platform_settings.set_recommender_model(own_session, "gpt-6-luna", updated_by=None)
 
-    assert get_universe_evaluation_model() == "gpt-6-luna"
     assert get_bot_summary_model() == "gpt-6-luna"
     run_id = recommendations.create_run(own_session, count=1, categories=["stock"])
     assert recommendations.get_run(own_session, run_id).model == "gpt-6-luna"
@@ -143,7 +141,6 @@ def test_explicit_model_still_wins(own_session: Session, env_model: str) -> None
 def test_environment_value_used_everywhere_without_a_setting(
     own_session: Session, env_model: str
 ) -> None:
-    assert get_universe_evaluation_model() == env_model
     assert get_bot_summary_model() == env_model
     run_id = recommendations.create_run(own_session, count=1, categories=["stock"])
     assert recommendations.get_run(own_session, run_id).model == env_model

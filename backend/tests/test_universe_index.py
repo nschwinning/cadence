@@ -2,23 +2,23 @@
 
 from __future__ import annotations
 
-import io
-import zipfile
 from datetime import date, timedelta
 
 import httpx
 import pytest
+from tests.fund_file_fixtures import fund_file
 from tests.universe_fixtures import INDEX_DATE, MIDCAP_SECTORS, FakeIndex
+from tests.watchlist_fixtures import ListedStocks
 
 from cadence.assets.category import UniverseKey
 from cadence.universe.constants import UNIVERSES, Universe
 from cadence.universe.index import (
-    FundWeights,
+    FundHoldings,
     IndexUnavailableError,
     Member,
     WebIndexSource,
     check_lists,
-    parse_fund_weights,
+    parse_holdings,
     parse_members,
 )
 
@@ -66,33 +66,6 @@ def test_changed_members_page_is_refused(page: str) -> None:
         parse_members(page)
 
 
-def _fund_file(*rows: list[str | float]) -> bytes:
-    """An Excel file like the fund's: texts are shared strings, numbers are stored directly."""
-    strings: list[str] = []
-    lines = []
-    for number, row in enumerate(rows, start=1):
-        cells = []
-        for column, value in zip("ABCDEFGH", row, strict=False):
-            if isinstance(value, str):
-                strings.append(value)
-                cells.append(f'<c r="{column}{number}" t="s"><v>{len(strings) - 1}</v></c>')
-            else:
-                cells.append(f'<c r="{column}{number}" t="n"><v>{value}</v></c>')
-        lines.append(f'<row r="{number}">{"".join(cells)}</row>')
-    namespace = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
-    content = io.BytesIO()
-    with zipfile.ZipFile(content, "w") as archive:
-        archive.writestr(
-            "xl/sharedStrings.xml",
-            f"<sst {namespace}>{''.join(f'<si><t>{text}</t></si>' for text in strings)}</sst>",
-        )
-        archive.writestr(
-            "xl/worksheets/sheet1.xml",
-            f"<worksheet {namespace}><sheetData>{''.join(lines)}</sheetData></worksheet>",
-        )
-    return content.getvalue()
-
-
 FUND_HEADER: list[list[str | float]] = [
     ["Fund Name:", "State Street SPDR S&amp;P 500 ETF Trust"],
     ["Ticker Symbol:", "SPY"],
@@ -119,18 +92,26 @@ def test_without_a_company_number_the_name_without_its_share_class_is_the_compan
     ]
 
 
-def test_fund_weights_are_read_without_cash_and_notes() -> None:
-    content = _fund_file(
+def test_only_the_stocks_of_a_fund_are_read_with_company_and_weight() -> None:
+    content = fund_file(
         *FUND_HEADER,
         ["NVIDIA CORP", "NVDA", "67066G104", "2379504", 7.81, "-", 300000.0],
         ["BROWN FORMAN CORP CLASS B", "BF.B", "115637209", "2146838", 0.012, "-", 4000.0],
         ["US DOLLAR", "-", "CASH_USD", "-", 0.05, "-", 100.0],
+        ["U.S. Dollar", "CASH_USD", "CASH_USD", "-", 0.95, "-", 100.0],
+        ["E-MINI RUSS 2000  MAR27", "RTYH7", "ADI390486", "-", -0.000165, "-", 5.0],
+        ["CONTRA HOLOGIC INCORPO", "2602335D", "436CVR021", "-", 0.000003, "-", 9.0],
         [],
         ["Past performance is not a reliable indicator of future performance."],
     )
 
-    assert parse_fund_weights(content, "SPY fund") == FundWeights(
-        as_of=date(2026, 12, 24), weights={"NVDA": 7.81, "BF.B": 0.012}
+    assert parse_holdings(content, "SPY fund") == FundHoldings(
+        as_of=date(2026, 12, 24),
+        stocks=[
+            Member("NVDA", "NVIDIA CORP", None, "67066G"),
+            Member("BF.B", "BROWN FORMAN CORP CLASS B", None, "115637"),
+        ],
+        weights={"NVDA": 7.81, "BF.B": 0.012},
     )
 
 
@@ -138,14 +119,14 @@ def test_fund_weights_are_read_without_cash_and_notes() -> None:
     "content",
     [
         b"<html>Not found</html>",
-        _fund_file(["Name", "Ticker", "Weight"], ["NVIDIA CORP", "NVDA", 7.81]),
-        _fund_file(*FUND_HEADER[:4], ["Name", "Symbol", "Percent"]),
+        fund_file(FUND_HEADER[-1], ["NVIDIA CORP", "NVDA", "67066G104", "-", 7.81]),
+        fund_file(*FUND_HEADER[:4], ["Name", "Symbol", "Percent"]),
     ],
     ids=["not a file", "no date", "other columns"],
 )
 def test_changed_fund_file_is_refused(content: bytes) -> None:
     with pytest.raises(IndexUnavailableError, match="SPY fund list has an unexpected format"):
-        parse_fund_weights(content, "SPY fund")
+        parse_holdings(content, "SPY fund")
 
 
 def test_unreachable_source_is_reported_by_name(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -155,7 +136,7 @@ def test_unreachable_source_is_reported_by_name(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(httpx, "get", refuse)
 
     with pytest.raises(IndexUnavailableError, match="The Wikipedia list could not be loaded"):
-        WebIndexSource().load(SP500)
+        WebIndexSource(ListedStocks()).load(SP500)
 
 
 # --- When the lists are not believed ------------------------------------------------

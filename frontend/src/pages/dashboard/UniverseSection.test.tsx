@@ -42,6 +42,16 @@ describe('UniverseSection', () => {
         top_sector_key: 'industrials',
         top_sector_share: 0.24,
       },
+      {
+        universe: 'sp_smallcap_600',
+        name: 'S&P SmallCap 600',
+        total: 149,
+        eligible: 147,
+        ineligible: 2,
+        sectors_count: 11,
+        top_sector_key: 'financial-services',
+        top_sector_share: 0.19,
+      },
     ];
     render(
       <MemoryRouter>
@@ -58,6 +68,8 @@ describe('UniverseSection', () => {
     const midcap = within(screen.getByRole('region', { name: 'S&P MidCap 400 composition' }));
     expect(midcap.getByText('72')).toBeInTheDocument();
     expect(midcap.getByText('industrials')).toBeInTheDocument();
+    const smallcap = within(screen.getByRole('region', { name: 'S&P SmallCap 600 composition' }));
+    expect(smallcap.getByText('147')).toBeInTheDocument();
     expect(screen.getAllByText('Market performers')).toHaveLength(1);
     expect(screen.queryByRole('region', { name: 'Crypto composition' })).not.toBeInTheDocument();
   });

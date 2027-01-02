@@ -88,7 +88,7 @@ class MidCapJob:
 @pytest.fixture
 def midcap(job: UniverseJob) -> Iterator[MidCapJob]:  # noqa: F811
     index = FakeIndex(sectors=MIDCAP_SECTORS)
-    job.index.midcap = index
+    job.index.others[MIDCAP] = index
     for prefix, _ in MIDCAP_SECTORS.values():
         for number in range(1, 6):
             ticker = f"{prefix}{number}"
@@ -180,7 +180,7 @@ def test_midcap_update_changes_only_the_midcap_universe(midcap: MidCapJob) -> No
 def test_list_of_the_wrong_index_fails_without_a_change(midcap: MidCapJob) -> None:
     midcap.job.set_target(universe=MIDCAP)
     midcap.job.forget("MENE3")
-    midcap.job.index.midcap = None
+    midcap.job.index.others.clear()
 
     response = midcap.job.post()
 
@@ -241,7 +241,6 @@ def test_small_sector_stays_open_when_one_of_its_companies_is_not_eligible(
 def test_admin_message_names_the_midcap_universe(midcap: MidCapJob) -> None:
     midcap.job.set_target(universe=MIDCAP)
     midcap.job.forget("MENE3")
-    midcap.job.index.midcap = midcap.index
     midcap.index.drop("MUTI1")
 
     midcap.job.run()

@@ -26,7 +26,7 @@ from sqlalchemy import Enum as SQLEnum
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from cadence.assets.category import AssetCategory, UniverseKey
+from cadence.assets.category import AssetCategory
 from cadence.assets.sector import Sector
 from cadence.database import Base
 
@@ -229,37 +229,3 @@ class AssetFundamentals(Base):
     )
 
     asset: Mapped[Asset] = relationship(back_populates="fundamentals")
-
-
-class AssetUniverseEvaluation(Base):
-    """The current AI-authored evaluation of one asset universe.
-
-    At most one row exists per universe: generating a new evaluation replaces the previous
-    record (no history). ``narrative`` holds the markdown prose; ``strengths``,
-    ``concerns``, and ``suggestions`` each hold a JSONB array of bullet strings.
-    ``fingerprint`` is a content hash of the universe captured at generation
-    time; a read recomputes it and reports the evaluation outdated when it
-    differs. ``model`` records which AI model produced the content (nullable).
-    """
-
-    __tablename__ = "asset_universe_evaluation"
-    __table_args__ = (UniqueConstraint("universe", name="uq_asset_universe_evaluation_universe"),)
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    universe: Mapped[str] = mapped_column(
-        String,
-        nullable=False,
-        default=UniverseKey.SP500.value,
-        server_default=UniverseKey.SP500.value,
-    )
-    narrative: Mapped[str] = mapped_column(Text, nullable=False)
-    strengths: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
-    concerns: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
-    suggestions: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
-    # SHA-256 over the universe's mutable columns at generation time; recomputed
-    # on read to detect that the universe has changed since (see service).
-    fingerprint: Mapped[str] = mapped_column(String, nullable=False)
-    model: Mapped[str | None] = mapped_column(String, nullable=True)
-    generated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), nullable=False
-    )

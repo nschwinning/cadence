@@ -5,6 +5,7 @@ import type { UniverseKey } from '../types/api';
 const COMPANIES = {
   sp500: 'The largest US companies.',
   sp_midcap_400: 'Medium-sized US companies, smaller than those in the S&P 500.',
+  sp_smallcap_600: 'Small US companies, smaller than those in the S&P MidCap 400.',
 } as const satisfies Record<UniverseKey, string>;
 
 function stockCountText(eligibleStocks: number, minStocks: number): string {
@@ -31,7 +32,7 @@ export function UniverseChoice({
   return (
     <fieldset>
       <legend className="text-sm font-medium text-slate-700">Universe</legend>
-      <div className="mt-1 grid gap-2 sm:auto-cols-fr sm:grid-flow-col">
+      <div className="mt-1 grid grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-2">
         {UNIVERSE_KEYS.map((key) => {
           const universe = findStockUniverse(universes, key);
           const isDisabled = universe !== undefined && universe.eligible_stocks < minStocks;

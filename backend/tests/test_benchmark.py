@@ -44,7 +44,7 @@ def test_sp500_maps_to_gspc() -> None:
     assert benchmark_symbol(Benchmark.SP500) == "^GSPC"
 
 
-def test_catalog_has_the_index_of_every_universe_among_the_nine_benchmarks() -> None:
+def test_catalog_has_the_index_of_every_universe_among_the_ten_benchmarks() -> None:
     assert set(BENCHMARK_DISPLAY_NAMES.values()) == {
         "S&P 500",
         "Dow Jones Industrial Average",
@@ -54,9 +54,11 @@ def test_catalog_has_the_index_of_every_universe_among_the_nine_benchmarks() -> 
         "Russell 2000",
         "S&P 100",
         "S&P MidCap 400",
+        "S&P SmallCap 600",
         "Wilshire 5000",
     }
     assert benchmark_symbol(Benchmark.SP_MIDCAP_400) == "^MID"
+    assert benchmark_symbol(Benchmark.SP_SMALLCAP_600) == "^SP600"
 
 
 # --------------------------------------------------------------------------- #

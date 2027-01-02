@@ -153,7 +153,7 @@ def _seed_rebalance_prompt(session: Session) -> None:
                 "caps: {max_new_assets}/{max_web_searches}"
             ),
             input_template=(
-                "Rebalance {risk_profile} portfolio.\n"
+                "Rebalance portfolio.\n"
                 "Holdings:\n{holdings_json}\n"
                 "Account:\n{account_json}\n"
                 "Candidates:\n{candidates_json}\n"
@@ -169,7 +169,7 @@ def _seed_rebalance_prompt(session: Session) -> None:
                 "caps: {max_new_assets}/{max_web_searches}"
             ),
             input_template=(
-                "Rebalance {risk_profile} crypto sleeve.\n"
+                "Rebalance crypto sleeve.\n"
                 "Holdings:\n{holdings_json}\n"
                 "Account:\n{account_json}\n"
                 "Candidates:\n{candidates_json}\n"

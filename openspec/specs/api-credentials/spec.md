@@ -94,7 +94,6 @@ Admins SHALL manage the platform key set (AI providers, web search and Alpaca) o
 with the same masking and verification as user keys. Only the following shared jobs SHALL use the
 platform key set:
 
-- universe evaluation;
 - asset recommendation runs;
 - broker asset lookups when adding an asset;
 - bot summaries;

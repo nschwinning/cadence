@@ -27,7 +27,6 @@ import {
 } from '../../lib/universes';
 import { RecommendAssetsCard } from './RecommendAssetsCard';
 import { MonthlyUpdateCard } from './MonthlyUpdateCard';
-import { UniverseEvaluationPanel } from './UniverseEvaluationPanel';
 import { UniverseSwitch } from './UniverseSwitch';
 import type {
   Asset,
@@ -141,9 +140,8 @@ function EligibilityBadge({ asset }: { asset: Asset }) {
 /**
  * Flags an asset that can't be traded on Alpaca — a foreign or otherwise
  * unpriceable listing, identified by the absence of a resolved Alpaca symbol
- * (`alpaca_symbol` is null). This is the same signal the AI universe-evaluation
- * panel reports as an "unpriceable listing". Orthogonal to eligibility: an
- * eligible asset can still be untradable, hence the distinct amber styling.
+ * (`alpaca_symbol` is null). Orthogonal to eligibility: an eligible asset can still
+ * be untradable, hence the distinct amber styling.
  */
 function NotTradableBadge({ asset }: { asset: Asset }) {
   if (asset.alpaca_symbol != null) return null;
@@ -591,8 +589,6 @@ function UniverseAssets({ universe }: { readonly universe: AssetUniverse }) {
           formatKey={humanize}
         />
       )}
-
-      <UniverseEvaluationPanel universe={universe} />
 
       {universe !== 'crypto' && <MonthlyUpdateCard universe={universe} />}
 

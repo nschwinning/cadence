@@ -26,7 +26,7 @@ def test_create_valid(client: TestClient) -> None:
     assert body["name"] == "Growth"
     assert body["stocks"] == ["AAPL", "MSFT"]
     assert body["source"] == "manual"
-    assert body["risk_profile"] == "balanced"
+    assert "risk_profile" not in body
     assert body["max_allocation_pct"] == 1.0
 
 

@@ -153,13 +153,9 @@ def run_rebalance_event(
             )
         )
 
-        # Read the scope and risk profile persisted at build. Sessions built before
-        # these fields existed default to ``both`` / ``balanced`` (unchanged
-        # behaviour). ``risk_profile`` was previously written but never re-read here,
-        # so every rebalance silently ran as the agent's default.
+        # Sessions built before the scope was persisted default to ``both``.
         metadata = session_row.session_metadata or {}
         asset_scope = str(metadata.get("asset_types", AssetScope.BOTH.value))
-        risk_profile = str(metadata.get("risk_profile", "balanced"))
         allowed_categories = scope_categories(asset_scope)
         if crypto_only:
             # Weekend crypto-only mode: regardless of the session's own scope, only
@@ -641,7 +637,6 @@ def run_rebalance_event(
                 holdings=holdings,
                 account_summary=account_summary,
                 candidates=candidates,
-                risk_profile=risk_profile,
                 instructions=prompt.instructions,
                 input_template=prompt.input_template,
                 guardrails=rebalance_guardrails,

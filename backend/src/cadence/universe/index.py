@@ -1,6 +1,7 @@
-"""The members of an index, read from two independent lists that check each other.
+"""The members of an index, read from two separately published lists that check each other.
 
-Wikipedia knows the sector and the company of each stock, the index fund's file its weight.
+One list names the members with their sector and company, the index fund's file their weight.
+The members come from Wikipedia or from the files of other funds, which contain no sectors.
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ import logging
 import re
 import zipfile
 from collections.abc import Collection, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from html.parser import HTMLParser
 from typing import Protocol, runtime_checkable
@@ -18,11 +19,18 @@ from xml.etree import ElementTree
 
 import httpx
 
+from cadence.assets.errors import MarketDataUnavailableError, UnknownTickerError
+from cadence.assets.market_data import MarketDataProvider
+from cadence.assets.sector import classify_sector
 from cadence.broker.symbols import symbol_key
 from cadence.universe.constants import (
+    INDEX_SECTOR_OF,
     INDEX_SECTORS,
     MAX_LIST_AGE,
     MAX_LIST_DIFFERENCE,
+    MAX_STOCKS_WITHOUT_PAGE_SECTOR,
+    MAX_STOCKS_WITHOUT_SECTOR,
+    MemberFunds,
     Universe,
 )
 
@@ -30,8 +38,17 @@ logger = logging.getLogger(__name__)
 
 _HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; Cadence)"}
 _TIMEOUT_SECONDS = 30
+_FUND_FILE = (
+    "https://www.ssga.com/library-content/products/fund-data/etfs/us/"
+    "holdings-daily-us-en-{fund}.xlsx"
+)
+_WIKIPEDIA = "Wikipedia"
 _MEMBERS_TABLE_ID = "constituents"
 _SHARE_CLASS = re.compile(r"\s*\((?:Class|Series) \w+\)$")
+#: Letters with an optional share class; futures, cash and leftover rights look different.
+_STOCK_TICKER = re.compile(r"[A-Z]+(?:[.-][A-Z]+)?")
+#: The first characters of a security number (CUSIP) identify the company.
+_COMPANY_NUMBER_LENGTH = 6
 _XLSX = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
 
@@ -41,28 +58,35 @@ class IndexUnavailableError(Exception):
 
 @dataclass(frozen=True)
 class Member:
-    """A stock in Wikipedia's list."""
+    """A stock in the list of members; ``sector`` is ``None`` when no source knows it."""
 
     symbol: str
     name: str
-    sector: str
+    sector: str | None
     company_id: str
 
 
 @dataclass(frozen=True)
-class FundWeights:
-    """The fund's stocks with their weight in percent, and the date of the file."""
+class FundHoldings:
+    """The fund's stocks, their weight in percent by symbol, and the date of the file."""
 
     as_of: date
+    stocks: list[Member]
     weights: dict[str, float]
 
 
 @dataclass(frozen=True)
 class IndexLists:
-    """Both lists as loaded, before any check."""
+    """Both lists as loaded, before any check, with the names messages use for them.
 
+    ``dates`` has the date of every file by the file's name; Wikipedia has none.
+    """
+
+    members_name: str
     members: list[Member]
-    fund: FundWeights
+    weights_name: str
+    weights: dict[str, float]
+    dates: dict[str, date]
 
 
 @runtime_checkable
@@ -87,7 +111,10 @@ class IndexStock:
 
 @dataclass(frozen=True)
 class BaselineIndex:
-    """The checked index: its stocks by symbol key, and the keys found in either list."""
+    """The checked index: its stocks by symbol key, and the keys found in either list.
+
+    A stock without a known sector has only a key, so that it is neither added nor removed.
+    """
 
     name: str
     stocks: dict[str, IndexStock]
@@ -97,14 +124,14 @@ class BaselineIndex:
 def check_lists(lists: IndexLists, universe: Universe, *, today: date) -> BaselineIndex:
     """Combine both lists, or raise :class:`IndexUnavailableError` when they look wrong."""
     members = {symbol_key(member.symbol): member for member in lists.members}
-    weights = {symbol_key(symbol): weight for symbol, weight in lists.fund.weights.items()}
-    fund = _fund_name(universe)
-    _check_size("Wikipedia", members, universe)
-    _check_size(fund, weights, universe)
-    if today - lists.fund.as_of > MAX_LIST_AGE:
-        raise IndexUnavailableError(
-            f"The {fund} list is of {lists.fund.as_of:%Y-%m-%d} and therefore too old."
-        )
+    weights = {symbol_key(symbol): weight for symbol, weight in lists.weights.items()}
+    _check_size(lists.members_name, members, universe)
+    _check_size(lists.weights_name, weights, universe)
+    for name, as_of in lists.dates.items():
+        if today - as_of > MAX_LIST_AGE:
+            raise IndexUnavailableError(
+                f"The {name} list is of {as_of:%Y-%m-%d} and therefore too old."
+            )
     difference = len(members.keys() ^ weights.keys())
     if difference > MAX_LIST_DIFFERENCE:
         raise IndexUnavailableError(
@@ -122,6 +149,7 @@ def check_lists(lists: IndexLists, universe: Universe, *, today: date) -> Baseli
                 weight=weights.get(key),
             )
             for key, member in members.items()
+            if member.sector is not None
         },
         keys=frozenset(members.keys() | weights.keys()),
     )
@@ -135,20 +163,87 @@ def _check_size(name: str, stocks: Collection[str], universe: Universe) -> None:
         )
 
 
-def _fund_name(universe: Universe) -> str:
-    return f"{universe.fund} fund"
-
-
 class WebIndexSource:
-    """Reads both lists from the web."""
+    """Reads both lists from the web; the market data provider knows sectors they lack."""
+
+    def __init__(self, market_data: MarketDataProvider) -> None:
+        self._market_data = market_data
 
     def load(self, universe: Universe) -> IndexLists:
-        fund = _fund_name(universe)
-        page = _download("Wikipedia", universe.members_url).decode("utf-8", "replace")
+        source = universe.members
+        if isinstance(source, MemberFunds):
+            return self._load_from_funds(universe, source)
+        members = _load_members(source.url)
+        weights_name = _fund_name(universe.fund)
+        holdings = _load_holdings(universe.fund)
         return IndexLists(
-            members=parse_members(page),
-            fund=parse_fund_weights(_download(fund, universe.weights_url), fund),
+            members_name=_WIKIPEDIA,
+            members=members,
+            weights_name=weights_name,
+            weights=holdings.weights,
+            dates={weights_name: holdings.as_of},
         )
+
+    def _load_from_funds(self, universe: Universe, source: MemberFunds) -> IndexLists:
+        holdings = {fund: _load_holdings(fund) for fund in (*source.funds, universe.fund)}
+        members = {
+            symbol_key(stock.symbol): stock
+            for fund in source.funds
+            for stock in holdings[fund].stocks
+        }
+        return IndexLists(
+            members_name=_fund_name(" and ".join(source.funds)),
+            members=self._with_sectors(members, source.sectors_url, universe),
+            weights_name=_fund_name(universe.fund),
+            weights=holdings[universe.fund].weights,
+            dates={_fund_name(fund): file.as_of for fund, file in holdings.items()},
+        )
+
+    def _with_sectors(
+        self, members: dict[str, Member], sectors_url: str, universe: Universe
+    ) -> list[Member]:
+        sectors = {
+            symbol_key(member.symbol): member.sector for member in _load_members(sectors_url)
+        }
+        missing = members.keys() - sectors.keys()
+        if len(missing) > MAX_STOCKS_WITHOUT_PAGE_SECTOR:
+            raise IndexUnavailableError(
+                f"The {_WIKIPEDIA} list lacks {len(missing)} stocks of the {universe.index}; "
+                f"at most {MAX_STOCKS_WITHOUT_PAGE_SECTOR} are expected."
+            )
+        sectors |= {key: self._provider_sector(members[key].symbol) for key in missing}
+        unknown = sorted(member.symbol for key, member in members.items() if not sectors[key])
+        if len(unknown) > MAX_STOCKS_WITHOUT_SECTOR:
+            raise IndexUnavailableError(
+                f"The sectors of {len(unknown)} stocks of the {universe.index} are unknown; "
+                f"at most {MAX_STOCKS_WITHOUT_SECTOR} are expected."
+            )
+        if unknown:
+            logger.warning("%s: no sector is known for %s", universe.index, ", ".join(unknown))
+        return [replace(member, sector=sectors[key]) for key, member in members.items()]
+
+    def _provider_sector(self, symbol: str) -> str | None:
+        try:
+            # The market data provider writes share classes with a dash.
+            info = self._market_data.fetch_info(symbol.replace(".", "-"))
+        except (MarketDataUnavailableError, UnknownTickerError) as exc:
+            logger.warning("loading the sector of %s failed: %s", symbol, exc)
+            return None
+        sector = classify_sector(info.sector_key)
+        return INDEX_SECTOR_OF[sector] if sector is not None else None
+
+
+def _fund_name(fund: str) -> str:
+    return f"{fund} fund"
+
+
+def _load_members(url: str) -> list[Member]:
+    return parse_members(_download(_WIKIPEDIA, url).decode("utf-8", "replace"))
+
+
+def _load_holdings(fund: str) -> FundHoldings:
+    name = _fund_name(fund)
+    return parse_holdings(_download(name, _FUND_FILE.format(fund=fund.lower())), name)
 
 
 def _download(name: str, url: str) -> bytes:
@@ -173,7 +268,7 @@ def parse_members(html: str) -> list[Member]:
     parser.feed(html)
     parser.close()
     if not parser.rows:
-        raise _unexpected_format("Wikipedia")
+        raise _unexpected_format(_WIKIPEDIA)
     header, *rows = parser.rows
     try:
         symbol_column, name_column, sector_column = (
@@ -194,9 +289,9 @@ def parse_members(html: str) -> list[Member]:
             for row in rows
         ]
     except (ValueError, IndexError) as exc:
-        raise _unexpected_format("Wikipedia") from exc
+        raise _unexpected_format(_WIKIPEDIA) from exc
     if any(member.sector not in INDEX_SECTORS or not member.symbol for member in members):
-        raise _unexpected_format("Wikipedia")
+        raise _unexpected_format(_WIKIPEDIA)
     return members
 
 
@@ -243,8 +338,8 @@ class _TableParser(HTMLParser):
         self.rows = [[" ".join(cell.split()) for cell in row] for row in self.rows if row]
 
 
-def parse_fund_weights(content: bytes, name: str) -> FundWeights:
-    """Read the stocks and their weights from the Excel file of the fund called ``name``."""
+def parse_holdings(content: bytes, name: str) -> FundHoldings:
+    """Read the stocks from the Excel file of the fund called ``name``."""
     try:
         rows = list(_sheet_rows(content))
         as_of = next(
@@ -254,7 +349,9 @@ def parse_fund_weights(content: bytes, name: str) -> FundWeights:
             if (match := re.search(r"As of (\d{1,2}-[A-Za-z]{3}-\d{4})", cell))
         )
         header_index = next(
-            index for index, row in enumerate(rows) if {"Ticker", "Weight"} <= set(row.values())
+            index
+            for index, row in enumerate(rows)
+            if {"Name", "Ticker", "Identifier", "Weight"} <= set(row.values())
         )
     except (
         KeyError,
@@ -266,14 +363,25 @@ def parse_fund_weights(content: bytes, name: str) -> FundWeights:
     ) as exc:
         raise _unexpected_format(name) from exc
     columns = {title: column for column, title in rows[header_index].items()}
+    stocks: list[Member] = []
     weights: dict[str, float] = {}
     for row in rows[header_index + 1 :]:
         ticker = row.get(columns["Ticker"], "")
         weight = _as_float(row.get(columns["Weight"], ""))
-        # The fund's cash has "-" as ticker; the notes below the stocks have no weight.
-        if ticker.strip("- ") and weight is not None:
-            weights[ticker] = weight
-    return FundWeights(as_of=as_of, weights=weights)
+        # The notes below the stocks have no weight.
+        if weight is None or not _STOCK_TICKER.fullmatch(ticker):
+            continue
+        number = row.get(columns["Identifier"], "")
+        stocks.append(
+            Member(
+                symbol=ticker,
+                name=row.get(columns["Name"], ""),
+                sector=None,
+                company_id=number[:_COMPANY_NUMBER_LENGTH],
+            )
+        )
+        weights[ticker] = weight
+    return FundHoldings(as_of=as_of, stocks=stocks, weights=weights)
 
 
 def _sheet_rows(content: bytes) -> Iterator[dict[str, str]]:

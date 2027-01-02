@@ -11,7 +11,7 @@ from cadence.utils.name_generator import (
 )
 
 
-def test_name_without_risk_profile_is_two_titlecase_words() -> None:
+def test_name_is_two_titlecase_words() -> None:
     random.seed(1)
     name = generate_unique_name()
     parts = name.split(" ")
@@ -19,16 +19,6 @@ def test_name_without_risk_profile_is_two_titlecase_words() -> None:
     assert parts[0].lower() in ADJECTIVES
     assert parts[1].lower() in FAMOUS_NAMES
     assert name == name.title()
-
-
-def test_name_with_risk_profile_prefixes_the_profile() -> None:
-    random.seed(1)
-    name = generate_unique_name(risk_profile="aggressive")
-    parts = name.split(" ")
-    assert len(parts) == 3
-    assert parts[0] == "Aggressive"
-    assert parts[1].lower() in ADJECTIVES
-    assert parts[2].lower() in FAMOUS_NAMES
 
 
 def test_name_is_unique_against_existing_names() -> None:
@@ -61,16 +51,3 @@ def test_falls_back_to_numbered_name_when_space_exhausted() -> None:
     result = generate_unique_name(existing_names=all_combos, max_attempts=50)
     assert result.startswith("Portfolio ")
     assert result.split(" ")[1].isdigit()
-
-
-def test_numbered_fallback_includes_risk_profile() -> None:
-    all_combos = {
-        f"Aggressive {adj.title()} {name.title()}"
-        for adj in ADJECTIVES
-        for name in FAMOUS_NAMES
-    }
-    random.seed(1)
-    result = generate_unique_name(
-        risk_profile="aggressive", existing_names=all_combos, max_attempts=50
-    )
-    assert result.startswith("Aggressive Portfolio ")

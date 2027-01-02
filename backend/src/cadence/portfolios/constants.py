@@ -1,7 +1,7 @@
 """Enums for the portfolios capability.
 
-Values mirror trading-bot's ``PortfolioSource`` and ``RiskProfile`` exactly so a
-straight data migration stays possible.
+Values mirror trading-bot's ``PortfolioSource`` exactly so a straight data migration
+stays possible.
 """
 
 from __future__ import annotations
@@ -23,14 +23,6 @@ class PortfolioSource(StrEnum):
     LEGACY_CYCLE = "legacy_cycle"
     AI_MANAGED = "ai_managed"
     RULES_BASED = "rules_based"
-
-
-class RiskProfile(StrEnum):
-    """Coarse risk appetite associated with a portfolio."""
-
-    CONSERVATIVE = "conservative"
-    BALANCED = "balanced"
-    AGGRESSIVE = "aggressive"
 
 
 #: Sources considered "legacy" and hidden from the default portfolio listing.

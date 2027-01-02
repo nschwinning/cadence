@@ -256,9 +256,8 @@ export function HealthSection({
           <div role="alert" className={ALERT_CLASS} data-testid="retired-recommender">
             <p className="font-medium">The recommender model is retired</p>
             <p className="text-xs">
-              {retiredRecommender.model} is retired by the provider — asset recommendations,
-              the universe evaluation and bot summaries will fail until another model is
-              chosen.{' '}
+              {retiredRecommender.model} is retired by the provider — asset recommendations
+              and bot summaries will fail until another model is chosen.{' '}
               <Link to="/admin#recommender-model" className="font-medium underline">
                 Change it in Admin
               </Link>

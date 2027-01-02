@@ -41,9 +41,9 @@ The system SHALL access the brokerage through a single abstraction exposing acco
 
 ### Requirement: Build an AI portfolio and execute it as paper trades
 
-The system SHALL accept a request to build an AI portfolio over the current asset universe and an amount of capital to allocate, with options for risk profile, an **asset scope** selecting which asset types the portfolio may hold: stocks only, crypto only, or both, whether the portfolio **uses the technical-indicator trend strategy** (an opt-in that defaults to off when not specified), whether the portfolio **uses company fundamentals** (an opt-in that defaults to off when not specified), whether the portfolio **enables an automatic hard stop-loss** (an opt-in that defaults to off when not specified) together with a **stop-loss threshold percentage** (defaulting to a configured default when the stop-loss is enabled without an explicit threshold), whether the portfolio **enables portfolio risk guardrails** (an opt-in that defaults to off when not specified) together with the guardrail parameters — a **maximum percentage per asset**, a **maximum percentage per asset class**, a **minimum number of positions**, and a **maximum invested percentage** (cash buffer) — each defaulting to a configured default when the guardrails are enabled without an explicit value, an optional **benchmark index** (from the fixed benchmark catalog) the session's performance is compared against, and an optional **AI model** (from the fixed model catalog) the session's AI runs execute on. The request MAY carry a **rebalance-cadence** option selecting how often the session is automatically rebalanced — daily, weekly, or monthly — defaulting to daily when not specified; it SHALL NOT accept an option to disable rebalancing entirely: every built session SHALL be enrolled in rebalancing (the scheduling mode), because rebalancing is the mandatory operating mode for AI-managed portfolios. The selected cadence SHALL be persisted (frozen) with the session so every later automated rebalance for the session follows it; a session with no persisted cadence (for example one built before this option existed) SHALL be treated as daily. The asset scope SHALL default to both (the whole supported universe) when not specified, the allocated capital SHALL default to a configured default amount, the benchmark SHALL default to a configured default benchmark (S&P 500) when not specified, and the model SHALL default to the configured default model when not specified. A benchmark selection outside the catalog SHALL be rejected. A model selection outside the model catalog SHALL be rejected. The request SHALL NOT accept a candidate ticker list. The request MAY carry the guardrail parameters described above; it SHALL NOT accept any other per-position allocation cap. The selected asset scope SHALL be persisted with the session so that later automated rebalances honour the same scope. The selected technical-indicator opt-in SHALL be persisted (frozen) with the session so that later automated rebalances apply the same choice; a session with no persisted opt-in (for example one built before this option existed) SHALL be treated as opted out. The selected company-fundamentals opt-in SHALL be persisted (frozen) with the session so that later automated rebalances apply the same choice; a session with no persisted fundamentals opt-in (for example one built before this option existed) SHALL be treated as opted out. The selected stop-loss opt-in and, when enabled, its threshold percentage SHALL be persisted (frozen) with the session so the automatic stop-loss applies for the session's lifetime; a session with no persisted stop-loss setting (for example one built before this option existed) SHALL be treated as having the stop-loss disabled. The selected risk-guardrail opt-in and, when enabled, its parameters (maximum per asset, maximum per asset class, minimum number of positions, maximum invested percentage) SHALL be persisted (frozen) with the session so the same guardrails apply for the session's lifetime; a session with no persisted guardrail setting (for example one built before this option existed) SHALL be treated as having the guardrails disabled. The selected benchmark SHALL be persisted with the session so the session can be compared against that benchmark over its lifetime. The selected model SHALL be persisted (frozen) with the session so every AI run for the session executes on that single model over its lifetime. The request SHALL be processed in the background and SHALL return immediately with an event identifier for polling.
+The system SHALL accept a request to build an AI portfolio over the current asset universe and an amount of capital to allocate, with options for an **asset scope** selecting which asset types the portfolio may hold: stocks only, crypto only, or both, whether the portfolio **uses the technical-indicator trend strategy** (an opt-in that defaults to off when not specified), whether the portfolio **uses company fundamentals** (an opt-in that defaults to off when not specified), whether the portfolio **enables an automatic hard stop-loss** (an opt-in that defaults to off when not specified) together with a **stop-loss threshold percentage** (defaulting to a configured default when the stop-loss is enabled without an explicit threshold), whether the portfolio **enables portfolio risk guardrails** (an opt-in that defaults to off when not specified) together with the guardrail parameters — a **maximum percentage per asset**, a **maximum percentage per asset class**, a **minimum number of positions**, and a **maximum invested percentage** (cash buffer) — each defaulting to a configured default when the guardrails are enabled without an explicit value, an optional **benchmark index** (from the fixed benchmark catalog) the session's performance is compared against, and an optional **AI model** (from the fixed model catalog) the session's AI runs execute on. The request MAY carry a **rebalance-cadence** option selecting how often the session is automatically rebalanced — daily, weekly, or monthly — defaulting to daily when not specified; it SHALL NOT accept an option to disable rebalancing entirely: every built session SHALL be enrolled in rebalancing (the scheduling mode), because rebalancing is the mandatory operating mode for AI-managed portfolios. The selected cadence SHALL be persisted (frozen) with the session so every later automated rebalance for the session follows it; a session with no persisted cadence (for example one built before this option existed) SHALL be treated as daily. The asset scope SHALL default to both (the whole supported universe) when not specified, the allocated capital SHALL default to a configured default amount, the benchmark SHALL default to a configured default benchmark (S&P 500) when not specified, and the model SHALL default to the configured default model when not specified. A benchmark selection outside the catalog SHALL be rejected. A model selection outside the model catalog SHALL be rejected. The request SHALL NOT accept a candidate ticker list. The request MAY carry the guardrail parameters described above; it SHALL NOT accept any other per-position allocation cap. The selected asset scope SHALL be persisted with the session so that later automated rebalances honour the same scope. The selected technical-indicator opt-in SHALL be persisted (frozen) with the session so that later automated rebalances apply the same choice; a session with no persisted opt-in (for example one built before this option existed) SHALL be treated as opted out. The selected company-fundamentals opt-in SHALL be persisted (frozen) with the session so that later automated rebalances apply the same choice; a session with no persisted fundamentals opt-in (for example one built before this option existed) SHALL be treated as opted out. The selected stop-loss opt-in and, when enabled, its threshold percentage SHALL be persisted (frozen) with the session so the automatic stop-loss applies for the session's lifetime; a session with no persisted stop-loss setting (for example one built before this option existed) SHALL be treated as having the stop-loss disabled. The selected risk-guardrail opt-in and, when enabled, its parameters (maximum per asset, maximum per asset class, minimum number of positions, maximum invested percentage) SHALL be persisted (frozen) with the session so the same guardrails apply for the session's lifetime; a session with no persisted guardrail setting (for example one built before this option existed) SHALL be treated as having the guardrails disabled. The selected benchmark SHALL be persisted with the session so the session can be compared against that benchmark over its lifetime. The selected model SHALL be persisted (frozen) with the session so every AI run for the session executes on that single model over its lifetime. The request SHALL be processed in the background and SHALL return immediately with an event identifier for polling.
 
-Execution SHALL create a portfolio **with a generated distinct name** and a paper-trading session shell carrying the frozen options above, and SHALL place **no** opening orders and SHALL NOT trigger any inline rebalance. The newly built session SHALL hold 100% cash (equal to its allocated capital) until its **first scheduled daily rebalance**, which produces the session's opening allocation through the standard rebalance path (see "Opening allocation runs on the first scheduled daily rebalance"). The opening allocation SHALL therefore be governed by the rebalance requirements: assembling the candidate universe restricted to the session's asset scope; **when the session opts into the technical-indicator trend strategy**, restricting candidates to assets whose latest stored technical-indicator snapshot passes the deterministic uptrend trend gate (dropping those that fail or have no snapshot) and annotating the survivors with their trend indicators, so a portfolio is only ever initialised with assets in a confirmed uptrend, while **a session that does not opt in** has no trend gate applied and every in-scope candidate presented without indicator annotations; **when the session opted into company fundamentals**, attaching the fundamentals block; AI research and discovery of assets not currently in the universe (bounded by a configured per-run limit, rejecting a discovered asset whose category falls outside the selected asset scope); **when the guardrails are enabled, deterministically enforcing them on the target-weight vector before sizing** so that no single holding exceeds the maximum-per-asset cap, no asset class exceeds the maximum-per-class cap, and the total invested fraction does not exceed the maximum invested percentage (excess weight redistributed proportionally to holdings still below their caps, any shortfall held as cash) — the deterministic enforcement is the guarantee and the caps given to the AI are advisory only; reserving a cash buffer; redeploying unexecutable target weight across the executable targets; sizing each position against the session's current value (equal to the allocated capital when there are no open positions yet) and a current quote; submitting the buy orders through the brokerage; and recording each executed trade and a run summary. The minimum-number-of-positions guardrail SHALL NOT be enforced by fabricating holdings the AI did not pick: it is applied as an AI instruction plus the diversification floor implied by the maximum-per-asset cap, and when the AI returns fewer holdings than the configured minimum the shortfall SHALL be recorded as a guardrail observation on the run rather than causing the allocation to fail. The AI SHALL produce long-only target holdings whose allocations are fractions in [0, 1] that sum to approximately 1.0 (an allocation of ~0 excludes a holding). The generated portfolio name SHALL be human-friendly and SHALL be distinct from the names of existing portfolios, so that portfolios and their sessions can be told apart; the name MAY reflect the selected risk profile. The AI's research SHALL be cost-bounded per run by a configured maximum number of reasoning turns and a hard cap on the number of web searches.
+Execution SHALL create a portfolio **with a generated distinct name** and a paper-trading session shell carrying the frozen options above, and SHALL place **no** opening orders and SHALL NOT trigger any inline rebalance. The newly built session SHALL hold 100% cash (equal to its allocated capital) until its **first scheduled daily rebalance**, which produces the session's opening allocation through the standard rebalance path (see "Opening allocation runs on the first scheduled daily rebalance"). The opening allocation SHALL therefore be governed by the rebalance requirements: assembling the candidate universe restricted to the session's asset scope; **when the session opts into the technical-indicator trend strategy**, restricting candidates to assets whose latest stored technical-indicator snapshot passes the deterministic uptrend trend gate (dropping those that fail or have no snapshot) and annotating the survivors with their trend indicators, so a portfolio is only ever initialised with assets in a confirmed uptrend, while **a session that does not opt in** has no trend gate applied and every in-scope candidate presented without indicator annotations; **when the session opted into company fundamentals**, attaching the fundamentals block; AI research and discovery of assets not currently in the universe (bounded by a configured per-run limit, rejecting a discovered asset whose category falls outside the selected asset scope); **when the guardrails are enabled, deterministically enforcing them on the target-weight vector before sizing** so that no single holding exceeds the maximum-per-asset cap, no asset class exceeds the maximum-per-class cap, and the total invested fraction does not exceed the maximum invested percentage (excess weight redistributed proportionally to holdings still below their caps, any shortfall held as cash) — the deterministic enforcement is the guarantee and the caps given to the AI are advisory only; reserving a cash buffer; redeploying unexecutable target weight across the executable targets; sizing each position against the session's current value (equal to the allocated capital when there are no open positions yet) and a current quote; submitting the buy orders through the brokerage; and recording each executed trade and a run summary. The minimum-number-of-positions guardrail SHALL NOT be enforced by fabricating holdings the AI did not pick: it is applied as an AI instruction plus the diversification floor implied by the maximum-per-asset cap, and when the AI returns fewer holdings than the configured minimum the shortfall SHALL be recorded as a guardrail observation on the run rather than causing the allocation to fail. The AI SHALL produce long-only target holdings whose allocations are fractions in [0, 1] that sum to approximately 1.0 (an allocation of ~0 excludes a holding). The generated portfolio name SHALL be human-friendly and SHALL be distinct from the names of existing portfolios, so that portfolios and their sessions can be told apart. The AI's research SHALL be cost-bounded per run by a configured maximum number of reasoning turns and a hard cap on the number of web searches.
 
 #### Scenario: Queue a build
 
@@ -1535,7 +1535,7 @@ A prompt record SHALL comprise two parts: the agent **instructions** (the system
 persona and requirements) and the run **input template** (the per-run message the
 agent is given), each stored as a text template that preserves the runtime
 placeholders the flow fills in (the reasoning/discovery caps in the instructions;
-the risk profile, current holdings, account summary, and candidate universe in
+the current holdings, account summary, and candidate universe in
 the input template).
 
 Prompt records SHALL be append-only and identified by a monotonically increasing
@@ -1576,7 +1576,7 @@ the rebalance prompt only; the AI build prompt is unaffected.
 - **WHEN** an AI rebalance runs for a session whose frozen prompt version is N
 - **AND** newer prompt versions exist
 - **THEN** the system SHALL use version N as the rebalance prompt
-- **AND** SHALL fill its placeholders with the run's risk profile, holdings,
+- **AND** SHALL fill its placeholders with the run's holdings,
   account summary, and candidate universe before invoking the agent
 
 #### Scenario: Rebalance uses the active (highest-version) prompt
@@ -2787,7 +2787,7 @@ SHALL NOT itself fetch or score news.
 
 ### Requirement: Attribute portfolio-scoped AI spend to its session
 
-A rebalance or initial-allocation run SHALL tag the LLM spend it generates with the originating paper-trading session and its portfolio, so the proxy's spend record can be attributed to that session. Runs that are not portfolio-scoped (the global recommender and universe-evaluation runs) SHALL NOT be attributed to any session or portfolio.
+A rebalance or initial-allocation run SHALL tag the LLM spend it generates with the originating paper-trading session and its portfolio, so the proxy's spend record can be attributed to that session. Runs that are not portfolio-scoped (the global recommender runs) SHALL NOT be attributed to any session or portfolio.
 
 #### Scenario: Rebalance run tags its spend with the session and portfolio
 
@@ -2796,7 +2796,7 @@ A rebalance or initial-allocation run SHALL tag the LLM spend it generates with 
 
 #### Scenario: Global runs are not attributed to a portfolio
 
-- **WHEN** a recommender or universe-evaluation run executes
+- **WHEN** a recommender run executes
 - **THEN** its spend is NOT tagged with any session id or portfolio id
 
 #### Scenario: Attribution is inert when the gateway is disabled
@@ -3346,24 +3346,31 @@ rebalance SHALL continue with the other targets. Discovery of crypto SHALL stay 
 
 ### Requirement: Universe of an AI portfolio
 
-A user SHALL be able to choose the universe when building an AI portfolio; without a choice it SHALL be the
-S&P 500. It SHALL be frozen for the life of the portfolio. The opening allocation and every rebalance SHALL
-offer the AI only assets of the portfolio's own lists and crypto, within its asset scope, and the prompt
-SHALL name the universe and its index.
+A user SHALL be able to choose the stock universe when building an AI portfolio; without a choice it SHALL
+be the S&P 500. It SHALL be frozen for the life of the portfolio. The opening allocation and every
+rebalance SHALL offer the AI only assets of the portfolio's own lists, within its asset scope: the stock
+universe, the watchlist if included, and the Crypto universe. The prompt SHALL name the stock universe and
+its index when the scope includes stocks.
 
 #### Scenario: MidCap portfolio
 
-- **WHEN** an AI portfolio with the S&P MidCap 400 universe and without the watchlist is rebalanced
-- **THEN** the candidates SHALL be the stocks of that universe and crypto, and no stock that is only in another list
+- **WHEN** an AI portfolio with the S&P MidCap 400 universe, stocks and crypto in its scope and without the watchlist is rebalanced
+- **THEN** the candidates SHALL be the stocks of that universe and the assets of the Crypto universe, and no stock that is only in another list
 
 #### Scenario: Universe not given
 
 - **WHEN** a client builds an AI portfolio without naming a universe
 - **THEN** the portfolio SHALL have the S&P 500 universe
 
+#### Scenario: Scope changed later
+
+- **WHEN** the scope of a stocks-only portfolio is changed to stocks and crypto
+- **THEN** its next rebalance SHALL also offer the assets of the Crypto universe
+
 ### Requirement: New stocks join the portfolio's universe
 
-A new stock an AI portfolio discovers SHALL join the universe of that portfolio. A stock that is already
+A new stock an AI portfolio discovers SHALL join the stock universe of that portfolio, and new crypto SHALL
+join the Crypto universe. A stock that is already
 stored because of another list SHALL join it without a second record. A stock that this universe cannot
 take, because it is on the watchlist and the universe is the S&P 500, SHALL NOT be added or bought.
 
@@ -3371,3 +3378,37 @@ take, because it is on the watchlist and the universe is the S&P 500, SHALL NOT 
 
 - **WHEN** an AI portfolio with the S&P MidCap 400 universe proposes a new tradable stock and that universe has no target
 - **THEN** the stock SHALL join the S&P MidCap 400 universe only
+
+#### Scenario: Discovery of crypto
+
+- **WHEN** an AI portfolio with the S&P MidCap 400 universe and crypto in its scope proposes a new tradable coin
+- **THEN** the coin SHALL join the Crypto universe only
+
+### Requirement: AI portfolios have no risk setting
+
+The system SHALL NOT offer, store or return a risk setting for a portfolio, and no prompt of an AI portfolio
+SHALL name one. This SHALL also apply to portfolios built before the setting was removed. For that purpose the
+words about it SHALL be removed once from every stored prompt version, while every session keeps its frozen
+version number. Existing portfolio names SHALL stay unchanged.
+
+#### Scenario: Build a portfolio
+
+- **WHEN** a user builds an AI portfolio
+- **THEN** no risk setting SHALL be asked for
+- **AND** the generated name SHALL consist of an adjective and a surname, without a prefix
+
+#### Scenario: Older client
+
+- **WHEN** a build request still contains `risk_profile`
+- **THEN** the value SHALL be ignored and the portfolio SHALL be built
+
+#### Scenario: Portfolio that was built as aggressive
+
+- **WHEN** a portfolio that was built as aggressive is rebalanced
+- **THEN** the AI SHALL get the prompt of the session's frozen version without any words about a risk profile
+- **AND** the signals, guardrails and stop-loss of the portfolio SHALL apply as before
+
+#### Scenario: Prompt with an unknown wording
+
+- **WHEN** the setting is removed and a stored prompt version would still name the risk profile afterwards
+- **THEN** the migration SHALL stop with the kind and version of that prompt and SHALL change nothing

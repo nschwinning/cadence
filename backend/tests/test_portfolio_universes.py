@@ -230,7 +230,7 @@ def test_changed_scope_counts_from_the_next_rebalance(
 
 def test_prompt_of_a_crypto_only_run_names_no_stock_universe() -> None:
     def rendered(universe: UniverseKey | None) -> str:
-        return _build_rebalance_input("{candidates_json}", [], {}, [], "balanced", universe=universe)
+        return _build_rebalance_input("{candidates_json}", [], {}, [], universe=universe)
 
     assert "## Stock universe" in rendered(MIDCAP)
     assert "## Stock universe" not in rendered(None)

@@ -1,8 +1,6 @@
-"""Adding, listing, pinning, evaluating and deleting assets per universe and watchlist."""
+"""Adding, listing, pinning and deleting assets per universe and watchlist."""
 
 from __future__ import annotations
-
-from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,20 +8,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from tests.asset_list_fixtures import entry_in, lists_in, mark
 from tests.backtest_fixtures import add_stock
-from tests.fakes import FakeUniverseEvaluationAgent
 from tests.test_assets_api import _eligible_provider, _use_provider
 from tests.test_auth import _bearer, _token, auth_on  # noqa: F401
 from tests.test_strategy_bots_service import _add_asset, _create
 
-from cadence.api.app import app
-from cadence.api.routers.assets import get_universe_evaluation_agent
 from cadence.assets.category import UniverseKey
-from cadence.assets.errors import AssetEvaluationUnavailableError
-from cadence.assets.models import Asset, AssetUniverseEvaluation
+from cadence.assets.models import Asset
 from cadence.platform_settings.service import set_universe_target
 
 ASSETS_URL = "/api/v1/assets"
-EVALUATION_URL = f"{ASSETS_URL}/universe-evaluation"
 MIDCAP = {"universe": "sp_midcap_400"}
 CRYPTO = {"universe": "crypto"}
 
@@ -264,98 +257,3 @@ def test_only_admins_pin_a_stock(
 
     assert client.put(url, json=request, headers=_bearer(_token("trader"))).status_code == 403
     assert client.put(url, json=request, headers=_bearer(_token("admin"))).status_code == 200
-
-
-# --- Evaluation ---------------------------------------------------------------------
-
-
-@pytest.fixture
-def agent() -> Iterator[FakeUniverseEvaluationAgent]:
-    agent = FakeUniverseEvaluationAgent()
-    app.dependency_overrides[get_universe_evaluation_agent] = lambda: agent
-    yield agent
-    app.dependency_overrides.pop(get_universe_evaluation_agent, None)
-
-
-def test_each_universe_has_its_own_evaluation(
-    client: TestClient, db_session: Session, agent: FakeUniverseEvaluationAgent
-) -> None:
-    add_stock(db_session, "LARGE")
-    add_stock(db_session, "MID", "sp_midcap_400")
-    first = client.get(EVALUATION_URL).json()["evaluation"]
-    client.get(EVALUATION_URL, params=MIDCAP)
-
-    add_stock(db_session, "MID2", "sp_midcap_400")
-
-    assert [(call.name, call.index) for call in agent.evaluate_calls] == [
-        ("S&P 500", "S&P 500"),
-        ("S&P MidCap 400", "S&P MidCap 400"),
-    ]
-    assert client.get(EVALUATION_URL).json()["evaluation"] == first
-    assert client.get(EVALUATION_URL, params=MIDCAP).json()["evaluation"]["outdated"] is True
-
-    refreshed = client.post(f"{EVALUATION_URL}/refresh", params=MIDCAP).json()["evaluation"]
-    assert refreshed["outdated"] is False
-    assert client.get(EVALUATION_URL).json()["evaluation"] == first
-    stored = db_session.scalars(select(AssetUniverseEvaluation.universe)).all()
-    assert sorted(stored) == ["sp500", "sp_midcap_400"]
-
-
-def test_stock_leaving_one_universe_makes_only_that_evaluation_outdated(
-    client: TestClient, db_session: Session, agent: FakeUniverseEvaluationAgent
-) -> None:
-    for ticker in ("AAA", "BBB"):
-        add_stock(db_session, ticker, "sp500", "sp_midcap_400")
-    client.get(EVALUATION_URL)
-    client.get(EVALUATION_URL, params=MIDCAP)
-
-    url = f"{ASSETS_URL}/{_asset(db_session, 'AAA').id}"
-    assert client.delete(url, params={"list": "sp_midcap_400"}).status_code == 204
-
-    assert client.get(EVALUATION_URL).json()["evaluation"]["outdated"] is False
-    assert client.get(EVALUATION_URL, params=MIDCAP).json()["evaluation"]["outdated"] is True
-
-
-def test_evaluation_of_a_universe_without_stocks_is_409_without_an_ai_call(
-    client: TestClient, db_session: Session, agent: FakeUniverseEvaluationAgent
-) -> None:
-    add_stock(db_session, "LARGE")
-    _add_asset(db_session, "BTC-USD", category="crypto")
-
-    refused = client.post(f"{EVALUATION_URL}/refresh", params=MIDCAP)
-
-    assert refused.status_code == 409
-    assert "S&P MidCap 400" in refused.json()["detail"]
-    assert client.get(EVALUATION_URL, params=MIDCAP).json()["evaluation"] is None
-    assert agent.evaluate_calls == []
-    assert db_session.scalars(select(AssetUniverseEvaluation)).all() == []
-
-
-def test_crypto_universe_has_its_own_evaluation_without_an_index(
-    client: TestClient, db_session: Session, agent: FakeUniverseEvaluationAgent
-) -> None:
-    add_stock(db_session, "LARGE")
-    stocks = client.get(EVALUATION_URL).json()["evaluation"]
-    refused = client.post(f"{EVALUATION_URL}/refresh", params=CRYPTO)
-    assert (refused.status_code, len(agent.evaluate_calls)) == (409, 1)
-    assert "Crypto" in refused.json()["detail"]
-
-    _add_asset(db_session, "BTC-USD", category="crypto")
-    crypto = client.get(EVALUATION_URL, params=CRYPTO).json()["evaluation"]
-
-    assert crypto["outdated"] is False
-    call = agent.evaluate_calls[-1]
-    assert (call.name, call.index, call.total) == ("Crypto", None, 1)
-    assert client.get(EVALUATION_URL).json()["evaluation"] == stocks
-
-
-def test_failed_evaluation_keeps_the_stored_ones(
-    client: TestClient, db_session: Session, agent: FakeUniverseEvaluationAgent
-) -> None:
-    add_stock(db_session, "BOTH", "sp500", "sp_midcap_400")
-    first = client.get(EVALUATION_URL).json()
-    failing = FakeUniverseEvaluationAgent(error=AssetEvaluationUnavailableError("no answer"))
-    app.dependency_overrides[get_universe_evaluation_agent] = lambda: failing
-
-    assert client.post(f"{EVALUATION_URL}/refresh", params=MIDCAP).status_code == 502
-    assert client.get(EVALUATION_URL).json() == first

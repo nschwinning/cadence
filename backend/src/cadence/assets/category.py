@@ -40,6 +40,7 @@ class UniverseKey(StrEnum):
 
     SP500 = "sp500"
     SP_MIDCAP_400 = "sp_midcap_400"
+    SP_SMALLCAP_600 = "sp_smallcap_600"
 
 
 class AssetUniverse(StrEnum):
@@ -50,6 +51,7 @@ class AssetUniverse(StrEnum):
 
     SP500 = UniverseKey.SP500.value
     SP_MIDCAP_400 = UniverseKey.SP_MIDCAP_400.value
+    SP_SMALLCAP_600 = UniverseKey.SP_SMALLCAP_600.value
     CRYPTO = "crypto"
 
     @property
@@ -67,6 +69,7 @@ class AssetList(StrEnum):
 
     SP500 = AssetUniverse.SP500.value
     SP_MIDCAP_400 = AssetUniverse.SP_MIDCAP_400.value
+    SP_SMALLCAP_600 = AssetUniverse.SP_SMALLCAP_600.value
     CRYPTO = AssetUniverse.CRYPTO.value
     WATCHLIST = "watchlist"
 

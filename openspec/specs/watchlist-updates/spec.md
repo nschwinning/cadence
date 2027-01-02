@@ -10,14 +10,14 @@ keep stocks that were removed from it.
 ### Requirement: Target size of the watchlist
 
 An administrator SHALL be able to set the target size of the watchlist as a whole percentage from 1 to 50
-of the number of assets in the S&P 500 universe, crypto included, and to turn it off. The target number of
+of the number of stocks in the S&P 500 universe, and to turn it off. The target number of
 stocks SHALL be that percentage of the current S&P 500 universe, rounded to the nearest whole number and
 at least 1. While no target is set, the system SHALL NOT update the watchlist by itself. Every signed-in
 user SHALL be able to read the target.
 
 #### Scenario: Target follows the universe
 
-- **WHEN** the target is 10% and the S&P 500 universe has 135 assets
+- **WHEN** the target is 10% and the S&P 500 universe has 135 stocks
 - **THEN** the target size SHALL be 14 stocks
 
 #### Scenario: No target
@@ -37,8 +37,13 @@ user SHALL be able to read the target.
 
 #### Scenario: Second universe
 
-- **WHEN** the target is 10%, the S&P 500 universe has 135 assets and the S&P MidCap 400 universe has 130 stocks
+- **WHEN** the target is 10%, the S&P 500 universe has 135 stocks and the S&P MidCap 400 universe has 130 stocks
 - **THEN** the target size SHALL be 14 stocks
+
+#### Scenario: Crypto does not count
+
+- **WHEN** the target is 20%, the S&P 500 universe has 156 stocks and the Crypto universe has 4 assets
+- **THEN** the target size SHALL be 31 stocks
 
 ### Requirement: Weekly schedule
 

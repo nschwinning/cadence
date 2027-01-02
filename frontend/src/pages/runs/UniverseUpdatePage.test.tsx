@@ -69,6 +69,7 @@ describe('UniverseUpdatePage', () => {
   it.each([
     { universe: 'sp500', title: 'Universe update: S&P 500' },
     { universe: 'sp_midcap_400', title: 'Universe update: S&P MidCap 400' },
+    { universe: 'sp_smallcap_600', title: 'Universe update: S&P SmallCap 600' },
   ])('is titled "$title"', async ({ universe, title }) => {
     mockedGet.mockResolvedValue({ data: { ...UPDATE, universe } });
     renderPage();

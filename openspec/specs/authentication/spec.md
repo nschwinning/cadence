@@ -79,13 +79,11 @@ settings, no user SHALL be created.
 
 ### Requirement: Roles
 
-The system SHALL define three roles: `viewer`, which may read their own data and the shared data
-(the asset universe, watchlist, market data and catalogs); `trader`, which includes `viewer` and
-may also perform every state-changing action on their own data; and `admin`, which includes
-`trader` and may also use the Admin area, manage the shared asset data (adding and removing assets,
-regenerating the universe evaluation, running asset recommendations into the universe or the
-watchlist), and read every user's data. A user without any of these
-roles SHALL have no access.
+The system SHALL define three roles. A `viewer` may read their own data and the shared data (asset universes,
+watchlist, market data and catalogs). A `trader` may also perform every state-changing action on their own
+data. An `admin` may also use the Admin area, manage the shared asset data (adding and removing assets,
+running asset recommendations into a universe or the watchlist), and read every user's data. Each role
+SHALL include the one before it. A user without any of these roles SHALL have no access.
 
 #### Scenario: Trader includes viewer
 
@@ -109,7 +107,7 @@ When authentication is enabled, every API route SHALL require a bearer access to
 audience `cadence-api`, and an unexpired lifetime; otherwise the request SHALL be refused with 401.
 Read requests (GET, HEAD) SHALL require `viewer`; all other methods SHALL require `trader`; every
 route under `/api/v1/admin` and every route that changes the shared asset data (adding or deleting
-an asset, regenerating the universe evaluation, starting an asset recommendation run) SHALL require
+an asset, starting an asset recommendation run) SHALL require
 `admin`; a missing role SHALL be refused with
 403. The
 health route and the cron-triggered routes SHALL be exempt and keep their own protection (the
@@ -186,7 +184,7 @@ permission for this action" message when the API answers 403.
 
 - **WHEN** a `trader` signs in
 - **THEN** the navigation SHALL not show the Admin entry, and the assets page SHALL not offer
-  adding or removing assets or regenerating the universe evaluation
+  adding or removing assets
 
 #### Scenario: Watchlist discover hidden
 

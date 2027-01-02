@@ -5,7 +5,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
 import { AssetPicker } from './AssetPicker';
 import { apiClient } from '../api/client';
-import { CRYPTO, listEntry, MIDCAP, SP500, UNIVERSES_URL } from '../lib/universeFixtures';
+import {
+  CRYPTO,
+  listEntry,
+  MIDCAP,
+  SMALLCAP,
+  SP500,
+  UNIVERSES_URL,
+} from '../lib/universeFixtures';
 import type { Asset, UniverseKey } from '../types/api';
 
 vi.mock('../api/client', () => ({
@@ -40,7 +47,7 @@ function routeAssets(
   all: readonly Asset[] = [asset(1, 'AAPL', 'Apple'), asset(2, 'MSFT', 'Microsoft')],
 ) {
   mockedGet.mockImplementation((url, config) => {
-    if (url === UNIVERSES_URL) return Promise.resolve({ data: [SP500, MIDCAP, CRYPTO] });
+    if (url === UNIVERSES_URL) return Promise.resolve({ data: [SP500, MIDCAP, SMALLCAP, CRYPTO] });
     const params = (config?.params ?? {}) as { search?: string };
     const search = (params.search ?? '').toUpperCase();
     const items = all.filter((a) => a.ticker.includes(search) || search === '');
@@ -102,7 +109,7 @@ describe('AssetPicker', () => {
           params: expect.objectContaining({
             search: 'AAPL',
             category: ['stock'],
-            list: ['sp500', 'sp_midcap_400'],
+            list: ['sp500', 'sp_midcap_400', 'sp_smallcap_600'],
           }),
         }),
       );
@@ -181,7 +188,15 @@ describe('AssetPicker', () => {
 
     const universe = screen.getByRole('combobox', { name: 'Universe' });
     expect(universe).toHaveDisplayValue('S&P 500 (129 eligible stocks)');
-    expect(within(universe).getAllByRole('option')).toHaveLength(2);
+    expect(
+      within(universe)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual([
+      'S&P 500 (129 eligible stocks)',
+      'S&P MidCap 400 (55 eligible stocks)',
+      'S&P SmallCap 600 (147 eligible stocks)',
+    ]);
     expect(within(universe).queryByRole('option', { name: /Crypto/ })).not.toBeInTheDocument();
     await user.selectOptions(universe, 'sp_midcap_400');
     expect(universe).toHaveDisplayValue('S&P MidCap 400 (55 eligible stocks)');

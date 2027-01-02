@@ -7,10 +7,11 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
 from agents.models.openai_provider import OpenAIProvider
@@ -139,9 +140,20 @@ def _load_migration(filename: str) -> ModuleType:
     return module
 
 
-def _load_seed_migration() -> ModuleType:
-    """Load the v1 seed migration module (embeds the original hardcoded prompt)."""
-    return _load_migration("a1d4e7c2b9f8_add_rebalance_prompt_table.py")
+class StoredPrompt(NamedTuple):
+    instructions: str
+    input_template: str
+
+
+def _first_prompt() -> StoredPrompt:
+    """Version 1 of the rebalance prompt as the database holds it after all migrations."""
+    seed = _load_migration("a1d4e7c2b9f8_add_rebalance_prompt_table.py")
+    texts = {"instructions": seed._SEED_INSTRUCTIONS, "input_template": seed._SEED_INPUT_TEMPLATE}
+    migration = _load_migration("b3d5e7f9a1c2_drop_risk_profile.py")
+    for kind, column, old, new in migration._WORDINGS:
+        if kind == "rebalance":
+            texts[column] = texts[column].replace(old, new)
+    return StoredPrompt(**texts)
 
 
 def test_render_fills_placeholders_and_is_brace_safe() -> None:
@@ -155,28 +167,25 @@ def test_render_fills_placeholders_and_is_brace_safe() -> None:
 
 
 def test_build_rebalance_input_renders_template_sections() -> None:
-    template = _load_seed_migration()._SEED_INPUT_TEMPLATE
+    template = _first_prompt().input_template
     prompt = _build_rebalance_input(
         template,
         holdings=[{"ticker": "AAPL"}],
         account_summary={"cash_available": 1000},
         candidates=[{"ticker": "MSFT"}],
-        risk_profile="aggressive",
     )
     assert "Current Holdings" in prompt
     assert "Account Summary" in prompt
     assert "long only" in prompt
     assert "target weights" in prompt
     # The run values are substituted, and no placeholder tokens remain.
-    assert "aggressive" in prompt
     assert '"ticker": "AAPL"' in prompt
     assert '"ticker": "MSFT"' in prompt
-    assert "{" + "risk_profile" + "}" not in prompt
-    assert "{holdings_json}" not in prompt
+    assert re.search(r"\{\w+\}", prompt) is None
 
 
 def test_build_rebalance_input_includes_guardrails_when_enabled() -> None:
-    template = _load_seed_migration()._SEED_INPUT_TEMPLATE
+    template = _first_prompt().input_template
     guardrails = GuardrailInstruction(
         max_per_asset=0.2,
         max_per_class=0.5,
@@ -188,7 +197,6 @@ def test_build_rebalance_input_includes_guardrails_when_enabled() -> None:
         holdings=[{"ticker": "AAPL"}],
         account_summary={"cash_available": 1000},
         candidates=[{"ticker": "MSFT"}],
-        risk_profile="balanced",
         guardrails=guardrails,
     )
     assert "Risk guardrails" in prompt
@@ -212,7 +220,7 @@ def test_rebalance_result_cash_pct_bounds_enforced(bad: float) -> None:
 
 def test_prompt_names_the_universe_and_its_index() -> None:
     prompt = agent_module._build_rebalance_input(
-        "frozen", [], {}, [], "balanced", universe=UniverseKey.SP_MIDCAP_400
+        "frozen", [], {}, [], universe=UniverseKey.SP_MIDCAP_400
     )
 
     assert (
@@ -223,13 +231,12 @@ def test_prompt_names_the_universe_and_its_index() -> None:
 
 
 def test_build_rebalance_input_appends_cash_block_to_frozen_prompt() -> None:
-    template = _load_seed_migration()._SEED_INPUT_TEMPLATE
+    template = _first_prompt().input_template
     prompt = _build_rebalance_input(
         template,
         holdings=[{"ticker": "AAPL"}],
         account_summary={"cash_available": 1000},
         candidates=[{"ticker": "MSFT"}],
-        risk_profile="balanced",
     )
     assert "## Holding cash" in prompt
     assert "cash_pct" in prompt
@@ -237,7 +244,7 @@ def test_build_rebalance_input_appends_cash_block_to_frozen_prompt() -> None:
 
 
 def test_build_rebalance_input_omits_class_line_without_class_cap() -> None:
-    template = _load_seed_migration()._SEED_INPUT_TEMPLATE
+    template = _first_prompt().input_template
     guardrails = GuardrailInstruction(
         max_per_asset=0.2,
         max_per_class=None,
@@ -249,7 +256,6 @@ def test_build_rebalance_input_omits_class_line_without_class_cap() -> None:
         holdings=[{"ticker": "AAPL"}],
         account_summary={"cash_available": 1000},
         candidates=[{"ticker": "MSFT"}],
-        risk_profile="balanced",
         guardrails=guardrails,
     )
     assert "Risk guardrails" in prompt
@@ -258,13 +264,12 @@ def test_build_rebalance_input_omits_class_line_without_class_cap() -> None:
 
 
 def test_build_rebalance_input_omits_guardrails_when_absent() -> None:
-    template = _load_seed_migration()._SEED_INPUT_TEMPLATE
+    template = _first_prompt().input_template
     prompt = _build_rebalance_input(
         template,
         holdings=[{"ticker": "AAPL"}],
         account_summary={"cash_available": 1000},
         candidates=[{"ticker": "MSFT"}],
-        risk_profile="balanced",
     )
     assert "Risk guardrails" not in prompt
 
@@ -331,13 +336,12 @@ def test_summarize_recent_outcomes_tolerates_missing_fields() -> None:
 
 
 def test_build_rebalance_input_includes_recent_outcomes_when_given() -> None:
-    template = _load_seed_migration()._SEED_INPUT_TEMPLATE
+    template = _first_prompt().input_template
     prompt = _build_rebalance_input(
         template,
         holdings=[{"ticker": "AAPL"}],
         account_summary={"cash_available": 1000},
         candidates=[{"ticker": "MSFT"}],
-        risk_profile="balanced",
         recent_outcomes=[
             _outcome("2026-01-05", realized_pnl=50.0, fees_total=12.5, orders_count=3)
         ],
@@ -347,12 +351,11 @@ def test_build_rebalance_input_includes_recent_outcomes_when_given() -> None:
 
 
 def test_build_rebalance_input_omits_recent_outcomes_when_none_or_empty() -> None:
-    template = _load_seed_migration()._SEED_INPUT_TEMPLATE
+    template = _first_prompt().input_template
     base_kwargs: dict[str, Any] = {
         "holdings": [{"ticker": "AAPL"}],
         "account_summary": {"cash_available": 1000},
         "candidates": [{"ticker": "MSFT"}],
-        "risk_profile": "balanced",
     }
     assert "Recent run outcomes" not in _build_rebalance_input(template, **base_kwargs)
     # An empty window (feature off / no snapshots) adds no section.
@@ -361,12 +364,11 @@ def test_build_rebalance_input_omits_recent_outcomes_when_none_or_empty() -> Non
     )
 
 
-def test_seeded_rebalance_prompt_matches_legacy_output() -> None:
-    """The migration-seeded v1 renders byte-for-byte to the old hardcoded prompt."""
-    seed = _load_seed_migration()
+def test_first_stored_rebalance_prompt_renders_exactly() -> None:
+    prompt = _first_prompt()
 
     instructions = agent_module._render(
-        seed._SEED_INSTRUCTIONS,
+        prompt.instructions,
         max_new_assets=str(settings.AI_PORTFOLIO_MAX_NEW_ASSETS),
         max_web_searches=str(settings.AI_PORTFOLIO_MAX_WEB_SEARCHES),
     )
@@ -384,8 +386,7 @@ Requirements:
   change weights materially when there are real, evidence-based reasons
 - Use the web_search tool to check latest news and fundamentals
 - Candidates may include crypto assets (shown via their ``category``); crypto uses
-  yfinance-style tickers like ``BTC-USD`` and trades 24/7. Weight any crypto
-  according to the portfolio's risk profile.
+  yfinance-style tickers like ``BTC-USD`` and trades 24/7.
 
 Discovery and cost controls:
 - You may include assets NOT in the current holdings or universe if compelling.
@@ -398,18 +399,17 @@ Discovery and cost controls:
     account = {"cash_available": 5000}
     candidates = [{"ticker": "MSFT"}]
     rebalance_input = _build_rebalance_input(
-        seed._SEED_INPUT_TEMPLATE,
+        prompt.input_template,
         holdings=holdings,
         account_summary=account,
         candidates=candidates,
-        risk_profile="balanced",
     )
     holdings_json = json.dumps(holdings, indent=2)
     account_json = json.dumps(account, indent=2)
     candidates_json = json.dumps(candidates, indent=2)
     expected_input = f"""
 Review this portfolio and return the desired end-state target weights (target_allocations)
-for a balanced long-only buy-and-hold portfolio.
+for a long-only buy-and-hold portfolio.
 All positions are long only. Weights across all targets must sum to approximately 1.0.
 Omit (or set to ~0) any asset that should be exited.
 
@@ -530,16 +530,15 @@ def test_rebalance_ai_portfolio_returns_final_output(
         holdings=[{"ticker": "AAPL"}],
         account_summary={"cash_available": 5000},
         candidates=[{"ticker": "NVDA"}],
-        risk_profile="balanced",
         instructions="caps {max_new_assets}/{max_web_searches}",
-        input_template="rebalance {risk_profile}: {candidates_json}",
+        input_template="rebalance: {candidates_json}",
     )
 
     assert result is expected
     assert captured["max_turns"] == settings.AI_PORTFOLIO_MAX_TURNS
     # The versioned input template is rendered and handed to the Runner.
     assert captured["prompt"] == (
-        'rebalance balanced: [\n  {\n    "ticker": "NVDA"\n  }\n]'
+        'rebalance: [\n  {\n    "ticker": "NVDA"\n  }\n]'
         f"\n{SP500_BLOCK}\n{agent_module._cash_block()}"
     )
     # With no gateway configured, the run calls OpenAI directly with the run's key
@@ -566,9 +565,8 @@ def test_rebalance_attaches_trace_id_when_gateway_enabled(
             holdings=[{"ticker": "AAPL"}],
             account_summary={"cash_available": 5000},
             candidates=[{"ticker": "NVDA"}],
-            risk_profile="balanced",
             instructions="caps {max_new_assets}/{max_web_searches}",
-            input_template="rebalance {risk_profile}: {candidates_json}",
+            input_template="rebalance: {candidates_json}",
         )
 
     run_config = captured["run_config"]

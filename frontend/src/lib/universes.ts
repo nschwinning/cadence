@@ -8,7 +8,11 @@ import type {
 } from '../types/api';
 import { isRulesBased } from './portfolioManager';
 
-export const UNIVERSE_KEYS = ['sp500', 'sp_midcap_400'] as const satisfies readonly UniverseKey[];
+export const UNIVERSE_KEYS = [
+  'sp500',
+  'sp_midcap_400',
+  'sp_smallcap_600',
+] as const satisfies readonly UniverseKey[];
 
 const ASSET_UNIVERSE_KEYS = [
   ...UNIVERSE_KEYS,
@@ -18,6 +22,7 @@ const ASSET_UNIVERSE_KEYS = [
 export const UNIVERSE_NAMES: Readonly<Record<AssetUniverse, string>> = {
   sp500: 'S&P 500',
   sp_midcap_400: 'S&P MidCap 400',
+  sp_smallcap_600: 'S&P SmallCap 600',
   crypto: 'Crypto',
 };
 

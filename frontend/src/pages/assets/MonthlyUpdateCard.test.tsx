@@ -208,6 +208,7 @@ describe('MonthlyUpdateCard', () => {
     expect(await screen.findByText(/from 131 to 141 stocks\./)).toBeInTheDocument();
     expect(mockedGet).toHaveBeenCalledWith(PREVIEW_URL, {
       params: { target: 130, universe: 'sp500' },
+      timeout: 60_000,
     });
     expect(screen.getByRole('row', { name: 'Materials 3 5 5' })).toBeInTheDocument();
     const removed = within(screen.getByRole('list', { name: 'To remove' }));
@@ -287,6 +288,7 @@ describe('MonthlyUpdateCard', () => {
 
     expect(mockedGet).toHaveBeenCalledWith(PREVIEW_URL, {
       params: { target: 130, universe: 'sp_midcap_400' },
+      timeout: 60_000,
     });
     expect(mockedPut).toHaveBeenCalledWith('/api/v1/universe/target', {
       universe: 'sp_midcap_400',

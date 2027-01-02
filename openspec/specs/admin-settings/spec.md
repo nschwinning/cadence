@@ -7,12 +7,16 @@ Let an administrator change platform-wide settings from inside the application, 
 
 ### Requirement: Recommender model platform setting
 
-The system SHALL keep the **recommender model** as an administrator-editable platform setting persisted in the database. The **effective recommender model** SHALL be the stored setting when one exists, otherwise the model configured in the environment. It SHALL be the model used by every platform AI feature that has no model chosen by the caller: a recommendation run that names none, the asset-universe evaluation, the stopped-bot session summary, and the default model of the shared agent factory. A model passed explicitly by a caller (for example a recommendation run's chosen model) SHALL take precedence over the effective recommender model. The effective model SHALL be resolved at the time of each use, so a change takes effect for the next call without a restart.
+The **recommender model** SHALL be a platform setting that administrators can edit. The **effective
+recommender model** SHALL be the stored setting, otherwise the model configured in the environment. Every
+platform AI feature for which the caller names no model SHALL use it: recommendation runs, summaries of
+stopped bots, and the default of the shared agent factory. A model that a caller names SHALL take
+precedence. The effective model SHALL be resolved at each use, so that a change needs no restart.
 
 #### Scenario: Stored setting wins over the environment
 
 - **WHEN** the environment configures model A and an administrator has stored model B
-- **THEN** the effective recommender model SHALL be B, and a universe evaluation, a recommendation run without a model, and a stopped-bot summary SHALL all execute on B
+- **THEN** the effective recommender model SHALL be B, and a recommendation run without a model and a stopped-bot summary SHALL both execute on B
 
 #### Scenario: Environment is the fallback
 
@@ -26,8 +30,8 @@ The system SHALL keep the **recommender model** as an administrator-editable pla
 
 #### Scenario: Change applies without a restart
 
-- **WHEN** an administrator changes the setting from B to D and a universe evaluation starts afterwards
-- **THEN** that evaluation SHALL execute on D
+- **WHEN** an administrator changes the setting from B to D and a recommendation run without a model starts afterwards
+- **THEN** that run SHALL execute on D
 
 ### Requirement: Read the platform settings
 
@@ -45,7 +49,7 @@ The system SHALL expose `GET /admin/settings` returning the effective recommende
 
 ### Requirement: Change the recommender model
 
-The system SHALL let an administrator change the recommender model with `PUT /admin/settings/recommender-model` carrying a `model`. The model SHALL be a catalog member that is not retired; an unknown or retired model SHALL be rejected with 422 and the stored setting SHALL be unchanged. A successful change SHALL persist the setting with the time and the acting user and return the updated settings. The change SHALL NOT alter the model recorded on past recommendation runs, evaluations or summaries.
+The system SHALL let an administrator change the recommender model with `PUT /admin/settings/recommender-model` carrying a `model`. The model SHALL be a catalog member that is not retired; an unknown or retired model SHALL be rejected with 422 and the stored setting SHALL be unchanged. A successful change SHALL persist the setting with the time and the acting user and return the updated settings. The change SHALL NOT alter the model recorded on past recommendation runs or summaries.
 
 #### Scenario: Administrator changes the model
 

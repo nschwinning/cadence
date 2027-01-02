@@ -1,13 +1,13 @@
 # portfolios Specification
 
 ## Purpose
-Persists AI-managed portfolios — named baskets of tickers with a risk profile and allocation cap — so that paper-trading sessions have a stable, retrievable definition of what an AI portfolio contains and where it came from.
+Persists AI-managed portfolios — named baskets of tickers with an allocation cap — so that paper-trading sessions have a stable, retrievable definition of what an AI portfolio contains and where it came from.
 
 ## Requirements
 
 ### Requirement: Create a portfolio
 
-The system SHALL create a portfolio with a name, a non-empty set of tickers, an allocation cap (a fraction in the range 0 < cap ≤ 1), a source classification, and an optional risk profile and description. Tickers SHALL be normalized (trimmed, uppercased). The system SHALL reject a portfolio with no tickers or an out-of-range allocation cap.
+The system SHALL create a portfolio with a name, a non-empty set of tickers, an allocation cap (a fraction in the range 0 < cap ≤ 1), a source classification, and an optional description. Tickers SHALL be normalized (trimmed, uppercased). The system SHALL reject a portfolio with no tickers or an out-of-range allocation cap.
 
 #### Scenario: Create a valid portfolio
 
@@ -21,7 +21,7 @@ The system SHALL create a portfolio with a name, a non-empty set of tickers, an 
 
 ### Requirement: Retrieve portfolios
 
-The system SHALL allow listing all portfolios and fetching a single portfolio by its identifier, including its tickers, risk profile, allocation cap, and source.
+The system SHALL allow listing all portfolios and fetching a single portfolio by its identifier, including its tickers, allocation cap, and source.
 
 #### Scenario: List portfolios
 
@@ -46,7 +46,7 @@ The system SHALL allow the set of tickers in a portfolio to be updated (for exam
 
 The system SHALL let a client archive a portfolio and later unarchive it. Archiving
 SHALL be a reversible, non-destructive state: an archived portfolio retains its
-definition (name, tickers, risk profile, allocation cap, source) and its associated
+definition (name, tickers, allocation cap, source) and its associated
 paper-trading sessions, and can be restored. A portfolio SHALL be considered archived
 when, and only when, it carries an archive timestamp.
 

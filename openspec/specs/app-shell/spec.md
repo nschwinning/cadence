@@ -131,7 +131,7 @@ SHALL NOT prevent the rest of the detail view from rendering.
 
 ### Requirement: Portfolio and paper-trading views
 
-The system SHALL provide a single unified **Portfolios** area — one list view and one per-session detail view — replacing the previously separate portfolio and paper-trading views. The unified list SHALL be session-driven: each row is a paper-trading session, and the list SHALL present, alongside each session's status, allocated capital, trade count, current portfolio value, realised profit/loss, unrealised profit/loss, and **portfolio age** (how long the session has been running, derived from the session's creation time and rendered as a compact human-readable duration, with the exact creation date available on hover), the portfolio-definition attributes of the session's portfolio — its risk profile and its number of holdings. The list's per-row current portfolio value, realised profit/loss, and unrealised profit/loss SHALL be marked to market from live quotes on an all-time basis, using the same definition of the three figures as the session detail view's performance KPIs (current value is the net asset value net of fees, realised profit/loss is the cumulative closed-lot realised profit/loss, and unrealised profit/loss is the current mark-to-market gain or loss on open positions). The list SHALL show the AI portfolio build form and the multi-session performance-comparison chart above the table. Opening a row SHALL navigate to the session's detail view at `/portfolios/:id`, where the identifier is the session's id. The session list and the session detail header SHALL identify each session by its portfolio name as the primary label, and SHALL present the strategy as secondary context rather than the primary identifier. When a session has no resolvable portfolio name, the UI SHALL fall back to the strategy label. The session detail view SHALL display its trades, runs, positions, and AI-portfolio events. The session detail view SHALL additionally display the session's **portfolio definition**, resolved via the session's portfolio reference: an overview of the portfolio's source, risk profile, maximum allocation, number of holdings, creation time, and source run, together with a holdings list whose tickers each link to the asset's detail view; when the session has no resolvable portfolio, the detail view SHALL still render the session content and SHALL omit the portfolio-definition section rather than erroring. The session detail view SHALL display the session's **AI model** — the model its AI runs execute on, shown by its catalog display name. The session detail view SHALL display the session's **automatic stop-loss configuration** — whether it is enabled and, when enabled, its threshold percentage. The session detail view SHALL display the session's **risk-guardrail configuration** — whether the guardrails are enabled and, when enabled, the maximum percentage per asset, the maximum percentage per asset class, the minimum number of positions, and the maximum invested percentage. The session detail view SHALL display the session's **learning-feedback configuration** — whether learning feedback (informing the rebalance agent of the session's recent prior-run outcomes) is enabled and, when enabled, its learning window (number of recent days). The session detail view SHALL display the session's **company-fundamentals configuration** — whether company fundamentals (supplying the rebalance agent with per-ticker company financials) are enabled. The session detail view SHALL display the session's **price-ML configuration** — whether the price-ML signal (supplying the rebalance agent with a per-ticker learned price-direction estimate) is enabled. The session detail view SHALL display the session's **news-sentiment configuration** — whether news sentiment (supplying the rebalance agent with per-ticker recent-news tone) is enabled. The session detail view SHALL display the session's **watchlist-inclusion configuration** — whether the candidate universe the AI picks from includes the user's watchlist-membership assets. The session detail view SHALL display the session's **technical-indicator configuration** — whether the technical-indicator trend strategy (restricting entries to assets in a confirmed uptrend and attaching trend context to holdings on the build and every rebalance) is enabled. Among the session's trades and runs, those produced by the automatic stop-loss SHALL be identifiable as stop-loss activity (rather than AI-driven build or rebalance activity). On the session detail view, a run that was produced by an AI build or rebalance SHALL link to that run's detail view; a run not backed by an AI-portfolio event SHALL remain non-interactive. The legacy `/paper-trading` and `/paper-trading/:id` paths SHALL redirect to `/portfolios` and `/portfolios/:id` respectively, preserving the identifier, so existing links continue to work.
+The system SHALL provide a single unified **Portfolios** area — one list view and one per-session detail view — replacing the previously separate portfolio and paper-trading views. The unified list SHALL be session-driven: each row is a paper-trading session, and the list SHALL present, alongside each session's status, allocated capital, trade count, current portfolio value, realised profit/loss, unrealised profit/loss, and **portfolio age** (how long the session has been running, derived from the session's creation time and rendered as a compact human-readable duration, with the exact creation date available on hover), the number of holdings of the session's portfolio. The list's per-row current portfolio value, realised profit/loss, and unrealised profit/loss SHALL be marked to market from live quotes on an all-time basis, using the same definition of the three figures as the session detail view's performance KPIs (current value is the net asset value net of fees, realised profit/loss is the cumulative closed-lot realised profit/loss, and unrealised profit/loss is the current mark-to-market gain or loss on open positions). The list SHALL show the AI portfolio build form and the multi-session performance-comparison chart above the table. Opening a row SHALL navigate to the session's detail view at `/portfolios/:id`, where the identifier is the session's id. The session list and the session detail header SHALL identify each session by its portfolio name as the primary label, and SHALL present the strategy as secondary context rather than the primary identifier. When a session has no resolvable portfolio name, the UI SHALL fall back to the strategy label. The session detail view SHALL display its trades, runs, positions, and AI-portfolio events. The session detail view SHALL additionally display the session's **portfolio definition**, resolved via the session's portfolio reference: an overview of the portfolio's source, maximum allocation, number of holdings, creation time, and source run, together with a holdings list whose tickers each link to the asset's detail view; when the session has no resolvable portfolio, the detail view SHALL still render the session content and SHALL omit the portfolio-definition section rather than erroring. The session detail view SHALL display the session's **AI model** — the model its AI runs execute on, shown by its catalog display name. The session detail view SHALL display the session's **automatic stop-loss configuration** — whether it is enabled and, when enabled, its threshold percentage. The session detail view SHALL display the session's **risk-guardrail configuration** — whether the guardrails are enabled and, when enabled, the maximum percentage per asset, the maximum percentage per asset class, the minimum number of positions, and the maximum invested percentage. The session detail view SHALL display the session's **learning-feedback configuration** — whether learning feedback (informing the rebalance agent of the session's recent prior-run outcomes) is enabled and, when enabled, its learning window (number of recent days). The session detail view SHALL display the session's **company-fundamentals configuration** — whether company fundamentals (supplying the rebalance agent with per-ticker company financials) are enabled. The session detail view SHALL display the session's **price-ML configuration** — whether the price-ML signal (supplying the rebalance agent with a per-ticker learned price-direction estimate) is enabled. The session detail view SHALL display the session's **news-sentiment configuration** — whether news sentiment (supplying the rebalance agent with per-ticker recent-news tone) is enabled. The session detail view SHALL display the session's **watchlist-inclusion configuration** — whether the candidate universe the AI picks from includes the user's watchlist-membership assets. The session detail view SHALL display the session's **technical-indicator configuration** — whether the technical-indicator trend strategy (restricting entries to assets in a confirmed uptrend and attaching trend context to holdings on the build and every rebalance) is enabled. Among the session's trades and runs, those produced by the automatic stop-loss SHALL be identifiable as stop-loss activity (rather than AI-driven build or rebalance activity). On the session detail view, a run that was produced by an AI build or rebalance SHALL link to that run's detail view; a run not backed by an AI-portfolio event SHALL remain non-interactive. The legacy `/paper-trading` and `/paper-trading/:id` paths SHALL redirect to `/portfolios` and `/portfolios/:id` respectively, preserving the identifier, so existing links continue to work.
 
 On the session detail view, each of the four tables — AI-portfolio events, trades, closed positions, and runs — SHALL show one fixed-size page of rows at a time rather than a single unbounded list, with the first page showing the most recent rows. The default page size SHALL be 5 rows for the AI-portfolio events and runs tables and 10 rows for the trades and closed-positions tables. Each table SHALL provide page-through navigation (moving to the previous and next page, without infinite scroll) and SHALL indicate the user's position within the whole (for example, the current page relative to the total number of pages or rows). When a table has no more than one page of rows, its navigation SHALL convey that there are no further pages. Paging one table SHALL NOT change the page shown by the other tables.
 
@@ -148,7 +148,7 @@ On the session detail view, each of the four tables — AI-portfolio events, tra
 #### Scenario: List shows portfolio definition alongside performance
 
 - **WHEN** a user views the unified Portfolios list
-- **THEN** each row SHALL show the session's status, allocated capital, trade count, current portfolio value, realised profit/loss, and unrealised profit/loss together with the portfolio's risk profile and its number of holdings
+- **THEN** each row SHALL show the session's status, allocated capital, trade count, current portfolio value, realised profit/loss, and unrealised profit/loss together with the portfolio's number of holdings
 
 #### Scenario: List shows portfolio age
 
@@ -168,7 +168,7 @@ On the session detail view, each of the four tables — AI-portfolio events, tra
 #### Scenario: Detail folds in the portfolio definition
 
 - **WHEN** a user opens a session's detail view and the session has a resolvable portfolio
-- **THEN** the UI SHALL display the portfolio's overview (source, risk profile, maximum allocation, number of holdings, creation time, and source run) and a holdings list whose tickers each link to the asset's detail view
+- **THEN** the UI SHALL display the portfolio's overview (source, maximum allocation, number of holdings, creation time, and source run) and a holdings list whose tickers each link to the asset's detail view
 
 #### Scenario: Detail for a session with no resolvable portfolio
 
@@ -833,46 +833,6 @@ The paper-trading session-detail page SHALL display KPI tiles for the session's 
 - **WHEN** a user views the detail page for a session whose KPI read reports one or more of these metrics as absent
 - **THEN** each affected tile SHALL display a neutral placeholder instead of a numeric value
 
-### Requirement: Asset-composition donut charts
-
-The Assets page SHALL present the asset universe's composition by category and by sector each as a donut (ring) chart. Each chart SHALL render one slice per breakdown entry, with the slice's angular size proportional to that entry's share of the breakdown's total count, and SHALL display the breakdown's total count at its center. The two charts SHALL be rendered as equal-sized tiles.
-
-Slice identity SHALL be revealed on hover or keyboard focus rather than through a persistent legend: hovering or focusing a slice SHALL reveal that entry's human-readable label, its exact count, and its percentage of the breakdown's total. The percentage SHALL be computed on the client from the counts; the charts SHALL NOT require any new data from the metrics endpoint.
-
-When a breakdown has no entries, the page SHALL show an empty-state message in place of the chart rather than an empty or broken chart.
-
-The Dashboard SHALL NOT render these asset-composition donut charts.
-
-#### Scenario: Composition shown as equal-sized donut charts on the Assets page
-
-- **WHEN** a user opens the Assets page and the asset universe has categorized and sectored assets
-- **THEN** the UI SHALL render the by-category and by-sector breakdowns each as a donut chart whose slices are sized by each entry's share of the total, with the total count shown at the center, and the two charts SHALL be equal-sized tiles
-
-#### Scenario: Slice hover reveals exact value and percentage
-
-- **WHEN** a user hovers or focuses a slice of a breakdown donut chart
-- **THEN** the UI SHALL show that entry's human-readable label, its exact count, and its percentage of the breakdown's total
-
-#### Scenario: No persistent legend
-
-- **WHEN** a breakdown donut chart is displayed
-- **THEN** the chart SHALL NOT render a persistent list mapping each slice's color to its label; slice identity is available only on hover or keyboard focus
-
-#### Scenario: Percentages sum across the breakdown
-
-- **WHEN** a breakdown donut chart is displayed
-- **THEN** each slice's percentage SHALL be that entry's count divided by the sum of all entries' counts in the breakdown, derived on the client without additional data from the metrics endpoint
-
-#### Scenario: Empty breakdown
-
-- **WHEN** a breakdown has no entries
-- **THEN** the UI SHALL show an empty-state message instead of a donut chart
-
-#### Scenario: Dashboard no longer shows the donut charts
-
-- **WHEN** a user opens the Dashboard
-- **THEN** the asset-composition donut charts SHALL NOT appear there
-
 ### Requirement: Dashboard global range selector
 
 The Dashboard SHALL present a single range selector offering the choices `1D`, `1W`, `1M`, `YTD`, `1Y`, and `Max`, with one range active at a time. Changing the selected range SHALL drive every range-dependent section of the Dashboard (performance tiles, equity curve, portfolio leaderboard, automation failed-run count, recent activity, and universe performers) so that the whole view answers for the same horizon. The universe balance summary is range-independent and SHALL NOT change with the selector. The point-in-time current portfolio value is range-independent and SHALL NOT change with the selector. The range selector SHALL be presented in association with the range-scoped performance region (rather than only beside the page title) so that its scope — the range-dependent figures, not the point-in-time current value or the current-composition universe balance — is evident to the user.
@@ -1055,12 +1015,12 @@ The Dashboard SHALL present a recent-activity feed listing AI runs (build, rebal
 
 ### Requirement: Dashboard universe section
 
-The Dashboard SHALL present a universe section with a range-independent balance summary per universe and range-dependent performers. Each SHALL name its universe and show the eligible versus ineligible split, the number of sectors represented, the largest sector's share, and the largest category's share, and SHALL be marked as reflecting the current composition rather than the selected range. The performers SHALL show the best and worst tracked assets by market return over the selected range, and SHALL carry an indication of the active range so that the user can see the balance does not change with the range.
+The Dashboard SHALL present a universe section with a range-independent balance summary per universe and range-dependent performers. Each SHALL name its universe and show the eligible versus ineligible split and, for a stock universe, the number of sectors represented and the largest sector's share, and SHALL be marked as reflecting the current composition rather than the selected range. The performers SHALL show the best and worst tracked assets by market return over the selected range, and SHALL carry an indication of the active range so that the user can see the balance does not change with the range.
 
 #### Scenario: Balance summary and performers shown
 
 - **WHEN** the Dashboard renders the universe section
-- **THEN** it SHALL show the current eligibility split, sectors represented, and largest sector and category shares, alongside the best and worst tracked assets by market return over the selected range
+- **THEN** it SHALL show the current eligibility split and, for a stock universe, the sectors represented and the largest sector's share, alongside the best and worst tracked assets by market return over the selected range
 
 #### Scenario: Performers follow the range
 
@@ -1074,8 +1034,13 @@ The Dashboard SHALL present a universe section with a range-independent balance 
 
 #### Scenario: Two universes have stocks
 
-- **WHEN** both universes have stocks
+- **WHEN** both stock universes have stocks
 - **THEN** the section SHALL show one named balance summary for each
+
+#### Scenario: Crypto
+
+- **WHEN** the Crypto universe has assets
+- **THEN** the section SHALL show a summary named "Crypto" with their number and eligibility split and without sector figures
 
 ### Requirement: Strategy bots navigation entry and views
 
@@ -1346,69 +1311,6 @@ The paper-trading session detail view SHALL present, alongside the session's cap
 - **WHEN** a capital-increase request fails
 - **THEN** the UI SHALL surface an error and leave the session's displayed capital unchanged
 
-### Requirement: Asset universe AI evaluation panel
-
-The Assets page SHALL render an AI universe evaluation panel directly below the
-asset-composition donut charts. The panel SHALL show the evaluation's markdown
-narrative and its bulleted key findings together with the time it was generated,
-SHALL display a clear outdated warning when the universe has changed since the
-evaluation was generated, and SHALL provide a refresh control that regenerates the
-evaluation. When no evaluation exists yet, the panel SHALL trigger generation on
-first load and show a generating state until it completes.
-
-The panel SHALL be collapsible. Its header (title, subtitle, and refresh control)
-SHALL remain visible when collapsed, and a disclosure toggle SHALL show or hide the
-panel body (the narrative, key findings, generation time, and the
-outdated/generating/error/empty states). The panel SHALL default to expanded, and
-the disclosure toggle SHALL expose its expanded or collapsed state to assistive
-technology.
-
-#### Scenario: Panel renders the evaluation under the donuts
-
-- **WHEN** the Assets page loads and a current evaluation exists
-- **THEN** a panel below the composition donuts shows the narrative, the key
-  findings, and the time the evaluation was generated
-
-#### Scenario: Outdated warning
-
-- **WHEN** the current evaluation is reported as outdated
-- **THEN** the panel displays a warning that the asset universe has changed since
-  the evaluation was generated
-
-#### Scenario: No warning when current
-
-- **WHEN** the current evaluation is not outdated
-- **THEN** the panel shows no outdated warning
-
-#### Scenario: Manual refresh
-
-- **WHEN** the operator activates the refresh control
-- **THEN** the panel regenerates the evaluation, shows a loading state while it runs
-  with the control disabled, and replaces the displayed evaluation when it completes
-
-#### Scenario: First-load generation when empty
-
-- **WHEN** the Assets page loads and no evaluation has ever been generated
-- **THEN** the panel triggers generation and shows a generating state until the
-  evaluation is available
-
-#### Scenario: Body expanded by default
-
-- **WHEN** the Assets page loads and the evaluation panel renders
-- **THEN** the panel body is visible and the disclosure toggle reports an expanded
-  state
-
-#### Scenario: Collapse hides the body
-
-- **WHEN** the operator activates the disclosure toggle while the panel is expanded
-- **THEN** the panel body is hidden, the header and refresh control remain visible,
-  and the toggle reports a collapsed state
-
-#### Scenario: Expand shows the body again
-
-- **WHEN** the operator activates the disclosure toggle while the panel is collapsed
-- **THEN** the panel body is shown again and the toggle reports an expanded state
-
 ### Requirement: Live auto-refresh of portfolio value and P&L
 
 The Dashboard overview, the Portfolios list, and a paper-trading session's detail performance KPIs SHALL auto-refresh their marked-to-market figures — current portfolio value, realised profit/loss, and unrealised profit/loss — on a recurring interval of approximately 30 seconds while the view is visible, so the figures track live quotes without a manual page reload. The recurring refresh SHALL pause while the view is not the active/foreground tab and SHALL resume when it becomes active again. The refresh SHALL update values in place without resetting the user's current range selection, portfolio selection, table paging, or scroll position, and SHALL NOT change the meaning of any figure — only its freshness. This auto-refresh is independent of, and additive to, the session detail's existing order-state reconciliation polling (which keys off non-terminal order statuses).
@@ -1439,7 +1341,7 @@ The Dashboard SHALL make visually clear, for every figure it presents, whether t
 
 - **Range-scoped** figures — the aggregate and per-session realised profit/loss, unrealised profit/loss, return, and fees; the combined equity curve; the automation failed-run count; the recent-activity feed; and the universe best/worst performers — SHALL be presented grouped with the range-scoped performance region and SHALL carry an indication of the active range they cover.
 - The **point-in-time current portfolio value** (net asset value) SHALL be presented separately from the range-scoped performance figures and marked as a current, live figure (as of now), consistent with the live-data indicator used elsewhere in the application.
-- The **current-composition** universe balance summary (asset counts, eligible-versus-ineligible split, sectors represented, largest sector share, and largest category share) SHALL be marked as reflecting the current composition rather than the selected range.
+- The **current-composition** universe balance summary (asset counts, eligible-versus-ineligible split, sectors represented, and largest sector share) SHALL be marked as reflecting the current composition rather than the selected range.
 
 The range selector SHALL be presented in association with the range-scoped performance region so that its governance over the range-scoped figures is evident, rather than implying it governs the point-in-time current value or the current-composition universe balance. Because the universe section mixes scopes — its balance summary is range-independent while its best/worst performers are range-scoped — the performers SHALL carry their own range indication even when shown alongside the range-independent balance summary.
 
@@ -1810,7 +1712,11 @@ Every view that loads data from the API SHALL end its loading state within a bou
 
 ### Requirement: Admin recommender model card
 
-The Admin page SHALL include a "Recommender model" card, visible only to administrators, that shows the effective recommender model by display name together with its source (admin setting or environment default), and lets the administrator choose a different model from a select of the non-retired catalog models and save it. While saving, the control SHALL show progress; on failure it SHALL show an error and keep the previous value. When the effective recommender model is retired the card SHALL show a prominent warning explaining that recommendation runs without a chosen model, the universe evaluation and bot summaries will fail until a different model is saved.
+The Admin page SHALL include a "Recommender model" card that shows the effective recommender model by display
+name with its source (admin setting or environment default). The administrator SHALL be able to choose and
+save another model from the catalog models that are not retired. While saving, the card SHALL show progress;
+on failure it SHALL show an error and keep the previous value. When the effective model is retired, the card
+SHALL warn that recommendation runs without a chosen model and bot summaries fail until another one is saved.
 
 #### Scenario: Card shows the effective model and source
 
@@ -2441,8 +2347,8 @@ the backtest.
 
 Portfolio lists and the detail view SHALL state whether AI, rules with indicators or rules without
 indicators manage a portfolio. For
-a rules-based portfolio the detail view SHALL hide everything that only concerns AI: signals, risk
-profile, learning feedback and prompt version. It SHALL show whether the portfolio includes watchlist assets. Its run page SHALL show the ranking and the reason for each
+a rules-based portfolio the detail view SHALL hide everything that only concerns AI: signals,
+learning feedback and prompt version. It SHALL show whether the portfolio includes watchlist assets. Its run page SHALL show the ranking and the reason for each
 decision in place of the AI's reasoning.
 
 #### Scenario: Telling portfolios apart
@@ -2497,7 +2403,7 @@ right away. A stock being removed SHALL be marked in the table.
 
 #### Scenario: Administrator enters a target
 
-- **WHEN** an administrator enters 10% with 135 assets in the S&P 500 universe
+- **WHEN** an administrator enters 10% with 135 stocks in the S&P 500 universe
 - **THEN** the page SHALL show that this means 14 stocks, 10% of the S&P 500 universe, and that portfolios
   sell removed stocks right away
 
@@ -2670,24 +2576,30 @@ page SHALL let an administrator pin and unpin a stock in each universe it belong
 
 ### Requirement: Stock recommendations are disabled while a target is set
 
-While the shown universe has a target number of stocks, the "Recommend assets" tile SHALL NOT let a user
-choose stocks and SHALL say that the monthly update adds them. Crypto SHALL stay available. Setting the
+The "Recommend assets" tile SHALL request stocks for a stock universe and crypto for the Crypto universe,
+without a choice of category. While the shown stock universe has a target number of stocks, the tile SHALL
+be disabled and SHALL say that the monthly update adds stocks. For Crypto it SHALL stay available. Setting the
 target or turning it off SHALL take effect on the page without a reload.
 
 #### Scenario: Target is set
 
 - **WHEN** an administrator saves a target
-- **THEN** stocks SHALL be disabled in the tile, crypto SHALL be selectable, and the tile SHALL say why
+- **THEN** the tile SHALL be disabled and SHALL say why
 
 #### Scenario: Target turned off
 
 - **WHEN** an administrator turns the target off
-- **THEN** stocks SHALL be selectable again
+- **THEN** the tile SHALL be available again
 
 #### Scenario: Universe without a target
 
 - **WHEN** only the S&P 500 has a target and a user switches to the S&P MidCap 400
-- **THEN** stocks SHALL be selectable in the tile
+- **THEN** the tile SHALL be available
+
+#### Scenario: Crypto
+
+- **WHEN** both stock universes have a target and a user starts a recommendation while Crypto is shown
+- **THEN** the UI SHALL request a run for the Crypto universe
 
 ### Requirement: Universe updates in the Runs view
 
@@ -2764,9 +2676,9 @@ While the shown universe has a target, the Assets page SHALL explain that the nu
 
 ### Requirement: Universe switch on the Assets page
 
-The Assets page SHALL let the user switch between the universes. The name of the shown universe and its
-index SHALL be visible, and the composition charts, AI evaluation, monthly update, adding, recommendations
-and list SHALL refer to it. The chosen universe SHALL be part of the page address, so that a reload and a
+The Assets page SHALL let the user switch between the S&P 500, the S&P MidCap 400 and Crypto. The name of
+the shown universe and its index, if it has one, SHALL be visible, and every section of the page SHALL
+refer to it. The chosen universe SHALL be part of the page address, so that a reload and a
 link keep it. Without a choice it SHALL be the S&P 500.
 
 #### Scenario: Switch the universe
@@ -2776,38 +2688,58 @@ link keep it. Without a choice it SHALL be the S&P 500.
 
 #### Scenario: Empty universe
 
-- **WHEN** a user opens a universe without stocks
-- **THEN** the page SHALL say that it has no stocks yet and that setting a target fills it, and SHALL NOT request an AI evaluation
+- **WHEN** a user opens a stock universe without stocks
+- **THEN** the page SHALL say that it has no stocks yet and that setting a target fills it
 
 #### Scenario: Back from a detail page
 
 - **WHEN** a user opens a stock from the S&P MidCap 400 list and returns
 - **THEN** the page SHALL still show the S&P MidCap 400
 
+#### Scenario: Empty Crypto universe
+
+- **WHEN** a user opens the Crypto universe while it is empty
+- **THEN** the page SHALL say that it has no assets yet and that they can be added or recommended
+
+#### Scenario: Reload with Crypto
+
+- **WHEN** a user reloads the page while Crypto is shown
+- **THEN** the page SHALL still show Crypto
+
 ### Requirement: Removing a stock from the shown universe
 
-The delete control of the Assets page SHALL remove a stock from the shown universe only. Before it does so,
-the page SHALL say whether another list keeps the stock or the stock will be deleted.
+The delete control of the Assets page SHALL remove an asset from the shown universe only. Before it does so,
+the page SHALL say whether another list keeps the asset or it will be deleted.
 
 #### Scenario: Also on the watchlist
 
 - **WHEN** a user removes a stock from the S&P MidCap 400 universe that is on the watchlist
 - **THEN** the page SHALL say that it stays on the watchlist, and it SHALL disappear from the shown universe
 
+#### Scenario: Crypto
+
+- **WHEN** a user removes a coin from the Crypto universe
+- **THEN** the page SHALL say that it is in no other list and will be deleted
+
 ### Requirement: Lists on the asset detail page
 
-The detail page of a stock SHALL name every list it belongs to, with its pin and removal mark in each. A
-crypto asset SHALL be shown as available in every universe.
+The detail page of an asset SHALL name every list it belongs to, with its pin and removal mark in each. For
+a crypto asset it SHALL name the Crypto universe and offer no pin.
 
 #### Scenario: Stock in two lists
 
 - **WHEN** a user opens a stock that is pinned in the S&P MidCap 400 universe and is on the watchlist
 - **THEN** the page SHALL name both lists and show the pin at the S&P MidCap 400
 
+#### Scenario: Crypto asset
+
+- **WHEN** a user opens a crypto asset
+- **THEN** the page SHALL name the Crypto universe as its only list
+
 ### Requirement: Choosing the universe of a portfolio
 
-The build forms for AI and rules-based portfolios SHALL let the user choose one universe, with the S&P 500
-preselected. Each choice SHALL show its number of eligible stocks and say in plain words what kind of
+The build forms for AI and rules-based portfolios SHALL let the user choose one stock universe, with the
+S&P 500 preselected. Each choice SHALL show its number of eligible stocks and say in plain words what kind of
 companies it holds. The form SHALL say that the choice cannot be changed later. A universe without eligible
 stocks SHALL be disabled with the reason. The choice SHALL be hidden for a crypto-only portfolio.
 
@@ -2826,15 +2758,35 @@ stocks SHALL be disabled with the reason. The choice SHALL be hidden for a crypt
 - **WHEN** a user chooses the S&P MidCap 400 and has not changed the benchmark
 - **THEN** the form SHALL select the S&P MidCap 400 benchmark, and the user SHALL be able to change it
 
+#### Scenario: Stocks and crypto
+
+- **WHEN** a user chooses stocks and crypto in the AI form
+- **THEN** the form SHALL say that the portfolio uses the chosen stock universe and the Crypto universe
+
+#### Scenario: Crypto only
+
+- **WHEN** a user chooses crypto only in the AI form
+- **THEN** the form SHALL hide the choice of a stock universe and SHALL say that crypto comes from the Crypto universe
+
 ### Requirement: Universe in portfolio lists and details
 
-The portfolio lists and the detail view of an AI or rules-based portfolio SHALL show its universe. A
-crypto-only portfolio SHALL show none.
+The portfolio lists and the detail view of an AI or rules-based portfolio SHALL show the universes it uses:
+its stock universe, "Crypto" for a crypto-only portfolio, or both for a portfolio with stocks and crypto.
 
 #### Scenario: Telling portfolios apart
 
 - **WHEN** a user has one portfolio for each universe
 - **THEN** the list SHALL show the universe of each
+
+#### Scenario: Stocks and crypto
+
+- **WHEN** an AI portfolio with the S&P 500 universe may hold stocks and crypto
+- **THEN** its list entry and detail view SHALL show "S&P 500 + Crypto"
+
+#### Scenario: Crypto only
+
+- **WHEN** an AI portfolio may hold crypto only
+- **THEN** its list entry and detail view SHALL show "Crypto"
 
 ### Requirement: Reference index of the watchlist in the app
 
@@ -2884,3 +2836,56 @@ universe.
 
 - **WHEN** no target is set
 - **THEN** the page SHALL NOT show it
+
+### Requirement: Crypto universe on the Assets page
+
+For the Crypto universe the Assets page SHALL show adding, recommendations and the asset
+list with search and sorting. It SHALL say that Crypto follows no index and is not updated automatically.
+It SHALL NOT show a monthly update, a sector chart, sector filter or column, or pins.
+
+#### Scenario: Open the Crypto universe
+
+- **WHEN** a user chooses Crypto on the Assets page
+- **THEN** the page SHALL list only crypto assets and SHALL say that this universe has no index and no monthly update
+
+#### Scenario: Add crypto
+
+- **WHEN** a user adds `ETH-USD` while Crypto is shown
+- **THEN** the UI SHALL request to add it to the Crypto universe
+
+#### Scenario: Wrong universe
+
+- **WHEN** a user adds `ETH-USD` while the S&P 500 is shown
+- **THEN** the page SHALL show the reason and name the Crypto universe
+
+### Requirement: Sector chart on the Assets page
+
+For a stock universe the Assets page SHALL show its composition by sector as a donut chart. Each slice SHALL
+be sized by the share of its sector, and the total SHALL be shown in the center. Instead of a permanent
+legend, hovering or focusing a slice SHALL show its label, number and percentage. Without entries the page
+SHALL show an empty-state message. The Dashboard SHALL NOT show this chart.
+
+#### Scenario: Stock universe
+
+- **WHEN** a user opens a stock universe with stocks in several sectors
+- **THEN** the page SHALL show one donut chart by sector with the total in its center and no chart by category
+
+#### Scenario: Slice details
+
+- **WHEN** a user hovers or focuses a slice
+- **THEN** the page SHALL show the sector, its number of stocks and its percentage of the total
+
+#### Scenario: No entries
+
+- **WHEN** the stock universe has no stock with a sector
+- **THEN** the page SHALL show an empty-state message instead of the chart
+
+### Requirement: No category figures on the Assets page
+
+The Assets page SHALL show no chart, filter or column by category, because all assets of a universe have
+the same one.
+
+#### Scenario: Any universe
+
+- **WHEN** a user opens any of the three universes
+- **THEN** the page SHALL offer no category filter and SHALL show no category chart or column

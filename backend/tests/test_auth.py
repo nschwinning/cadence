@@ -106,7 +106,6 @@ def test_role_hierarchy(raw: Any, expected: set[str]) -> None:
         ("GET", "/api/v1/admin/settings", "admin"),
         ("POST", "/api/v1/assets", "admin"),
         ("DELETE", "/api/v1/assets/{asset_id}", "admin"),
-        ("POST", "/api/v1/assets/universe-evaluation/refresh", "admin"),
         ("POST", "/api/v1/recommendations", "admin"),
         ("GET", "/api/v1/recommendations", "viewer"),
         ("PUT", "/api/v1/watchlist/target", "admin"),

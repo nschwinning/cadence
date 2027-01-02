@@ -21,11 +21,6 @@ from cadence.assets.fundamentals import (
     FundamentalsStatus,
 )
 from cadence.assets.market_data import AssetDetailData, AssetInfo, HistoryBar
-from cadence.assets.universe_agent import (
-    UniverseEvaluationOutput,
-    UniverseSummary,
-    build_universe_evaluation_prompt,
-)
 from cadence.bot_orchestrator.agent import (
     OrchestratorAgentResult,
     OrchestratorDecision,
@@ -377,41 +372,6 @@ class FakeNewsSource:
         return items[:limit]
 
 
-class FakeUniverseEvaluationAgent:
-    """In-memory :class:`UniverseEvaluationAgent` returning a canned evaluation.
-
-    Set ``error`` to raise from :meth:`evaluate` (to drive the failure path that
-    surfaces as HTTP 502 and leaves any existing evaluation intact).
-    ``evaluate_calls`` records each :class:`UniverseSummary` passed so tests can
-    assert the summary the service built. The prompt is built with the real
-    builder so the recorded prompt is realistic.
-    """
-
-    def __init__(
-        self,
-        *,
-        output: UniverseEvaluationOutput | None = None,
-        error: Exception | None = None,
-    ) -> None:
-        self._output = output or UniverseEvaluationOutput(
-            narrative="A reasonably diversified universe.",
-            strengths=["Broad sector coverage"],
-            concerns=["Some concentration in technology"],
-            suggestions=["Add exposure to utilities"],
-        )
-        self._error = error
-        self.evaluate_calls: list[UniverseSummary] = []
-
-    def build_prompt(self, summary: UniverseSummary) -> str:
-        return build_universe_evaluation_prompt(summary)
-
-    def evaluate(self, summary: UniverseSummary) -> UniverseEvaluationOutput:
-        self.evaluate_calls.append(summary)
-        if self._error is not None:
-            raise self._error
-        return self._output
-
-
 class FakeBotSummaryAgent:
     """In-memory :class:`BotSessionSummaryAgent` returning a canned recap.
 
@@ -449,7 +409,7 @@ class FakeAIPortfolioAgent:
 
     Set ``rebalance_error`` to drive the failure path. ``rebalance_calls`` records
     the keyword arguments of each call so tests can assert the service passed flags
-    (risk profile, model, ...) through.
+    (model, guardrails, ...) through.
 
     A ``build_result`` seeds a session's OPENING ALLOCATION: the opening allocation
     now runs as the session's first rebalance (see ``flows/build.py``), so the first
@@ -490,7 +450,6 @@ class FakeAIPortfolioAgent:
         holdings: list[dict[str, Any]],
         account_summary: dict[str, Any],
         candidates: list[dict[str, Any]],
-        risk_profile: str = "balanced",
         instructions: str = "",
         input_template: str = "",
         guardrails: Any = None,
@@ -504,7 +463,6 @@ class FakeAIPortfolioAgent:
                 "holdings": holdings,
                 "account_summary": account_summary,
                 "candidates": candidates,
-                "risk_profile": risk_profile,
                 "instructions": instructions,
                 "input_template": input_template,
                 "guardrails": guardrails,

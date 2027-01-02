@@ -47,14 +47,10 @@ from cadence.broker.models import AssetClass, OrderSide, Position
 from cadence.config import settings
 from cadence.paper_trading import service as paper_service
 from cadence.paper_trading.models import PaperTradingSession, SessionPosition
-from cadence.portfolios.constants import RiskProfile
 from cadence.technical_indicators import service as ti_service
 from cadence.technical_indicators.models import TechnicalIndicator
 
 logger = logging.getLogger(__name__)
-
-_VALID_RISK_PROFILES = {profile.value for profile in RiskProfile}
-
 
 #: Executor trade side -> broker order action stored on the paper trade. The
 #: flows are long-only: "long" is a buy (open/increase), "sell" a reduce/close.
@@ -583,10 +579,6 @@ def _normalize_tickers(tickers: list[str]) -> list[str]:
         seen.add(symbol)
         normalized.append(symbol)
     return normalized
-
-
-def _risk_profile(value: str) -> RiskProfile | None:
-    return RiskProfile(value) if value in _VALID_RISK_PROFILES else None
 
 
 def _build_holdings(

@@ -39,11 +39,13 @@ class SettingKey(StrEnum):
     WATCHLIST_TARGET_PERCENT = "watchlist_target_percent"
     UNIVERSE_TARGET_STOCKS_SP500 = "universe_target_stocks_sp500"
     UNIVERSE_TARGET_STOCKS_SP_MIDCAP_400 = "universe_target_stocks_sp_midcap_400"
+    UNIVERSE_TARGET_STOCKS_SP_SMALLCAP_600 = "universe_target_stocks_sp_smallcap_600"
 
 
 _UNIVERSE_TARGET_KEYS: dict[UniverseKey, SettingKey] = {
     UniverseKey.SP500: SettingKey.UNIVERSE_TARGET_STOCKS_SP500,
     UniverseKey.SP_MIDCAP_400: SettingKey.UNIVERSE_TARGET_STOCKS_SP_MIDCAP_400,
+    UniverseKey.SP_SMALLCAP_600: SettingKey.UNIVERSE_TARGET_STOCKS_SP_SMALLCAP_600,
 }
 
 

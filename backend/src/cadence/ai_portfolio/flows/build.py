@@ -26,7 +26,6 @@ from cadence.ai_portfolio._helpers import (
     _fail_event,
     _finish_event,
     _humanize_failure,
-    _risk_profile,
 )
 from cadence.ai_portfolio.agent import AIPortfolioAgent
 from cadence.ai_portfolio.constants import (
@@ -93,7 +92,6 @@ def run_build_event(
         # collide and their sessions become indistinguishable. Generate a distinct,
         # human-friendly name instead.
         portfolio_name = generate_unique_name(
-            risk_profile=params.risk_profile,
             existing_names=portfolios_service.list_portfolio_names(session),
         )
         # The per-asset guardrail cap repurposes ``max_allocation_pct`` (a no-op
@@ -113,9 +111,6 @@ def run_build_event(
             stocks=[],
             source=(
                 PortfolioSource.RULES_BASED if rules_based else PortfolioSource.AI_MANAGED
-            ),
-            risk_profile=(
-                None if params.risk_profile is None else _risk_profile(params.risk_profile)
             ),
             max_allocation_pct=per_asset_cap,
             source_run_id=str(event.id),
@@ -170,7 +165,6 @@ def run_build_event(
         )
         session_row.session_metadata = {
             "session_type": "rules_based" if rules_based else "ai_managed",
-            "risk_profile": params.risk_profile,
             "asset_types": params.asset_types,
             "build_event_id": str(event.id),
             "portfolio_id": str(portfolio.id),

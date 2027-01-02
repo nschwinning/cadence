@@ -6,7 +6,14 @@ import type { ReactNode } from 'react';
 import { BuildAIPortfolioCard } from './BuildAIPortfolioCard';
 import { apiClient } from '../../api/client';
 import { aiPortfolioKeys } from '../../api/aiPortfolio';
-import { CRYPTO, EMPTY_MIDCAP, MIDCAP, SP500, UNIVERSES_URL } from '../../lib/universeFixtures';
+import {
+  CRYPTO,
+  EMPTY_MIDCAP,
+  MIDCAP,
+  SMALLCAP,
+  SP500,
+  UNIVERSES_URL,
+} from '../../lib/universeFixtures';
 import type { AIEventStatus, AIPortfolioEvent, Universe } from '../../types/api';
 
 vi.mock('../../api/client', () => ({
@@ -40,6 +47,7 @@ const BENCHMARKS = [
   { id: 'SP500', name: 'S&P 500' },
   { id: 'DJIA', name: 'Dow Jones Industrial Average' },
   { id: 'SP_MIDCAP_400', name: 'S&P MidCap 400' },
+  { id: 'SP_SMALLCAP_600', name: 'S&P SmallCap 600' },
 ];
 
 const MODELS = [
@@ -54,7 +62,7 @@ const MODELS = [
  */
 function routeGet(
   status: () => AIEventStatus,
-  universes: readonly Universe[] = [SP500, MIDCAP, CRYPTO],
+  universes: readonly Universe[] = [SP500, MIDCAP, SMALLCAP, CRYPTO],
 ) {
   return (url: string) => {
     if (url === UNIVERSES_URL) return Promise.resolve({ data: universes });
@@ -108,7 +116,7 @@ describe('BuildAIPortfolioCard', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('starts a build with the default capital, risk profile, and asset scope, and updates to succeeded without manual refresh', async () => {
+  it('starts a build with the default capital and asset scope, and updates to succeeded without manual refresh', async () => {
     let status: AIEventStatus = 'running';
     mockedPost.mockResolvedValue({ data: { event_id: 'evt-1', status: 'queued' } });
     mockedGet.mockImplementation(routeGet(() => status));
@@ -127,7 +135,6 @@ describe('BuildAIPortfolioCard', () => {
     expect(await screen.findByText('Building portfolio…')).toBeInTheDocument();
     expect(mockedPost).toHaveBeenCalledWith('/api/v1/ai-portfolio/build', {
       allocated_capital: 10000,
-      risk_profile: 'balanced',
       asset_types: 'both',
       rebalance_cadence: 'daily',
       universe: 'sp500',
@@ -177,7 +184,7 @@ describe('BuildAIPortfolioCard', () => {
     // Route the build event with a populated actions_taken to prove the UI never
     // renders an "N orders placed" style summary for a build result.
     mockedGet.mockImplementation((url: string) => {
-      if (url === UNIVERSES_URL) return Promise.resolve({ data: [SP500, MIDCAP, CRYPTO] });
+      if (url === UNIVERSES_URL) return Promise.resolve({ data: [SP500, MIDCAP, SMALLCAP, CRYPTO] });
       if (url.endsWith('/paper-trading/benchmarks')) {
         return Promise.resolve({ data: BENCHMARKS });
       }
@@ -773,20 +780,24 @@ describe('BuildAIPortfolioCard', () => {
       await user.click(screen.getByRole('button', { name: 'Build portfolio' }));
     }
 
-    it('builds with the chosen universe and its benchmark', async () => {
+    it.each([MIDCAP, SMALLCAP])('builds with the $name and its benchmark', async (chosen) => {
       const user = userEvent.setup();
       renderWithClient(<BuildAIPortfolioCard />);
 
-      const midcap = screen.getByRole('radio', { name: 'S&P MidCap 400' });
-      await waitFor(() => expect(midcap).toHaveAccessibleDescription(/55 eligible stocks/));
+      const universe = screen.getByRole('radio', { name: chosen.name });
+      await waitFor(() =>
+        expect(universe).toHaveAccessibleDescription(
+          new RegExp(`${chosen.eligible_stocks} eligible stocks`),
+        ),
+      );
       expect(screen.queryByRole('radio', { name: 'Crypto' })).not.toBeInTheDocument();
       expect(screen.getByRole('radio', { name: 'S&P 500' })).toBeChecked();
-      await user.click(midcap);
+      await user.click(universe);
       await build(user);
 
       expect(mockedPost).toHaveBeenCalledWith(
         '/api/v1/ai-portfolio/build',
-        expect.objectContaining({ universe: 'sp_midcap_400', benchmark: 'SP_MIDCAP_400' }),
+        expect.objectContaining({ universe: chosen.key, benchmark: chosen.benchmark }),
       );
     });
 

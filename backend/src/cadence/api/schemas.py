@@ -36,7 +36,7 @@ from cadence.paper_trading.constants import (
     RebalanceCadence,
     schedule_mode_to_cadence,
 )
-from cadence.portfolios.constants import PortfolioSource, RiskProfile
+from cadence.portfolios.constants import PortfolioSource
 from cadence.recommendations.constants import RunTarget
 from cadence.savings_plans.constants import PaymentOutcome, SavingsPlanFrequency
 from cadence.savings_plans.errors import InvalidSavingsPlanError
@@ -385,33 +385,6 @@ class AssetListResponse(BaseModel):
     total: int
 
 
-class AssetUniverseEvaluationRead(BaseModel):
-    """The AI evaluation of the whole asset universe, with an outdated flag.
-
-    ``outdated`` is computed on read against the current universe fingerprint, so
-    it is not an attribute of the stored row and is set explicitly by the router.
-    """
-
-    model_config = ConfigDict(from_attributes=True)
-
-    narrative: str
-    strengths: list[str]
-    concerns: list[str]
-    suggestions: list[str]
-    generated_at: datetime
-    outdated: bool
-
-
-class AssetUniverseEvaluationResponse(BaseModel):
-    """Envelope for the universe evaluation; ``evaluation`` is null when none.
-
-    ``evaluation`` is ``None`` when the universe is empty (nothing to assess yet);
-    otherwise it carries the current evaluation and its outdated flag.
-    """
-
-    evaluation: AssetUniverseEvaluationRead | None = None
-
-
 class AssetDetailHistoryPoint(BaseModel):
     """A single point on the asset details price-history chart."""
 
@@ -525,9 +498,6 @@ class PortfolioCreate(BaseModel):
         default=PortfolioSource.MANUAL, description="How the portfolio was created"
     )
     description: str | None = Field(default=None, description="Optional notes")
-    risk_profile: RiskProfile | None = Field(
-        default=None, description="Optional risk appetite"
-    )
     max_allocation_pct: float = Field(
         default=1.0,
         gt=0,
@@ -558,7 +528,6 @@ class PortfolioRead(BaseModel):
     stocks: list[str]
     max_allocation_pct: float
     source: str
-    risk_profile: str | None
     source_run_id: str | None
     created_at: datetime
     archived_at: datetime | None
@@ -1354,7 +1323,6 @@ class AIPortfolioBuildRequest(BaseModel):
     """
 
     allocated_capital: float = Field(default=10000.0, ge=1000)
-    risk_profile: str = Field(default="balanced")
     asset_types: str = Field(
         default=AssetScope.BOTH.value,
         description="Which asset categories the portfolio may hold: "

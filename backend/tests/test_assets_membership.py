@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from tests.fakes import FakeBroker, FakeMarketDataProvider
 
 from cadence.assets import service
-from cadence.assets.category import UNIVERSE_LISTS, AssetCategory, AssetList, UniverseKey
+from cadence.assets.category import UNIVERSE_LISTS, AssetCategory, AssetList
 from cadence.assets.market_data import AssetInfo, HistoryBar
 from cadence.assets.models import Asset
 
@@ -78,11 +78,6 @@ def test_list_assets_of_the_watchlist_returns_only_watchlist(
     assert (
         service.count_assets(db_session, lists=[AssetList.WATCHLIST]) == 1
     )
-
-
-def test_get_universe_assets_excludes_watchlist(db_session: Session) -> None:
-    _seed(db_session)
-    assert [a.ticker for a in service.get_universe_assets(db_session, UniverseKey.SP500)] == ["UNI"]
 
 
 def test_watchlist_asset_absent_from_candidates_but_readable_directly(

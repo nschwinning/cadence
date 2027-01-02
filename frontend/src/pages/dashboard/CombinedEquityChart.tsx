@@ -42,6 +42,8 @@ const BENCHMARK_COLORS = [
   '#ca8a04', // yellow-600
   '#9333ea', // purple-600
   '#0d9488', // teal-600
+  '#ea580c', // orange-600
+  '#78350f', // amber-900
 ] as const;
 
 /** One aggregated benchmark line ready to plot alongside the combined curve. */

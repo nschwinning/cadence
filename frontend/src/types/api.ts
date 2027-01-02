@@ -61,7 +61,7 @@ export type Sector =
   | 'communication-services';
 
 /** A universe of stocks that follows one index. Mirrors the backend `UniverseKey` enum. */
-export type UniverseKey = 'sp500' | 'sp_midcap_400';
+export type UniverseKey = 'sp500' | 'sp_midcap_400' | 'sp_smallcap_600';
 
 /** Any universe, Crypto included. */
 export type AssetUniverse = UniverseKey | 'crypto';
@@ -296,30 +296,6 @@ export interface AssetCreate {
 }
 
 /**
- * The AI evaluation of the whole asset universe. Mirrors the backend
- * `AssetUniverseEvaluationRead`: a markdown `narrative` plus bulleted findings,
- * the `generated_at` time, and `outdated` (recomputed on read — true when the
- * universe has changed since the evaluation was generated).
- */
-export interface AssetUniverseEvaluation {
-  narrative: string;
-  strengths: string[];
-  concerns: string[];
-  suggestions: string[];
-  generated_at: string;
-  outdated: boolean;
-}
-
-/**
- * Envelope for the universe evaluation. Mirrors the backend
- * `AssetUniverseEvaluationResponse`: `evaluation` is `null` when the universe is
- * empty (nothing to assess yet).
- */
-export interface AssetUniverseEvaluationResponse {
-  evaluation: AssetUniverseEvaluation | null;
-}
-
-/**
  * A single daily closing price in an asset's price-history series. `date` is an
  * ISO `YYYY-MM-DD` calendar day; `close` is the closing price in the asset's
  * native trading currency.
@@ -463,9 +439,6 @@ export type PortfolioSource =
   | 'ai_managed'
   | 'rules_based';
 
-/** Coarse risk appetite. Mirrors the backend `RiskProfile` enum. */
-export type RiskProfile = 'conservative' | 'balanced' | 'aggressive';
-
 /** A stored portfolio. Mirrors the backend `PortfolioRead` schema. */
 export interface Portfolio {
   /** The owner's account id and username (shown to admins viewing all users). */
@@ -477,7 +450,6 @@ export interface Portfolio {
   stocks: string[];
   max_allocation_pct: number;
   source: string;
-  risk_profile: string | null;
   source_run_id: string | null;
   created_at: string;
   archived_at: string | null;
@@ -489,7 +461,6 @@ export interface PortfolioCreate {
   stocks: string[];
   source?: PortfolioSource;
   description?: string | null;
-  risk_profile?: RiskProfile | null;
   max_allocation_pct?: number;
   source_run_id?: string | null;
 }
@@ -920,12 +891,11 @@ export type AIEventStatus =
  * across the chosen stock universe, the Crypto universe or both, automatically — the AI decides each
  * asset's weight (long-only, no caps) and may research and add new assets — so
  * callers no longer supply tickers or a position count. Backend defaults:
- * `allocated_capital` 10000, `risk_profile` "balanced", `asset_types` "both".
+ * `allocated_capital` 10000, `asset_types` "both".
  * Every built session is enrolled in daily rebalancing (no opt-out).
  */
 export interface AIPortfolioBuildRequest {
   allocated_capital?: number;
-  risk_profile?: string;
   /** Which asset categories the portfolio may hold. Defaults to `both`. */
   asset_types?: 'stocks' | 'crypto' | 'both';
   /** The universe whose stocks the portfolio trades. Defaults to the S&P 500. */
@@ -2666,6 +2636,7 @@ export type PortfolioSeriesKey =
   | 'equal_weight'
   | 'spy'
   | 'mdy'
+  | 'ijr'
   | 'main_10bps'
   | 'equal_weight_10bps';
 

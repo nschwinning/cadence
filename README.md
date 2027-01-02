@@ -8,8 +8,8 @@ rebalance**.
 ## What it does
 
 - **Asset universes** — managed lists of stocks and crypto with metadata, market
-  data, and SEC EDGAR fundamentals; an AI recommender proposes additions and a
-  periodic AI evaluation reviews each universe. See *Universes and watchlist* below.
+  data, and SEC EDGAR fundamentals; an AI recommender proposes additions.
+  See *Universes and watchlist* below.
 - **AI paper-trading sessions** — build a portfolio and the AI runs it as paper
   trades on Alpaca with a daily rebalance (plus a weekend crypto-only rebalance).
   A build creates an empty shell; the opening allocation runs as the session's
@@ -99,15 +99,16 @@ outside the repository:
 
 ## Universes and watchlist
 
-| Universe | Follows | Target size | Benchmark | Fund for the second list and for portfolio backtests |
-|---|---|---|---|---|
-| S&P 500 | S&P 500 | 55–400 stocks | S&P 500 | SPY |
-| S&P MidCap 400 | S&P MidCap 400 | 55–300 stocks | S&P MidCap 400 | MDY |
-| Crypto | no index | no target | – | – |
+| Universe | Follows | Target size | Benchmark | Lists of the index stocks | Fund in portfolio backtests |
+|---|---|---|---|---|---|
+| S&P 500 | S&P 500 | 55–400 stocks | S&P 500 | Wikipedia, SPY | SPY |
+| S&P MidCap 400 | S&P MidCap 400 | 55–300 stocks | S&P MidCap 400 | Wikipedia, MDY | MDY |
+| S&P SmallCap 600 | S&P SmallCap 600 | 55–300 stocks | S&P SmallCap 600 | SLYG with SLYV, SPSM | IJR |
+| Crypto | no index | no target | – | – | – |
 
-- Each stock universe has its own target, pins, evaluation and monthly update. The S&P MidCap 400 is empty
-  until an admin sets a target on the Assets page.
-- Crypto is a universe of its own with its own evaluation. It has no monthly update: assets are added by
+- Each stock universe has its own target, pins and monthly update. The S&P MidCap 400 and the
+  S&P SmallCap 600 are empty until an admin sets a target on the Assets page.
+- Crypto is a universe of its own. It has no monthly update: assets are added by
   hand or with "Recommend assets". The stock universes contain only stocks.
 - A stock can be in several lists. Its prices and fundamentals are stored once. It is deleted when it is
   in no list any more. Crypto is only in the Crypto universe.
@@ -117,8 +118,8 @@ outside the repository:
 - A portfolio sells a stock that left a universe only if none of the portfolio's own lists still has it.
 - There is **one watchlist** for all portfolios, and its **reference index is the S&P 500**: its size is a
   percentage of the S&P 500 universe, and a watchlist stock that joins the S&P 500 moves to that universe.
-  Portfolios of the S&P MidCap 400 that include the watchlist then sell the stock.
-- Trading bots can use stocks of both stock universes, or all stocks of one. Orchestrators use the S&P 500.
+  Portfolios of the other stock universes that include the watchlist then sell the stock.
+- Trading bots can use stocks of all stock universes, or all stocks of one. Orchestrators use the S&P 500.
 
 ## Rules-based portfolios
 
@@ -212,7 +213,7 @@ portfolios. There is no take-profit, stop-loss or drawdown stop.
 Each run simulates four fixed variants: *main* (the rules above), *broader* (20% of the ranked
 stocks), *shorter look-back* (return from 126 trading days ago) and *without indicators* (only the
 ranking decides). They are compared with equal weights of all stocks and with SPY, or with MDY for the
-S&P MidCap 400. Main and equal weights are also simulated at 10 bps slippage.
+S&P MidCap 400 and IJR for the S&P SmallCap 600. Main and equal weights are also simulated at 10 bps slippage.
 
 For comparison, *main* and *without indicators* are also simulated with **weekly** decisions (after
 the last close of each calendar week) and **daily** ones (after every close), and with every schedule
@@ -226,7 +227,7 @@ The result shows six **decision checks**. The rules should
 
 1. return more than equal weights over the whole period,
 2. return more than equal weights in both halves of the period,
-3. return more than SPY (MDY for the S&P MidCap 400) over the whole period,
+3. return more than SPY (MDY for the S&P MidCap 400, IJR for the S&P SmallCap 600) over the whole period,
 4. have a largest drawdown at most 10 percentage points deeper than that of equal weights,
 5. return more than equal weights when both pay 10 bps slippage,
 6. return more than equal weights in the broader and in the shorter look-back variant too.
@@ -318,19 +319,22 @@ Configured via the root `.env` (see `.env.example`):
 - Monthly universe update: `UNIVERSE_UPDATE_SCHEDULE` (default `15 10-15 * * 1-5` —
   hourly from 10:15 to 15:15 ET on weekdays; the sidecar POSTs `/universe/update-due`).
   An admin sets the target number of stocks of each stock universe on the Assets page (S&P 500
-  55–400, S&P MidCap 400 55–300, off by default) after a preview of the changes. Each run
-  carries out at most one update, the S&P 500 first, so with both due the S&P MidCap 400
-  follows an hour later. The first run in a calendar month with an open market aligns the
+  55–400, S&P MidCap 400 and S&P SmallCap 600 55–300, off by default) after a preview of the
+  changes. Each run carries out at most one update, in the order S&P 500, S&P MidCap 400,
+  S&P SmallCap 600, so with all three due they follow each other hour by hour. The first run in a calendar month with an open market aligns the
   universe with its index: it removes stocks that are not in the index and fills each
   sector with the largest eligible companies up to its share. The shares follow the
   number of companies per sector in the index, with at least 5 stocks each. Sectors above
   their share lose at most 5% of the target per update. A pinned stock is never removed;
   stocks added by hand while a target is set are pinned. Crypto is not changed. A
   watchlist stock moves to the universe when it is in the S&P 500; one that is in the
-  S&P MidCap 400 stays on the watchlist and can be in both. Portfolios holding a removed
+  S&P MidCap 400 or the S&P SmallCap 600 stays on the watchlist and can be in both. Portfolios holding a removed
   stock sell it right away unless another of their lists still has it; trading bots keep
-  their stocks. The members come from the lists on Wikipedia and the holdings files of the
-  SPY and MDY funds. If one of them cannot be loaded or they differ too much, nothing
+  their stocks. The members of the S&P 500 and the S&P MidCap 400 come from the lists on
+  Wikipedia, checked against the holdings files of the SPY and MDY funds. Those of the
+  S&P SmallCap 600 come from the holdings files of SLYG and SLYV, which together hold the
+  index, checked against SPSM; their sectors come from Wikipedia and, for stocks missing
+  there, from the market data provider. If one of them cannot be loaded or they differ too much, nothing
   changes and the update is tried again on the next trading day. Every update is listed
   on the Runs page. While a universe has a target, "Recommend assets" is disabled for it,
   and AI portfolios add no stocks to it; crypto still joins the Crypto universe. While the

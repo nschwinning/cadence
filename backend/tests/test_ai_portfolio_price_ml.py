@@ -148,7 +148,7 @@ def _seed_v5_prompt(db_session: Session) -> None:
         RebalancePrompt(
             version=PRICE_ML_PROMPT_VERSION,
             instructions="v5 instructions {max_new_assets}",
-            input_template="v5 input {risk_profile} {candidates_json}",
+            input_template="v5 input {candidates_json}",
         )
     )
     db_session.flush()

@@ -147,7 +147,7 @@ def _seed_v6_prompt(db_session: Session) -> None:
         RebalancePrompt(
             version=NEWS_SENTIMENT_PROMPT_VERSION,
             instructions="v6 instructions {max_new_assets}",
-            input_template="v6 input {risk_profile} {candidates_json}",
+            input_template="v6 input {candidates_json}",
         )
     )
     db_session.flush()

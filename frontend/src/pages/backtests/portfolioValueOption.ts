@@ -18,9 +18,10 @@ const LINES: readonly {
   { key: 'shorter_lookback', color: '#0891b2', type: 'solid' },
   { key: 'without_indicators', color: '#d97706', type: 'solid' },
   { key: 'equal_weight', color: '#059669', type: 'dashed' },
-  // A run has only one of the two index funds.
+  // A run has only one of the index funds.
   { key: 'spy', color: '#7c3aed', type: 'dotted' },
   { key: 'mdy', color: '#7c3aed', type: 'dotted' },
+  { key: 'ijr', color: '#7c3aed', type: 'dotted' },
 ];
 
 /** The value of each variant and comparison at each close. */

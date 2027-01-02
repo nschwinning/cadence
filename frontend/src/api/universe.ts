@@ -17,6 +17,9 @@ const UNIVERSE_PREVIEW_KEY = [...assetKeys.all, 'universe-preview'] as const;
 
 const UNIVERSE_UPDATES_KEY = ['universe-updates'] as const;
 
+/** A preview loads the index lists and prices of many stocks, longer than the shared default. */
+export const PREVIEW_REQUEST_TIMEOUT_MS = 60_000;
+
 /** Fetch every universe with its numbers, the S&P 500 first and Crypto last. */
 export async function listUniverses(): Promise<readonly Universe[]> {
   const { data } = await apiClient.get<readonly Universe[]>('/api/v1/universes');
@@ -41,6 +44,7 @@ export async function previewUniverseUpdate({
 }): Promise<UniversePreview> {
   const { data } = await apiClient.get<UniversePreview>('/api/v1/universe/update/preview', {
     params: { universe, target },
+    timeout: PREVIEW_REQUEST_TIMEOUT_MS,
   });
   return data;
 }
@@ -88,7 +92,7 @@ export function useUniverseState(universe: UniverseKey) {
 }
 
 /**
- * The preview for `target`, loaded once it is set. Every preview loads both index lists, so
+ * The preview for `target`, loaded once it is set. Every preview loads the index lists, so
  * it is not repeated when the window gets the focus, and never reused after it was closed.
  */
 export function useUniversePreview({

@@ -20,6 +20,7 @@ class Listing:
     market_cap: float | None = 5e9
     years: float = 10.0
     quote_type: str = "EQUITY"
+    sector_key: str | None = None
 
 
 @dataclass
@@ -45,6 +46,7 @@ class ListedStocks(FakeMarketDataProvider):
             price=listing.price,
             market_cap=listing.market_cap,
             quote_type=listing.quote_type,
+            sector_key=listing.sector_key,
         )
 
     def fetch_history(self, ticker: str) -> list[HistoryBar]:

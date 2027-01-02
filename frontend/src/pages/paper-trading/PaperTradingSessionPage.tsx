@@ -1651,12 +1651,6 @@ function PortfolioDefinition({ session }: { session: PaperTradingSession | undef
         </h2>
         <dl className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <PortfolioFact label="Source" value={humanizeSlug(portfolio.source)} />
-          {portfolio.source !== 'rules_based' && (
-            <PortfolioFact
-              label="Risk profile"
-              value={humanizeSlug(portfolio.risk_profile)}
-            />
-          )}
           <PortfolioFact
             label="Max allocation"
             value={`${(portfolio.max_allocation_pct * 100).toFixed(0)}%`}

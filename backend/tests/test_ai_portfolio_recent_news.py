@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from sqlalchemy.orm import Session
 from tests.fakes import FakeAIPortfolioAgent
-from tests.test_ai_portfolio_agent import _load_seed_migration, _outcome
+from tests.test_ai_portfolio_agent import _first_prompt, _outcome
 from tests.test_ai_portfolio_service import (
     _build_result,
     _flat_rebalance_result,
@@ -38,11 +38,10 @@ _RUN_DATE = date(2026, 11, 13)
 # Run context -----------------------------------------------------------------
 def _input(**kwargs: Any) -> str:
     return _build_rebalance_input(
-        _load_seed_migration()._SEED_INPUT_TEMPLATE,
+        _first_prompt().input_template,
         holdings=[{"ticker": "AAPL"}],
         account_summary={"cash_available": 1000},
         candidates=[{"ticker": "MSFT"}],
-        risk_profile="balanced",
         **kwargs,
     )
 

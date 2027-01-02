@@ -71,9 +71,8 @@ class UniverseJob:
     admin_messages: RecordingNotifier = field(default_factory=RecordingNotifier)
 
     def post(self, *, now: datetime = MONDAY) -> Any:
-        self.index.as_of = now.date()
-        if self.index.midcap is not None:
-            self.index.midcap.as_of = now.date()
+        for index in (self.index, *self.index.others.values()):
+            index.as_of = now.date()
 
         class Clock(datetime):
             @classmethod

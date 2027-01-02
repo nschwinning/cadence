@@ -24,13 +24,13 @@ export function UniverseSwitch({ shown }: { readonly shown: AssetUniverse }) {
     );
   }
   return (
-    <nav aria-label="Universe" className="flex flex-wrap gap-3">
+    <nav aria-label="Universe" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       {universes?.map((universe) => (
         <Link
           key={universe.key}
           to={assetsPath(universe.key)}
           aria-current={universe.key === shown ? 'page' : undefined}
-          className={`min-w-0 flex-1 rounded-lg border px-4 py-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 sm:max-w-xs ${
+          className={`min-w-0 rounded-lg border px-4 py-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
             universe.key === shown
               ? 'border-emerald-500 bg-emerald-50'
               : 'border-slate-200 bg-white hover:bg-slate-50'

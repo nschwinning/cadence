@@ -383,6 +383,13 @@ def test_first_rebalance_allocates_empty_session_buy_only(
     assert runs[0].ai_portfolio_event_id == opening.id
 
 
+def test_build_request_stored_with_a_risk_profile_can_still_be_read() -> None:
+    params = _params()
+    stored = {**params.to_payload(), "risk_profile": "aggressive"}
+
+    assert AIBuildParams.from_payload(stored) == params
+
+
 def test_ai_build_params_guardrails_round_trip() -> None:
     # The frozen guardrail config must survive to_payload -> from_payload exactly.
     params = AIBuildParams(
@@ -847,21 +854,18 @@ def test_run_build_event_generates_distinct_portfolio_name(
     db_session: Session,
 ) -> None:
     # The build must NOT use the AI's generic name; it generates a distinct,
-    # human-friendly name prefixed with the risk profile.
+    # human-friendly name.
     provider = _seed_universe(db_session, "AAPL", "MSFT")
     agent = FakeAIPortfolioAgent(build_result=_build_result("AAPL", "MSFT"))
-    event = service.create_build_event(
-        db_session, _params(risk_profile="aggressive")
-    )
+    event = service.create_build_event(db_session, _params())
 
     service.run_build_event(db_session, event.id, agent, StubBroker(), provider)
 
     refreshed = service.get_event(db_session, event.id)
     assert refreshed.portfolio_id is not None
     portfolio = portfolios_service.get_portfolio(db_session, refreshed.portfolio_id)
-    # Not the AI-provided name, and carries the risk-profile prefix.
     assert portfolio.name != "AI Growth"
-    assert portfolio.name.startswith("Aggressive ")
+    assert len(portfolio.name.split(" ")) == 2
     # The build creates a shell portfolio with no thesis of its own; the allocation
     # reasoning now lives on the initial rebalance event, not the portfolio.
     assert portfolio.description is None
@@ -1156,8 +1160,8 @@ def _seed_session(
 ) -> tuple[object, object]:
     """Build a 3-holding AI session (AAPL, MSFT, NVDA) and return (session, portfolio).
 
-    Extra ``build_params`` (e.g. ``risk_profile``/``asset_types``) are forwarded to
-    the build params so callers can seed a scoped or non-default-risk session.
+    Extra ``build_params`` (e.g. ``asset_types``) are forwarded to the build params
+    so callers can seed a scoped session.
     """
     agent = FakeAIPortfolioAgent(build_result=_build_result("AAPL", "MSFT", "NVDA"))
     params = {"allocated_capital": 50_000.0}
@@ -1227,7 +1231,7 @@ def test_get_active_rebalance_prompt_returns_highest_version(
         RebalancePrompt(
             version=2,
             instructions="v2 instructions",
-            input_template="v2 input {risk_profile}",
+            input_template="v2 input",
         )
     )
     db_session.flush()
@@ -1243,7 +1247,7 @@ def test_run_build_event_freezes_active_prompt_version(db_session: Session) -> N
         RebalancePrompt(
             version=7,
             instructions="v7 instructions {max_new_assets}",
-            input_template="v7 input {risk_profile}",
+            input_template="v7 input",
         )
     )
     db_session.flush()
@@ -1267,7 +1271,7 @@ def test_run_build_event_freezes_active_crypto_prompt_version(
             kind=PromptKind.CRYPTO_REBALANCE.value,
             version=4,
             instructions="crypto v4 {max_new_assets}",
-            input_template="crypto input {risk_profile}",
+            input_template="crypto input",
         )
     )
     db_session.flush()
@@ -1295,7 +1299,7 @@ def test_run_rebalance_event_uses_frozen_version(db_session: Session) -> None:
         RebalancePrompt(
             version=99,
             instructions="ACTIVE instructions {max_new_assets}",
-            input_template="ACTIVE input {risk_profile} {candidates_json}",
+            input_template="ACTIVE input {candidates_json}",
         )
     )
     db_session.flush()
@@ -1309,7 +1313,7 @@ def test_run_rebalance_event_uses_frozen_version(db_session: Session) -> None:
     # The service passes the session's FROZEN (v1, conftest seed) templates through,
     # not the now-active v99; placeholder rendering happens inside the real agent.
     assert call["instructions"].startswith("Rebalance instructions (test seed).")
-    assert call["input_template"].startswith("Rebalance {risk_profile} portfolio.")
+    assert call["input_template"].startswith("Rebalance portfolio.")
 
 
 def test_run_rebalance_event_fails_when_frozen_version_missing(
@@ -1341,7 +1345,7 @@ def test_get_rebalance_prompt_by_version_returns_row(db_session: Session) -> Non
         RebalancePrompt(
             version=5,
             instructions="v5 instructions",
-            input_template="v5 input {risk_profile}",
+            input_template="v5 input",
         )
     )
     db_session.flush()
@@ -1368,7 +1372,7 @@ def test_get_active_crypto_rebalance_prompt_returns_highest_version(
             kind=PromptKind.REBALANCE.value,
             version=50,
             instructions="weekday v50",
-            input_template="weekday input {risk_profile}",
+            input_template="weekday input",
         )
     )
     db_session.add(
@@ -1376,7 +1380,7 @@ def test_get_active_crypto_rebalance_prompt_returns_highest_version(
             kind=PromptKind.CRYPTO_REBALANCE.value,
             version=2,
             instructions="crypto v2",
-            input_template="crypto input {risk_profile}",
+            input_template="crypto input",
         )
     )
     db_session.flush()
@@ -1543,7 +1547,7 @@ def test_run_rebalance_event_crypto_only_uses_frozen_crypto_prompt(
 
     call = rebalance.rebalance_calls[0]
     assert call["instructions"].startswith("Crypto-only rebalance instructions")
-    assert call["input_template"].startswith("Rebalance {risk_profile} crypto sleeve.")
+    assert call["input_template"].startswith("Rebalance crypto sleeve.")
 
 
 def test_run_rebalance_event_crypto_only_fails_when_crypto_prompt_missing(
@@ -1863,37 +1867,17 @@ def _noop_rebalance() -> FakeAIPortfolioAgent:
     )
 
 
-def test_run_rebalance_event_applies_persisted_risk_profile(
+def test_run_rebalance_event_legacy_session_defaults_to_both_scopes(
     db_session: Session,
 ) -> None:
-    # A session built as aggressive must rebalance as aggressive — the profile is
-    # read back from session_metadata and passed to the agent (bug fix).
-    provider = _seed_universe(db_session, "AAPL", "MSFT")
-    broker = StubBroker()
-    session_id, _ = _seed_session(
-        db_session, broker, provider, risk_profile="aggressive"
-    )
-
-    rebalance = _noop_rebalance()
-    rb_event = service.create_rebalance_event(db_session, session_id)
-    service.run_rebalance_event(db_session, rb_event.id, rebalance, broker, provider)
-
-    assert rebalance.rebalance_calls
-    assert rebalance.rebalance_calls[0]["risk_profile"] == "aggressive"
-
-
-def test_run_rebalance_event_legacy_session_defaults_risk_and_scope(
-    db_session: Session,
-) -> None:
-    # A session whose metadata predates these fields is treated as balanced/both.
+    # A session whose metadata predates the scope is treated as both.
     provider = _seed_universe(db_session, "AAPL", "MSFT")
     broker = StubBroker()
     session_id, _ = _seed_session(db_session, broker, provider)
 
-    # Simulate a legacy session: strip the two fields from session_metadata.
+    # Simulate a legacy session: strip the scope from session_metadata.
     session_row = paper_service.get_session(db_session, session_id)
     metadata = dict(session_row.session_metadata or {})
-    metadata.pop("risk_profile", None)
     metadata.pop("asset_types", None)
     session_row.session_metadata = metadata
     db_session.commit()
@@ -1904,7 +1888,6 @@ def test_run_rebalance_event_legacy_session_defaults_risk_and_scope(
 
     assert rebalance.rebalance_calls
     call = rebalance.rebalance_calls[0]
-    assert call["risk_profile"] == "balanced"
     # both-scope => the full universe (seeded + discovered NVDA) is offered.
     assert {c["ticker"] for c in call["candidates"]} == {"AAPL", "MSFT", "NVDA"}
 
@@ -3728,7 +3711,7 @@ def _seed_trend_prompt(db_session: Session) -> None:
             version=TREND_PROMPT_VERSION,
             instructions="v3 trend instructions {max_new_assets}",
             input_template=(
-                "v3 {risk_profile} {candidates_json} {holdings_json} "
+                "v3 {candidates_json} {holdings_json} "
                 "{account_summary_json}"
             ),
         )
@@ -4072,7 +4055,7 @@ def _seed_fundamentals_prompt(db_session: Session) -> None:
             version=FUNDAMENTALS_PROMPT_VERSION,
             instructions="v4 fundamentals instructions {max_new_assets}",
             input_template=(
-                "v4 {risk_profile} {candidates_json} {holdings_json} "
+                "v4 {candidates_json} {holdings_json} "
                 "{account_summary_json}"
             ),
         )

@@ -189,6 +189,27 @@ def test_build_returns_202_and_status_poll(
     assert body["portfolio_id"] is not None
 
 
+def test_build_request_with_a_risk_profile_is_accepted_without_it(
+    client: TestClient, db_session: Session
+) -> None:
+    executor = ManualExecutor()
+    _seed_universe(db_session, _provider())
+    _wire(db_session, executor)
+
+    response = client.post("/api/v1/ai-portfolio/build", json={"risk_profile": "aggressive"})
+    assert response.status_code == 202
+    executor.run_pending()
+
+    status = client.get(f"/api/v1/ai-portfolio/build/status/{response.json()['event_id']}")
+    portfolio = client.get(f"/api/v1/portfolios/{status.json()['portfolio_id']}")
+    sessions = client.get("/api/v1/paper-trading/sessions")
+    assert [item.status_code for item in (status, portfolio, sessions)] == [200] * 3
+    assert status.json()["session_id"] in sessions.text
+    for item in (status, portfolio, sessions):
+        assert "risk_profile" not in item.text
+        assert "aggressive" not in item.text.lower()
+
+
 def test_build_rejects_empty_universe(client: TestClient, db_session: Session) -> None:
     # No assets seeded -> the universe is empty -> the build is rejected (422).
     _wire(db_session, ManualExecutor())

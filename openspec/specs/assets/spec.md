@@ -31,8 +31,8 @@ The system SHALL allow a client to add an asset by its ticker symbol. The system
 
 #### Scenario: Duplicate ticker
 
-- **WHEN** a client adds a ticker (after normalization) that is already in the chosen universe, that is an
-  existing crypto asset, or that is on the watchlist while the S&P 500 universe is chosen
+- **WHEN** a client adds a ticker (after normalization) that is already in the chosen universe, or that is
+  on the watchlist while the S&P 500 universe is chosen
 - **THEN** the system SHALL NOT create a second record and SHALL respond 409
 
 #### Scenario: Unknown ticker
@@ -132,18 +132,11 @@ snapshot data. A bot that trades or traded the asset SHALL NOT prevent the remov
 
 ### Requirement: Classify assets by universe membership
 
-The system SHALL record for every stock its **memberships**: one or more universes (tradable, curated) and
-the watchlist (emerging, tracked candidates that only portfolios including the watchlist may trade).
-Manual adds and universe-recommendation additions SHALL join the chosen universe, and every universe stock
-existing before this change SHALL be in the S&P 500 universe. Membership SHALL be **orthogonal to
-eligibility** — a watchlist asset is still evaluated and carries an eligibility flag; its membership does
-not change its eligibility and its eligibility does not change its membership.
-
-Every internal read of a universe SHALL be restricted to its own stocks and crypto, so that stocks that
-are only on the watchlist or in another universe never participate as trading candidates, in the
-recommender's exclusion/aggregate inputs, or in the universe evaluation. The only exception SHALL be a
-portfolio whose user chose to include watchlist assets: its trading candidates also contain them. Reading
-or deleting a single asset by id/ticker SHALL work regardless of its membership.
+The system SHALL record the lists of every asset: a stock is in one or more stock universes or on the
+watchlist, a crypto asset only in the Crypto universe. Manual and recommended additions SHALL join the
+chosen universe. Membership and eligibility SHALL NOT change each other. Every internal read of a universe
+SHALL contain only its own assets. Trading candidates SHALL also include the watchlist, if chosen,
+and the Crypto universe, if the asset scope of an AI portfolio includes crypto.
 
 #### Scenario: Existing assets are universe members
 
@@ -154,12 +147,12 @@ or deleting a single asset by id/ticker SHALL work regardless of its membership.
 #### Scenario: Manual and universe-recommendation adds are universe members
 
 - **WHEN** an asset is added manually by ticker, or added by a universe-targeted recommendation run
-- **THEN** the system SHALL persist a stock as a member of the universe the add or the run names
+- **THEN** the system SHALL persist the asset as a member of the universe the add or the run names
 
 #### Scenario: Watchlist assets are excluded from universe reads
 
-- **WHEN** a portfolio without the watchlist option or a bot reads trading candidates, the recommender
-  computes its exclusion/aggregate inputs, or the universe evaluation summarizes the universe
+- **WHEN** a portfolio without the watchlist option or a bot reads trading candidates, or the recommender
+  computes its exclusion/aggregate inputs
 - **THEN** only assets of the universe concerned SHALL be included, and stocks that are only on the
   watchlist SHALL be excluded
 
@@ -174,6 +167,11 @@ or deleting a single asset by id/ticker SHALL work regardless of its membership.
 
 - **WHEN** a portfolio built with the watchlist option is rebalanced
 - **THEN** watchlist assets SHALL be among its trading candidates
+
+#### Scenario: Read a single asset
+
+- **WHEN** a user opens an asset by its id or ticker
+- **THEN** the system SHALL return it, whatever lists it is in
 
 ### Requirement: Fetch and persist company fundamentals from SEC EDGAR
 
@@ -300,7 +298,7 @@ scheduled cadence SHALL default to quarterly and SHALL be configurable.
 
 ### Requirement: Crypto assets are a first-class, tradable universe member
 
-The system SHALL allow crypto assets to be added to the universe and SHALL classify
+The system SHALL allow crypto assets to be added to the Crypto universe and SHALL classify
 them as crypto from the market-data provider's instrument type. A crypto asset's
 missing equity-only attributes (such as sector) SHALL be a valid state and SHALL NOT
 prevent it from being added or traded. Eligibility SHALL remain informational and
@@ -308,15 +306,15 @@ SHALL NOT be a precondition for the AI to trade a universe asset.
 
 #### Scenario: Add a crypto asset
 
-- **WHEN** a client adds a crypto ticker (e.g. `BTC-USD`) that the provider reports
-  as a cryptocurrency
-- **THEN** the system SHALL store it in the universe classified as crypto, with a
+- **WHEN** a client adds a crypto ticker (e.g. `BTC-USD`) to the Crypto universe that the
+  provider reports as a cryptocurrency
+- **THEN** the system SHALL store it in the Crypto universe classified as crypto, with a
   null sector treated as valid
 
 #### Scenario: Crypto included as a trading candidate
 
-- **WHEN** the AI build or rebalance reads the asset universe
-- **THEN** crypto assets SHALL be presented as candidates alongside equities,
+- **WHEN** the AI build or rebalance of a portfolio whose scope includes crypto reads its candidates
+- **THEN** the assets of the Crypto universe SHALL be presented as candidates alongside its equities,
   regardless of their eligibility flag
 
 ### Requirement: USD-based eligibility evaluation
@@ -347,146 +345,6 @@ The system SHALL evaluate each asset against category-specific eligibility crite
 
 - **WHEN** an asset reports its market data in a currency other than USD
 - **THEN** the system SHALL convert its price, market capitalization, and average daily turnover to USD using a current FX rate before evaluating them against the USD thresholds
-
-### Requirement: Generate and persist an AI evaluation of the asset universe
-
-The system SHALL generate an AI-authored evaluation of an entire universe and persist one current
-evaluation per universe. The evaluation SHALL be markdown narrative plus bulleted key findings (strengths,
-concerns, and suggestions) assessing diversification, sector/category concentration, quality, notable
-gaps, and foreign or unpriceable listings. The persisted record SHALL include the generated content, the
-time it was generated, and a fingerprint of the universe captured at generation time. Generating a new
-evaluation SHALL replace its previous record; no history is retained.
-
-The prompt given to the AI SHALL include the universe's current roster of
-holdings grouped by sector, with each holding identified by its ticker and name,
-ineligible holdings flagged, and crypto grouped as its own section, so the AI
-knows exactly which assets are already present. The evaluation's suggestions
-SHALL NOT recommend adding any asset that is already in the universe; suggested
-additions SHALL name only tickers absent from the provided roster.
-
-The evaluation SHALL respect Cadence's supported trading scope: the universe may
-only contain US Alpaca-tradable individual equities and crypto, managed long-only
-with full-universe weight allocation (no shorting, leverage, options, or
-derivatives), and SHALL NOT hold ETFs, mutual funds, bond funds, fixed-income
-instruments, cash-equivalent or money-market funds, or foreign (non-US-listed)
-securities. The evaluation's suggestions SHALL stay within that scope — for
-example adding specific individual stocks or crypto, reducing concentration,
-addressing quality or sector gaps, or resolving foreign/unpriceable listings to
-their US listing or ADR — and SHALL NOT recommend any instrument class Cadence
-does not support.
-
-#### Scenario: Generate an evaluation
-
-- **WHEN** an evaluation is generated for a non-empty universe
-- **THEN** the system summarizes the universe (counts by category and sector,
-  eligibility counts, concentration, foreign/unpriceable listings, and the
-  sector-grouped roster of holdings), requests an AI narrative with bulleted
-  findings, and stores the content together with the generation time and the
-  universe fingerprint
-
-#### Scenario: Only one current evaluation is kept
-
-- **WHEN** an evaluation already exists and a new one is generated
-- **THEN** the stored record (content, fingerprint, and generation time) is
-  replaced by the new evaluation and no prior evaluation remains
-
-#### Scenario: AI provider unavailable during generation
-
-- **WHEN** generation is requested but the AI provider cannot be reached or returns
-  no usable result
-- **THEN** no evaluation is stored or replaced and the caller receives an error
-  indicating the evaluation could not be generated
-
-#### Scenario: Suggestions stay within the supported scope
-
-- **WHEN** an evaluation is generated
-- **THEN** the prompt given to the AI states that Cadence's universe may only hold
-  US-tradable individual stocks and crypto, is managed long-only, and cannot hold
-  ETFs, funds, fixed-income, cash-equivalents, or foreign listings, so that the
-  evaluation's suggestions propose only in-scope actions and do not recommend
-  unsupported instrument classes
-
-#### Scenario: Prompt lists the current holdings so suggestions avoid duplicates
-
-- **WHEN** an evaluation is generated for a universe that already holds a set of
-  assets
-- **THEN** the prompt lists those assets grouped by sector (ticker and name, with
-  ineligible holdings flagged and crypto grouped), and instructs the AI to suggest
-  only additions whose tickers are not already in that roster, so the evaluation
-  does not recommend adding an asset the universe already contains
-
-### Requirement: Lazy-fill the evaluation on first read
-
-The system SHALL generate and persist the evaluation the first time it is read when
-none exists yet, and SHALL return the stored evaluation without regenerating on
-subsequent reads.
-
-#### Scenario: First read with no evaluation
-
-- **WHEN** the evaluation is read and none has ever been generated
-- **THEN** the system generates one, persists it, and returns it
-
-#### Scenario: Subsequent read returns the stored evaluation
-
-- **WHEN** the evaluation is read and a current evaluation already exists
-- **THEN** the system returns the stored evaluation without generating a new one
-
-### Requirement: Flag the evaluation as outdated when the universe changes
-
-On read, the system SHALL recompute a fingerprint over the current state of the evaluated universe and
-compare it to the fingerprint stored with the evaluation. The evaluation SHALL be reported as outdated
-when the two fingerprints differ. The fingerprint SHALL be derived from each asset's mutable attributes so
-that it changes when assets are added or removed and when an existing asset's attributes change (including
-the nightly metric refresh).
-
-#### Scenario: Universe unchanged since generation
-
-- **WHEN** the evaluation is read and no asset has changed since it was generated
-- **THEN** the evaluation is reported as not outdated
-
-#### Scenario: Asset added or removed since generation
-
-- **WHEN** an asset has been added to or removed from the universe since the
-  evaluation was generated
-- **THEN** reading the evaluation reports it as outdated
-
-#### Scenario: Existing asset changed since generation
-
-- **WHEN** an existing asset's attributes have changed since the evaluation was
-  generated (for example a metric refresh or eligibility change)
-- **THEN** reading the evaluation reports it as outdated
-
-#### Scenario: Another universe changed
-
-- **WHEN** a stock was added to the S&P MidCap 400 universe only
-- **THEN** the evaluation of the S&P 500 universe SHALL NOT become outdated
-
-### Requirement: Read and refresh the asset universe evaluation via the API
-
-The system SHALL expose an endpoint to read the current evaluation — returning its
-content, its generation time, and whether it is outdated — and an endpoint to
-refresh (regenerate) it on demand. The read endpoint SHALL lazy-fill when no
-evaluation exists; the refresh endpoint SHALL always regenerate and replace the
-stored evaluation.
-
-#### Scenario: Read the current evaluation
-
-- **WHEN** a client requests the current evaluation
-- **THEN** the response includes the narrative, the key findings, the generation
-  time, and an outdated flag computed against the current universe
-
-#### Scenario: Refresh the evaluation on request
-
-- **WHEN** a client requests a refresh
-- **THEN** the system regenerates the evaluation against the current universe,
-  replaces the stored record, and returns the new evaluation reported as not
-  outdated
-
-#### Scenario: Read an empty universe
-
-- **WHEN** the evaluation is read while the universe contains no assets
-- **THEN** the system does not call the AI provider and the response indicates no
-  evaluation is available
 
 ### Requirement: Backfill the brokerage symbol for unverified assets
 
@@ -553,7 +411,8 @@ SHALL report in which universe they are pinned.
 
 A client SHALL be able to name the universe a ticker is added to; without one it SHALL be the S&P 500. A
 stock that is already stored because of another list SHALL join the chosen universe without a second
-record. A crypto asset SHALL be added for all universes at once.
+record. The system SHALL refuse with 422 to add crypto to a stock universe or a stock to the Crypto
+universe, name the universe that fits, and store nothing.
 
 #### Scenario: Universe named
 
@@ -565,34 +424,38 @@ record. A crypto asset SHALL be added for all universes at once.
 - **WHEN** a client adds a ticker to the S&P MidCap 400 universe that is only on the watchlist
 - **THEN** the system SHALL respond 201, the stock SHALL be in both lists, and no second record SHALL exist
 
+#### Scenario: Add crypto
+
+- **WHEN** a client adds `BTC-USD` to the Crypto universe
+- **THEN** the asset SHALL be a member of the Crypto universe only
+
+#### Scenario: Crypto in a stock universe
+
+- **WHEN** a client adds `BTC-USD` to the S&P 500 universe
+- **THEN** the system SHALL answer 422, say that crypto belongs to the Crypto universe, and store nothing
+
+#### Scenario: Stock in the Crypto universe
+
+- **WHEN** a client adds `AAPL` to the Crypto universe
+- **THEN** the system SHALL answer 422, say that stocks belong to a stock universe, and store nothing
+
 ### Requirement: Lists in asset reads
 
-Each asset read SHALL report the lists the stock belongs to, with its pin and its removal mark in each. The
-filter of the asset list by one universe SHALL return the stocks of that universe and all crypto assets.
+Each asset read SHALL report the lists the asset belongs to, with its pin and its removal mark in each. The
+filter of the asset list by one universe SHALL return only the assets of that universe.
 Without this filter the list SHALL contain the assets of all universes, each once.
 
 #### Scenario: Filter by universe
 
 - **WHEN** a client requests the asset list filtered to the S&P MidCap 400 universe
-- **THEN** the system SHALL return the stocks of that universe and the crypto assets
+- **THEN** the system SHALL return the stocks of that universe and no crypto asset
 
 #### Scenario: Stock in two lists
 
 - **WHEN** a stock is in the S&P MidCap 400 universe and on the watchlist
 - **THEN** both filtered lists SHALL contain it, and it SHALL report both lists
 
-### Requirement: Evaluations of several universes
+#### Scenario: Filter by the Crypto universe
 
-The system SHALL keep the AI evaluation of each universe separately. The prompt SHALL name the evaluated
-universe and its index and SHALL contain only its stocks and crypto. A universe without a stock SHALL NOT be
-evaluated.
-
-#### Scenario: Evaluations of two universes
-
-- **WHEN** an evaluation of the S&P MidCap 400 universe is generated while one of the S&P 500 universe exists
-- **THEN** both SHALL be stored and the one of the S&P 500 universe SHALL stay unchanged
-
-#### Scenario: Universe without stocks
-
-- **WHEN** an evaluation is requested for a universe without a stock
-- **THEN** the system SHALL answer 409, call no AI and store nothing
+- **WHEN** a client requests the asset list filtered to the Crypto universe
+- **THEN** the system SHALL return only the crypto assets, and each SHALL report the Crypto universe as its only list

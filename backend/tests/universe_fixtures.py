@@ -7,7 +7,7 @@ from datetime import date
 
 from cadence.assets.category import UniverseKey
 from cadence.universe.constants import Universe
-from cadence.universe.index import FundWeights, IndexLists, Member
+from cadence.universe.index import IndexLists, Member
 
 #: Number of stocks per sector in the S&P 500 on 2026-12-28, with the prefix of the fake symbols.
 SECTORS = {
@@ -39,6 +39,21 @@ MIDCAP_SECTORS = {
     "Communication Services": ("MCOM", 5),
 }
 
+#: The same for the S&P SmallCap 600 on 2026-12-30.
+SMALLCAP_SECTORS = {
+    "Financials": ("SFIN", 116),
+    "Industrials": ("SIND", 100),
+    "Consumer Discretionary": ("SDIS", 88),
+    "Information Technology": ("STEC", 70),
+    "Health Care": ("SHEA", 64),
+    "Real Estate": ("SREA", 43),
+    "Energy": ("SENE", 33),
+    "Consumer Staples": ("SSTA", 29),
+    "Materials": ("SMAT", 28),
+    "Communication Services": ("SCOM", 19),
+    "Utilities": ("SUTI", 14),
+}
+
 INDEX_DATE = date(2026, 3, 2)
 
 
@@ -46,11 +61,11 @@ INDEX_DATE = date(2026, 3, 2)
 class FakeIndex:
     """Both index lists. ``IND1`` is the largest industrial stock, ``IND83`` the smallest.
 
-    ``midcap`` answers for the S&P MidCap 400; without it every universe gets these lists.
+    ``others`` answer for their universes; every other universe gets these lists.
     """
 
     sectors: dict[str, tuple[str, int]] = field(default_factory=lambda: SECTORS)
-    midcap: FakeIndex | None = None
+    others: dict[UniverseKey, FakeIndex] = field(default_factory=dict)
     members: dict[str, Member] = field(default_factory=dict)
     weights: dict[str, float] = field(default_factory=dict)
     as_of: date = INDEX_DATE
@@ -63,12 +78,19 @@ class FakeIndex:
                 self.put(f"{prefix}{number}", sector, 1 / number, f"company-{prefix}{number}")
 
     def load(self, universe: Universe) -> IndexLists:
-        if self.midcap is not None and universe.key is UniverseKey.SP_MIDCAP_400:
-            return self.midcap.load(universe)
+        if universe.key in self.others:
+            return self.others[universe.key].load(universe)
         self.loads += 1
         if self.error is not None:
             raise self.error
-        return IndexLists(list(self.members.values()), FundWeights(self.as_of, dict(self.weights)))
+        fund = f"{universe.fund} fund"
+        return IndexLists(
+            members_name="Wikipedia",
+            members=list(self.members.values()),
+            weights_name=fund,
+            weights=dict(self.weights),
+            dates={fund: self.as_of},
+        )
 
     def replace(
         self, old: str, new: str, *, weight: float | None = None, company_id: str | None = None
@@ -83,6 +105,6 @@ class FakeIndex:
         del self.members[symbol]
         del self.weights[symbol]
 
-    def put(self, symbol: str, sector: str, weight: float, company_id: str) -> None:
+    def put(self, symbol: str, sector: str | None, weight: float, company_id: str) -> None:
         self.members[symbol] = Member(symbol, f"{symbol} Corp.", sector, company_id)
         self.weights[symbol] = weight

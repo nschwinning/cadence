@@ -152,8 +152,8 @@ class RebalancePrompt(Base):
     family (``crypto_rebalance``) so each versions independently. ``instructions``
     is the agent's system-instructions template and ``input_template`` the per-run
     input template; both keep ``{name}`` placeholders (the reasoning/discovery caps
-    on the instructions; the risk profile, holdings, account summary, and candidate
-    universe on the input) that the agent fills at run time. Version 1 of each kind
+    on the instructions; the holdings, account summary, and candidate universe on
+    the input) that the agent fills at run time. Version 1 of each kind
     is seeded by migration, so behavior is unchanged on first deploy.
     """
 

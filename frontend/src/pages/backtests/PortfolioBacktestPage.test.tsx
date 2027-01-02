@@ -100,19 +100,22 @@ it('lists the figures of all variants and comparisons with the main variant firs
   expect(row('Figures', 'SPY')).toContain('+100.00%');
 });
 
-it('names the universe and the index fund of a MidCap run', async () => {
-  const run = makePortfolioRun({ universe: 'sp_midcap_400' });
+it.each([
+  { universe: 'sp_midcap_400', name: 'S&P MidCap 400', fundKey: 'mdy', fund: 'MDY' },
+  { universe: 'sp_smallcap_600', name: 'S&P SmallCap 600', fundKey: 'ijr', fund: 'IJR' },
+] as const)('compares a run on the $name with $fund', async ({ universe, name, fundKey, fund }) => {
+  const run = makePortfolioRun({ universe });
   const { result } = run;
   if (result === null) throw new Error('The run has no result');
   const series = result.series.map((entry) =>
-    entry.series === 'spy' ? { ...entry, series: 'mdy' as const } : entry,
+    entry.series === 'spy' ? { ...entry, series: fundKey } : entry,
   );
   await renderRun({ ...run, result: { ...result, series } });
 
-  expect(screen.getByText('S&P MidCap 400')).toBeInTheDocument();
-  expect(row('Figures', 'MDY')).toContain('+100.00%');
+  expect(screen.getByText(name)).toBeInTheDocument();
+  expect(row('Figures', fund)).toContain('+100.00%');
   expect(
-    screen.getByLabelText('Value of the variants, equal weights and MDY over time'),
+    screen.getByLabelText(`Value of the variants, equal weights and ${fund} over time`),
   ).toBeInTheDocument();
 });
 

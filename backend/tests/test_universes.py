@@ -29,7 +29,7 @@ from cadence.universe.constants import UNIVERSES
 from cadence.universe.models import UniverseUpdate
 
 SP500, MIDCAP, WATCHLIST = AssetList.SP500, AssetList.SP_MIDCAP_400, AssetList.WATCHLIST
-CRYPTO = AssetList.CRYPTO
+SMALLCAP, CRYPTO = AssetList.SP_SMALLCAP_600, AssetList.CRYPTO
 TARGET_URL = "/api/v1/universe/target"
 MONDAY = datetime(2026, 3, 2, 16, 15, tzinfo=UTC)
 
@@ -55,7 +55,11 @@ def _asset(session: Session, ticker: str) -> Asset:
 
 @pytest.mark.parametrize(
     ("universe", "smallest", "largest"),
-    [(UniverseKey.SP500, 55, 400), (UniverseKey.SP_MIDCAP_400, 55, 300)],
+    [
+        (UniverseKey.SP500, 55, 400),
+        (UniverseKey.SP_MIDCAP_400, 55, 300),
+        (UniverseKey.SP_SMALLCAP_600, 55, 300),
+    ],
 )
 def test_each_universe_has_its_own_target_range(
     client: TestClient, db_session: Session, universe: UniverseKey, smallest: int, largest: int
@@ -73,7 +77,7 @@ def test_each_universe_has_its_own_target_range(
     target = get_universe_target(db_session, universe)
     assert target is not None and target.stocks == largest
     others = [key for key in UNIVERSES if key is not universe]
-    assert [get_universe_target(db_session, key) for key in others] == [None]
+    assert [get_universe_target(db_session, key) for key in others] == [None, None]
 
 
 def test_unknown_universe_is_refused_everywhere(
@@ -87,7 +91,6 @@ def test_unknown_universe_is_refused_everywhere(
         client.get("/api/v1/universe/update/preview", params={**unknown, "target": 130}),
         client.get("/api/v1/assets", params={"list": "nasdaq"}),
         client.post("/api/v1/assets", json={**unknown, "ticker": "AAPL"}),
-        client.post("/api/v1/assets/universe-evaluation/refresh", params=unknown),
         client.post("/api/v1/portfolios/rules", json=unknown),
     ]
 
@@ -169,6 +172,8 @@ def test_asset_is_kept_by_a_list_that_is_not_removing_it(stocks: Session) -> Non
         (UniverseKey.SP500, True, (SP500, WATCHLIST, CRYPTO)),
         (UniverseKey.SP_MIDCAP_400, False, (MIDCAP, CRYPTO)),
         (UniverseKey.SP_MIDCAP_400, True, (MIDCAP, WATCHLIST, CRYPTO)),
+        (UniverseKey.SP_SMALLCAP_600, False, (SMALLCAP, CRYPTO)),
+        (UniverseKey.SP_SMALLCAP_600, True, (SMALLCAP, WATCHLIST, CRYPTO)),
     ],
 )
 def test_lists_of_a_portfolio(
@@ -221,7 +226,8 @@ def test_every_user_reads_all_universes_with_their_numbers(
     )
     stocks.flush()
 
-    large, mid, crypto = client.get("/api/v1/universes", headers=_bearer(_token("viewer"))).json()
+    response = client.get("/api/v1/universes", headers=_bearer(_token("viewer")))
+    large, mid, small, crypto = response.json()
 
     assert large == {
         "kind": "index",
@@ -249,6 +255,19 @@ def test_every_user_reads_all_universes_with_their_numbers(
         "target_stocks": 100,
         "current_stocks": 4,
         "eligible_stocks": 3,
+    }
+    assert small == {
+        "kind": "index",
+        "key": "sp_smallcap_600",
+        "name": "S&P SmallCap 600",
+        "index": "S&P SmallCap 600",
+        "benchmark": "SP_SMALLCAP_600",
+        "min_target_stocks": 55,
+        "max_target_stocks": 300,
+        "target_stocks": None,
+        "current_stocks": 0,
+        "eligible_stocks": 0,
+        "last_update": None,
     }
     assert crypto == {
         "kind": "crypto",

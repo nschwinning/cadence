@@ -50,7 +50,6 @@ SHARED_ASSET_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
         ("POST", "/assets"),
         ("DELETE", "/assets/{asset_id}"),
-        ("POST", "/assets/universe-evaluation/refresh"),
         ("POST", "/recommendations"),
         ("PUT", "/watchlist/target"),
         ("PUT", "/assets/{asset_id}/pin"),

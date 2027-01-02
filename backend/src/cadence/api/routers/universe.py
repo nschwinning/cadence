@@ -44,9 +44,9 @@ universes_router = APIRouter(prefix="/universes", tags=["universe"])
 DbSession = Annotated[Session, Depends(get_db)]
 
 
-def get_index_source() -> IndexSource:
+def get_index_source(provider: Provider) -> IndexSource:
     """Provide the lists of the indexes. Overridden with a fake in tests."""
-    return WebIndexSource()
+    return WebIndexSource(provider)
 
 
 Index = Annotated[IndexSource, Depends(get_index_source)]

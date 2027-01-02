@@ -12,8 +12,10 @@ import {
   CRYPTO,
   EMPTY_CRYPTO,
   EMPTY_MIDCAP,
+  EMPTY_SMALLCAP,
   listEntry,
   MIDCAP,
+  SMALLCAP,
   SP500,
   UNIVERSES_URL,
 } from '../../lib/universeFixtures';
@@ -55,7 +57,7 @@ const UNIVERSE_OFF: UniverseState = {
   last_update: null,
 };
 
-function routeAssets(assets: { data: AssetPage }, universes: readonly Universe[] = [SP500, MIDCAP, CRYPTO]) {
+function routeAssets(assets: { data: AssetPage }, universes: readonly Universe[] = [SP500, MIDCAP, SMALLCAP, CRYPTO]) {
   mockedGet.mockImplementation((url: string) => {
     if (url === UNIVERSES_URL) return Promise.resolve({ data: universes });
     return Promise.resolve(url === '/api/v1/universe/update' ? { data: UNIVERSE_OFF } : assets);
@@ -254,7 +256,7 @@ describe('AssetsPage', () => {
       };
       mockedGet.mockImplementation((url: string) => {
         if (url === '/api/v1/dashboard/metrics') return Promise.resolve({ data: metrics });
-        if (url === UNIVERSES_URL) return Promise.resolve({ data: [SP500, MIDCAP, CRYPTO] });
+        if (url === UNIVERSES_URL) return Promise.resolve({ data: [SP500, MIDCAP, SMALLCAP, CRYPTO] });
         if (url === '/api/v1/universe/update') return Promise.resolve({ data: UNIVERSE_OFF });
         return Promise.resolve(page([apple]));
       });
@@ -324,6 +326,12 @@ describe('AssetsPage', () => {
       const midcap = links.getByRole('link', { name: /^S&P MidCap 400.*55 stocks/ });
       expect(midcap).not.toHaveAttribute('aria-current');
       expect(midcap).toHaveAttribute('href', '/assets?universe=sp_midcap_400');
+      expect(links.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
+        '/assets',
+        '/assets?universe=sp_midcap_400',
+        '/assets?universe=sp_smallcap_600',
+        '/assets?universe=crypto',
+      ]);
     });
 
     it('loads every section for the universe chosen with the switch', async () => {
@@ -340,20 +348,19 @@ describe('AssetsPage', () => {
       for (const url of [
         '/api/v1/universe/update',
         '/api/v1/dashboard/metrics',
-        '/api/v1/assets/universe-evaluation',
       ]) {
         expect(new Set(requestedUniverses(url))).toEqual(new Set(['sp_midcap_400']));
       }
       expect(requestedUniverses('/api/v1/assets')).toEqual([['sp_midcap_400']]);
     });
 
-    it('shows the universe named in the address, as after a reload', async () => {
-      renderWithClient(<AssetsPage />, '/assets?universe=sp_midcap_400');
+    it.each([MIDCAP, SMALLCAP])('shows $name when the address names it', async ({ key, name }) => {
+      renderWithClient(<AssetsPage />, `/assets?universe=${key}`);
 
       expect(
-        await screen.findByRole('heading', { name: 'S&P MidCap 400 universe' }),
+        await screen.findByRole('heading', { name: `${name} universe` }),
       ).toBeInTheDocument();
-      expect(await screen.findByRole('link', { name: /^S&P MidCap 400/ })).toHaveAttribute(
+      expect(await screen.findByRole('link', { name: new RegExp(`^${name}`) })).toHaveAttribute(
         'aria-current',
         'page',
       );
@@ -372,17 +379,21 @@ describe('AssetsPage', () => {
       });
     });
 
-    it('says that a universe has no stocks and requests no evaluation', async () => {
-      routeAssets(page([]), [SP500, EMPTY_MIDCAP, CRYPTO]);
-      renderWithClient(<AssetsPage />, '/assets?universe=sp_midcap_400');
+    it.each([EMPTY_MIDCAP, EMPTY_SMALLCAP])(
+      'says that $name has no stocks and that a target fills it',
+      async ({ key, name }) => {
+        routeAssets(page([]), [SP500, EMPTY_MIDCAP, EMPTY_SMALLCAP, CRYPTO]);
+        renderWithClient(<AssetsPage />, `/assets?universe=${key}`);
 
-      expect(
-        await screen.findByText(/The S&P MidCap 400 universe has no stocks yet\. Setting a target/),
-      ).toBeInTheDocument();
-      expect(requestedUniverses('/api/v1/assets/universe-evaluation')).toEqual([]);
-    });
+        expect(
+          await screen.findByText(`The ${name} universe has no stocks yet. Setting a target`, {
+            exact: false,
+          }),
+        ).toBeInTheDocument();
+      },
+    );
 
-    it.each(['sp500', 'sp_midcap_400', 'crypto'])(
+    it.each(['sp500', 'sp_midcap_400', 'sp_smallcap_600', 'crypto'])(
       'shows no category filter or column for %s',
       async (universe) => {
         renderWithClient(<AssetsPage />, `/assets?universe=${universe}`);
@@ -459,7 +470,7 @@ describe('AssetsPage', () => {
       expect(await screen.findByText(reason)).toBeInTheDocument();
     });
 
-    it('says how to fill it while it is empty and requests no evaluation', async () => {
+    it('says how to fill it while it is empty', async () => {
       routeAssets(page([]), [SP500, MIDCAP, EMPTY_CRYPTO]);
       renderWithClient(<AssetsPage />, '/assets?universe=crypto');
 
@@ -468,9 +479,6 @@ describe('AssetsPage', () => {
           'The Crypto universe has no assets yet. Add them or get them recommended below.',
         ),
       ).toBeInTheDocument();
-      expect(mockedGet.mock.calls.map(([url]) => url)).not.toContain(
-        '/api/v1/assets/universe-evaluation',
-      );
     });
 
     it('says that a removed coin will be deleted and removes it from Crypto', async () => {

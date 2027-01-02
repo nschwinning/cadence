@@ -2,7 +2,7 @@
 
 Schema is owned by Alembic; this model is the source of truth for autogenerate.
 Ported from trading-bot's ``portfolios`` table: a named basket of tickers with a
-source, an optional risk profile, and a per-name allocation cap. ``stocks`` is a
+source and a per-name allocation cap. ``stocks`` is a
 Postgres text array; a CHECK constraint enforces at least one ticker.
 """
 
@@ -26,14 +26,14 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from cadence.accounts.models import LEGACY_OWNER_ID, User
 from cadence.database import Base
-from cadence.portfolios.constants import PortfolioSource, RiskProfile
+from cadence.portfolios.constants import PortfolioSource
 
 
 class Portfolio(Base):
-    """A named basket of tickers with provenance and an optional risk profile.
+    """A named basket of tickers with provenance.
 
-    ``source`` and ``risk_profile`` are each stored as their enum's string value
-    (non-native enum) to keep migrations simple; ``risk_profile`` is nullable.
+    ``source`` is stored as its enum's string value (non-native enum) to keep
+    migrations simple.
     ``stocks`` holds normalized (upper-cased, de-duplicated) tickers and is never
     empty, enforced by the ``stocks_not_empty`` CHECK constraint.
     """
@@ -83,15 +83,6 @@ class Portfolio(Base):
             values_callable=lambda enum: [member.value for member in enum],
         ),
         nullable=False,
-    )
-    # One of cadence.portfolios.constants.RiskProfile values, or NULL.
-    risk_profile: Mapped[str | None] = mapped_column(
-        SQLEnum(
-            RiskProfile,
-            native_enum=False,
-            values_callable=lambda enum: [member.value for member in enum],
-        ),
-        nullable=True,
     )
     # Free-form provenance link (e.g. a recommendation run id) for AI/recommended
     # portfolios; NULL for manually created ones.

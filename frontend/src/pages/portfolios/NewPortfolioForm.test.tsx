@@ -3,7 +3,15 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { apiClient } from '../../api/client';
-import { CRYPTO, EMPTY_MIDCAP, MIDCAP, SP500, UNIVERSES_URL } from '../../lib/universeFixtures';
+import {
+  CRYPTO,
+  EMPTY_MIDCAP,
+  EMPTY_SMALLCAP,
+  MIDCAP,
+  SMALLCAP,
+  SP500,
+  UNIVERSES_URL,
+} from '../../lib/universeFixtures';
 import type { EnvironmentStatus, Universe } from '../../types/api';
 import { NewPortfolioForm } from './NewPortfolioForm';
 
@@ -27,7 +35,7 @@ const ENVIRONMENT: EnvironmentStatus = {
 
 function renderForm(
   environment: EnvironmentStatus = ENVIRONMENT,
-  universes: readonly Universe[] = [SP500, MIDCAP, CRYPTO],
+  universes: readonly Universe[] = [SP500, MIDCAP, SMALLCAP, CRYPTO],
 ) {
   mockedGet.mockImplementation((url: string) => {
     if (url === UNIVERSES_URL) return Promise.resolve({ data: universes });
@@ -142,16 +150,38 @@ describe('NewPortfolioForm', () => {
     );
   });
 
-  it('disables a universe without stocks and says why', async () => {
+  it('describes the S&P SmallCap 600 and suggests its benchmark', async () => {
     const user = userEvent.setup();
-    renderForm(ENVIRONMENT, [SP500, EMPTY_MIDCAP]);
+    mockedPost.mockResolvedValue({ data: { event_id: 'evt-1', status: 'queued' } });
+    renderForm();
 
     await chooseRules(user);
+    const smallcap = screen.getByRole('radio', { name: 'S&P SmallCap 600' });
+    await waitFor(() =>
+      expect(smallcap).toHaveAccessibleDescription(/^Small US companies.*147 eligible stocks/),
+    );
+    await user.click(smallcap);
+    await user.click(screen.getByRole('button', { name: 'Build portfolio' }));
 
-    const midcap = screen.getByRole('radio', { name: 'S&P MidCap 400' });
-    await waitFor(() => expect(midcap).toBeDisabled());
-    expect(midcap).toHaveAccessibleDescription(/Has no stocks yet/);
+    expect(mockedPost).toHaveBeenCalledWith(
+      '/api/v1/portfolios/rules',
+      expect.objectContaining({ universe: 'sp_smallcap_600', benchmark: 'SP_SMALLCAP_600' }),
+    );
   });
+
+  it.each([EMPTY_MIDCAP, EMPTY_SMALLCAP])(
+    'disables the $name without stocks and says why',
+    async ({ name }) => {
+      const user = userEvent.setup();
+      renderForm(ENVIRONMENT, [SP500, EMPTY_MIDCAP, EMPTY_SMALLCAP]);
+
+      await chooseRules(user);
+
+      const universe = screen.getByRole('radio', { name });
+      await waitFor(() => expect(universe).toBeDisabled());
+      expect(universe).toHaveAccessibleDescription(/Has no stocks yet/);
+    },
+  );
 
   it('explains and sends the watchlist option', async () => {
     const user = userEvent.setup();

@@ -123,7 +123,6 @@ def build_ai_portfolio_endpoint(
     """Queue an AI portfolio build and return the event immediately (202)."""
     params = AIBuildParams(
         allocated_capital=payload.allocated_capital,
-        risk_profile=payload.risk_profile,
         asset_types=payload.asset_types,
         benchmark=(
             payload.benchmark.value

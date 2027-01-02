@@ -34,6 +34,7 @@ class PortfolioSeries(StrEnum):
     EQUAL_WEIGHT = "equal_weight"
     SPY = "spy"
     MDY = "mdy"
+    IJR = "ijr"
     MAIN_10BPS = "main_10bps"
     EQUAL_WEIGHT_10BPS = "equal_weight_10bps"
     MAIN_WEEKLY = "main_weekly"
@@ -56,14 +57,17 @@ SHOWN_SERIES = (
     PortfolioSeries.EQUAL_WEIGHT,
     PortfolioSeries.SPY,
     PortfolioSeries.MDY,
+    PortfolioSeries.IJR,
     PortfolioSeries.MAIN_10BPS,
     PortfolioSeries.EQUAL_WEIGHT_10BPS,
 )
 
-#: The index fund a portfolio run is compared with.
+#: The index fund a portfolio run is compared with. It must have followed the index since the
+#: first selectable day; SPSM, which weights the S&P SmallCap 600, does so only since 2020.
 MARKET_SERIES = {
     UniverseKey.SP500: PortfolioSeries.SPY,
     UniverseKey.SP_MIDCAP_400: PortfolioSeries.MDY,
+    UniverseKey.SP_SMALLCAP_600: PortfolioSeries.IJR,
 }
 
 

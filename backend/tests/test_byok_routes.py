@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from tests.fakes import FakeClients, FakeUniverseEvaluationAgent
+from tests.fakes import (
+    FakeClients,
+    FakeFundamentalsProvider,
+    FakeMarketDataProvider,
+    FakeRecommenderAgent,
+)
 from tests.test_auth import auth_on  # noqa: F401  (fixture)
 from tests.test_user_ownership import (  # noqa: F401  (fixtures)
     _admin,
@@ -23,10 +29,6 @@ from tests.test_user_ownership import (  # noqa: F401  (fixtures)
 
 from cadence.accounts.models import LEGACY_OWNER_ID
 from cadence.ai_portfolio.models import AIPortfolioEvent
-from cadence.assets import service as assets_service
-from cadence.assets.category import UniverseKey
-from cadence.assets.models import Asset
-from cadence.assets.universe_agent import UniverseEvaluationOutput, UniverseSummary
 from cadence.broker.stub import StubBroker
 from cadence.config import settings
 from cadence.credentials import service as credentials
@@ -35,6 +37,8 @@ from cadence.credentials.context import current_run_keys
 from cadence.credentials.service import AlpacaKeys, KeySet
 from cadence.orders.models import BrokerOrder
 from cadence.portfolios.models import Portfolio
+from cadence.recommendations import service as recommendations
+from cadence.recommendations.agent import RecommendationResult
 from cadence.strategy_bots.models import BotSession
 
 
@@ -133,7 +137,7 @@ def test_stopping_a_bot_needs_the_owners_alpaca_keys(
     assert resp.status_code == 409
 
 
-def test_universe_evaluation_runs_on_the_platform_key_set(
+def test_recommendation_run_uses_the_platform_key_set(
     db_session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(settings, "CADENCE_SECRETS_KEY", Fernet.generate_key().decode())
@@ -146,24 +150,15 @@ def test_universe_evaluation_runs_on_the_platform_key_set(
     )
     seen: list[KeySet | None] = []
 
-    class _Agent(FakeUniverseEvaluationAgent):
-        def evaluate(self, summary: UniverseSummary) -> UniverseEvaluationOutput:
+    class _Agent(FakeRecommenderAgent):
+        def recommend(self, *args: Any, **kwargs: Any) -> RecommendationResult:
             seen.append(current_run_keys())
-            return super().evaluate(summary)
+            return super().recommend(*args, **kwargs)
 
-    asset_row = Asset(
-        ticker="AAPL",
-        name="Apple",
-        sector="technology",
-        category="stock",
-        currency="USD",
-        is_eligible=True,
-        criteria_results=[],
+    run_id = recommendations.create_run(db_session, count=1, categories=["stock"])
+    recommendations.execute_run(
+        db_session, run_id, _Agent(), FakeMarketDataProvider(), StubBroker(), FakeFundamentalsProvider()
     )
-    db_session.add(asset_row)
-    db_session.flush()
-
-    assets_service.generate_evaluation(db_session, _Agent(), UniverseKey.SP500, [asset_row])
 
     assert len(seen) == 1 and seen[0] is not None
     assert seen[0].is_platform

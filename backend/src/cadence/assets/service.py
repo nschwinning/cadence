@@ -6,8 +6,6 @@ in this module.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import logging
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
@@ -19,7 +17,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import InstrumentedAttribute, Session, selectinload
 from sqlalchemy.sql.expression import ColumnElement, UnaryExpression
 
-from cadence.agents import llm_trace
 from cadence.assets.category import (
     STOCK_UNIVERSE_LISTS,
     SUPPORTED_CATEGORIES,
@@ -53,20 +50,11 @@ from cadence.assets.models import (
     AssetDailySnapshot,
     AssetFundamentals,
     AssetListEntry,
-    AssetUniverseEvaluation,
-)
-from cadence.assets.universe_agent import (
-    RosterEntry,
-    UniverseEvaluationAgent,
-    UniverseSummary,
-    get_universe_evaluation_model,
 )
 from cadence.broker.base import Broker
 from cadence.broker.models import AssetClass, BrokerAsset
-from cadence.credentials.context import run_keys
-from cadence.credentials.service import PLATFORM, key_set
 from cadence.price_history import service as price_history_service
-from cadence.universe.constants import UNIVERSES, universe_name
+from cadence.universe.constants import UNIVERSES
 
 logger = logging.getLogger(__name__)
 
@@ -830,178 +818,3 @@ def _serialize_criteria(result: EvaluationResult) -> list[dict[str, Any]]:
         }
         for criterion in result.criteria
     ]
-
-
-# --- AI universe evaluation --------------------------------------------------
-
-# How many of the largest sector groups to surface as "top concentrations".
-_TOP_CONCENTRATIONS = 3
-
-
-def _universe_summary(universe: AssetUniverse, assets: list[Asset]) -> UniverseSummary:
-    """Build the compact, prompt-ready summary of the universe for the agent.
-
-    Counts by sector ("none" for a null sector), the eligibility split, the largest
-    sector concentrations, and the tickers with no brokerage symbol
-    (foreign/unpriceable listings). Per-row prices are deliberately excluded — the
-    agent assesses structure, not individual quotes.
-    """
-    total = len(assets)
-    eligible = sum(1 for asset in assets if asset.is_eligible)
-    sector_counts: dict[str, int] = {}
-    unpriceable: list[str] = []
-    roster_groups: dict[str, list[RosterEntry]] = {}
-    for asset in assets:
-        sector_key = asset.sector if asset.sector else "none"
-        sector_counts[sector_key] = sector_counts.get(sector_key, 0) + 1
-        if asset.alpaca_symbol is None:
-            unpriceable.append(asset.ticker)
-        roster_groups.setdefault(asset.sector or "Unsectored", []).append(
-            RosterEntry(
-                ticker=asset.ticker,
-                name=asset.name or asset.ticker,
-                is_eligible=asset.is_eligible,
-            )
-        )
-    top_concentrations = sorted(
-        sector_counts.items(), key=lambda item: (-item[1], item[0])
-    )[:_TOP_CONCENTRATIONS]
-    # Groups ordered by descending holding count then label; tickers sorted
-    # within a group — deterministic so the prompt is stable and unit-testable.
-    sector_roster = tuple(
-        (
-            label,
-            tuple(sorted(entries, key=lambda entry: entry.ticker)),
-        )
-        for label, entries in sorted(
-            roster_groups.items(), key=lambda item: (-len(item[1]), item[0])
-        )
-    )
-    return UniverseSummary(
-        name=universe_name(universe),
-        index=(
-            None
-            if universe is AssetUniverse.CRYPTO
-            else UNIVERSES[UniverseKey(universe.value)].index
-        ),
-        total=total,
-        eligible_count=eligible,
-        ineligible_count=total - eligible,
-        sector_counts=sector_counts,
-        top_concentrations=top_concentrations,
-        unpriceable_listings=sorted(unpriceable),
-        sector_roster=sector_roster,
-    )
-
-
-# The mutable asset attributes hashed into the universe fingerprint. Order is
-# irrelevant (keys are sorted in the payload); price-history-derived values are
-# deliberately excluded so daily price moves do not flip the fingerprint.
-_FINGERPRINT_FIELDS = (
-    "ticker",
-    "name",
-    "category",
-    "sector",
-    "exchange",
-    "currency",
-    "country",
-    "is_eligible",
-    "market_cap_usd",
-    "avg_daily_turnover_usd",
-    "history_years",
-    "alpaca_symbol",
-    "fractionable",
-    "criteria_results",
-)
-
-
-def _universe_fingerprint(assets: list[Asset]) -> str:
-    """Return a deterministic SHA-256 over the universe's mutable attributes.
-
-    Serializes each asset's :data:`_FINGERPRINT_FIELDS` into a canonical,
-    ticker-sorted JSON payload (sorted keys, compact separators) and hashes it.
-    Equal universes hash equal regardless of row order; any add/remove or edit to
-    a hashed attribute changes the hash. This realizes the "any asset change"
-    staleness semantics without an ``updated_at`` column.
-    """
-    rows = [
-        {field: getattr(asset, field) for field in _FINGERPRINT_FIELDS}
-        for asset in assets
-    ]
-    rows.sort(key=lambda row: row["ticker"])
-    payload = json.dumps(rows, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-
-
-def get_universe_assets(session: Session, universe: AssetUniverse) -> list[Asset]:
-    """The assets of this universe (ticker asc)."""
-    return list_assets(session, lists=[AssetList(universe.value)])
-
-
-def get_evaluation(session: Session, universe: AssetUniverse) -> AssetUniverseEvaluation | None:
-    """Return the current evaluation of this universe, or ``None`` if none exists."""
-    return session.scalars(
-        select(AssetUniverseEvaluation).where(AssetUniverseEvaluation.universe == universe.value)
-    ).one_or_none()
-
-
-def evaluation_outdated(
-    evaluation: AssetUniverseEvaluation, assets: list[Asset]
-) -> bool:
-    """Return whether ``evaluation`` is stale against the current ``assets``."""
-    return evaluation.fingerprint != _universe_fingerprint(assets)
-
-
-def generate_evaluation(
-    session: Session,
-    agent: UniverseEvaluationAgent,
-    universe: AssetUniverse,
-    assets: list[Asset],
-) -> AssetUniverseEvaluation | None:
-    """Generate and persist the evaluation of one universe, replacing its prior record.
-
-    Summarizes ``assets``, asks the agent for a narrative + findings, and upserts
-    the universe's single evaluation row with the content, the universe fingerprint, the
-    model id, and a fresh ``generated_at``. The agent call happens before any DB
-    mutation, so an :class:`AssetEvaluationUnavailableError` leaves any existing
-    row untouched. An empty universe returns ``None`` without calling the agent.
-    """
-    if not assets:
-        return None
-
-    summary = _universe_summary(universe, assets)
-    # Compute the fingerprint first so it can double as the run's trace id: it is
-    # persisted on the evaluation row, so a proxy usage record tagged with it
-    # correlates back to this evaluation.
-    fingerprint = _universe_fingerprint(assets)
-    # The evaluation is a shared job: it runs on the platform key set.
-    with run_keys(key_set(session, PLATFORM)), llm_trace(f"universe-evaluation-{fingerprint}"):
-        output = agent.evaluate(summary)
-    model = get_universe_evaluation_model()
-    generated_at = datetime.now(tz=UTC)
-
-    evaluation = get_evaluation(session, universe)
-    if evaluation is None:
-        evaluation = AssetUniverseEvaluation(
-            universe=universe.value,
-            narrative=output.narrative,
-            strengths=list(output.strengths),
-            concerns=list(output.concerns),
-            suggestions=list(output.suggestions),
-            fingerprint=fingerprint,
-            model=model,
-            generated_at=generated_at,
-        )
-        session.add(evaluation)
-    else:
-        evaluation.narrative = output.narrative
-        evaluation.strengths = list(output.strengths)
-        evaluation.concerns = list(output.concerns)
-        evaluation.suggestions = list(output.suggestions)
-        evaluation.fingerprint = fingerprint
-        evaluation.model = model
-        evaluation.generated_at = generated_at
-
-    session.commit()
-    session.refresh(evaluation)
-    return evaluation

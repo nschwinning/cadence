@@ -18,8 +18,6 @@ from cadence.api.schemas import (
     AssetListResponse,
     AssetPinUpdate,
     AssetRead,
-    AssetUniverseEvaluationRead,
-    AssetUniverseEvaluationResponse,
     FundamentalsRefreshRead,
 )
 from cadence.assets import service
@@ -32,7 +30,6 @@ from cadence.assets.category import (
 )
 from cadence.assets.errors import (
     AssetBeingRemovedError,
-    AssetEvaluationUnavailableError,
     AssetNotFoundError,
     DuplicateAssetError,
     MarketDataUnavailableError,
@@ -49,17 +46,10 @@ from cadence.assets.market_data import (
     MarketDataProvider,
     YFinanceMarketDataProvider,
 )
-from cadence.assets.models import AssetUniverseEvaluation
 from cadence.assets.sector import Sector
-from cadence.assets.universe_agent import (
-    OpenAIUniverseEvaluationAgent,
-    UniverseEvaluationAgent,
-)
 from cadence.broker import Broker
-from cadence.credentials.errors import MissingKeysError
 from cadence.database import get_db
 from cadence.platform_settings.service import get_universe_target
-from cadence.universe.constants import universe_name
 
 router = APIRouter(prefix="/assets", tags=["assets"])
 
@@ -67,11 +57,6 @@ router = APIRouter(prefix="/assets", tags=["assets"])
 def get_market_data_provider() -> MarketDataProvider:
     """Provide the market-data provider. Overridden with a fake in tests."""
     return YFinanceMarketDataProvider()
-
-
-def get_universe_evaluation_agent() -> UniverseEvaluationAgent:
-    """Provide the universe-evaluation agent. Overridden with a fake in tests."""
-    return OpenAIUniverseEvaluationAgent()
 
 
 def get_fundamentals_provider() -> FundamentalsProvider:
@@ -84,9 +69,6 @@ Provider = Annotated[MarketDataProvider, Depends(get_market_data_provider)]
 BrokerDep = Annotated[Broker, Depends(get_platform_broker)]
 FundamentalsDep = Annotated[
     FundamentalsProvider, Depends(get_fundamentals_provider)
-]
-EvaluationAgentDep = Annotated[
-    UniverseEvaluationAgent, Depends(get_universe_evaluation_agent)
 ]
 
 
@@ -248,95 +230,6 @@ def list_assets(
         lists=lists,
     )
     return AssetListResponse(items=items, total=total)
-
-
-def _evaluation_response(
-    evaluation: AssetUniverseEvaluation | None,
-    outdated: bool,
-) -> AssetUniverseEvaluationResponse:
-    """Build the read envelope with the computed ``outdated`` flag.
-
-    ``outdated`` is not a stored column (it is derived on read against the
-    current universe), so the read model is built explicitly from the row plus
-    the flag.
-    """
-    if evaluation is None:
-        return AssetUniverseEvaluationResponse(evaluation=None)
-    return AssetUniverseEvaluationResponse(
-        evaluation=AssetUniverseEvaluationRead(
-            narrative=evaluation.narrative,
-            strengths=evaluation.strengths,
-            concerns=evaluation.concerns,
-            suggestions=evaluation.suggestions,
-            generated_at=evaluation.generated_at,
-            outdated=outdated,
-        )
-    )
-
-
-@router.get("/universe-evaluation", response_model=AssetUniverseEvaluationResponse)
-def get_universe_evaluation(
-    db: DbSession,
-    agent: EvaluationAgentDep,
-    universe: AssetUniverse = AssetUniverse.SP500,
-) -> AssetUniverseEvaluationResponse:
-    """Return the current evaluation of a universe with a freshly computed outdated flag.
-
-    Lazy-fills on first read: when no evaluation exists and the universe is
-    non-empty, one is generated and persisted. An empty universe returns a null
-    evaluation and never calls the AI provider.
-    """
-    assets = service.get_universe_assets(db, universe)
-    if not assets:
-        return _evaluation_response(None, outdated=False)
-
-    evaluation = service.get_evaluation(db, universe)
-    if evaluation is None:
-        try:
-            evaluation = service.generate_evaluation(db, agent, universe, assets)
-        except AssetEvaluationUnavailableError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
-            ) from exc
-        except MissingKeysError:
-            # No platform AI key yet: a read shows no evaluation rather than failing.
-            return _evaluation_response(None, outdated=False)
-        # Freshly generated against the current universe, so never outdated.
-        return _evaluation_response(evaluation, outdated=False)
-
-    return _evaluation_response(
-        evaluation, outdated=service.evaluation_outdated(evaluation, assets)
-    )
-
-
-@router.post(
-    "/universe-evaluation/refresh",
-    response_model=AssetUniverseEvaluationResponse,
-)
-def refresh_universe_evaluation(
-    db: DbSession,
-    agent: EvaluationAgentDep,
-    universe: AssetUniverse = AssetUniverse.SP500,
-) -> AssetUniverseEvaluationResponse:
-    """Regenerate and replace the evaluation of a universe on demand.
-
-    Always regenerates against the current universe and returns the new
-    evaluation as not outdated. An empty universe is refused with 409 and
-    never calls the AI provider.
-    """
-    assets = service.get_universe_assets(db, universe)
-    if not assets:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"The {universe_name(universe)} universe has nothing to evaluate yet.",
-        )
-    try:
-        evaluation = service.generate_evaluation(db, agent, universe, assets)
-    except AssetEvaluationUnavailableError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
-        ) from exc
-    return _evaluation_response(evaluation, outdated=False)
 
 
 @router.get("/{ticker}/details", response_model=AssetDetailRead)

@@ -8,10 +8,10 @@ at a size an administrator chooses, so that portfolios always select from a curr
 
 ### Requirement: Target number of universe stocks
 
-An administrator SHALL be able to set a target number of stocks for each universe and to turn it off: a
+An administrator SHALL be able to set a target number of stocks for each stock universe and to turn it off: a
 whole number from 55 to 400 for the S&P 500 and from 55 to 300 for the S&P MidCap 400. While a universe
 has no target, the system SHALL NOT update it by itself. Every signed-in user SHALL be able to read the
-targets. Crypto SHALL NOT count and SHALL never be changed by an update.
+targets. The Crypto universe SHALL have no target and SHALL never be changed by an update.
 
 #### Scenario: No target
 
@@ -30,8 +30,8 @@ targets. Crypto SHALL NOT count and SHALL never be changed by an update.
 
 #### Scenario: Crypto
 
-- **WHEN** the S&P 500 universe has 131 stocks and 4 crypto assets and the target is 130
-- **THEN** the update SHALL count 131 and SHALL leave the crypto assets alone
+- **WHEN** the S&P 500 universe has 131 stocks, the Crypto universe has 4 assets and the target is 130
+- **THEN** the update SHALL count 131 and SHALL leave the Crypto universe alone
 
 #### Scenario: Only one universe has a target
 
@@ -40,7 +40,8 @@ targets. Crypto SHALL NOT count and SHALL never be changed by an update.
 
 ### Requirement: Baseline index
 
-Each universe SHALL have one baseline index: the S&P 500 or the S&P MidCap 400. Every signed-in user SHALL
+Each stock universe SHALL have one baseline index: the S&P 500 or the S&P MidCap 400. The Crypto universe
+SHALL have none. Every signed-in user SHALL
 be able to read which index a universe uses. The system SHALL NOT offer a way to change it. In this
 specification, "the universe" is the universe being updated and "the index" is its baseline index.
 

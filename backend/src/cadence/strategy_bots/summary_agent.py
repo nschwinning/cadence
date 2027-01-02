@@ -5,9 +5,8 @@ app offers a short narrative recap of how the session went. The agent is given a
 compact, deterministic rendering of the session's curated stats
 (:class:`~cadence.strategy_bots.service.SessionSummaryStats`) and returns a
 Pydantic :class:`BotSummaryOutput`. :class:`BotSessionSummaryAgent` is the seam
-service code depends on so tests can swap in a fake with no network. Like the
-asset-universe evaluation it mirrors, this agent uses no tools: it judges only the
-supplied stats.
+service code depends on so tests can swap in a fake with no network. This agent uses
+no tools: it judges only the supplied stats.
 """
 
 from __future__ import annotations

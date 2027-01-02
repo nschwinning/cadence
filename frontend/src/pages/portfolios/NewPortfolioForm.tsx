@@ -14,7 +14,7 @@ const MANAGERS: readonly {
   {
     value: 'ai',
     label: 'AI',
-    hint: 'An AI model decides what to hold. You choose its signals, risk profile and schedule.',
+    hint: 'An AI model decides what to hold. You choose its signals and schedule.',
   },
   {
     value: 'rules',

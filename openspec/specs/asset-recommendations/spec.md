@@ -7,22 +7,16 @@ Lets a user ask an AI to discover candidate tickers worth adding to the universe
 
 ### Requirement: Queue a recommendation run
 
-The system SHALL accept a request to generate asset recommendations specifying
-how many assets are wanted and optionally which categories to target. A request
-SHALL also optionally specify a **target** of either `universe` (the default) or
-`watchlist`. Supported categories are restricted to **stock** and **crypto**; a
-request naming any other category SHALL be rejected. A **watchlist**-targeted
-request SHALL be restricted to the **stock** category (watchlist fundamentals
-come from equity filings); a watchlist request naming crypto SHALL be rejected.
-The system SHALL create a run in a queued state and return immediately (202)
-with the run's identifier, status, and target, without blocking on the AI. Only
-one recommendation run SHALL execute at a time; if a run is already in flight,
-the system SHALL return the in-flight run rather than starting a second.
+The system SHALL accept a request for asset recommendations with the number of assets wanted and
+optionally a category (stock or crypto) and a target: `universe` (the default) or `watchlist`. It SHALL
+reject any other category, one that does not fit the universe, and crypto for the watchlist. It SHALL
+queue the run and answer at once (202) with its identifier, status and target. Only one run SHALL execute
+at a time; while one is in flight, the system SHALL return that run instead of starting another.
 
 #### Scenario: Queue a run
 
 - **WHEN** a client requests recommendations with a valid requested count and
-  supported categories (stock and/or crypto)
+  the category of the universe, or none
 - **THEN** the system SHALL create a queued run targeting the universe (the
   default) and respond 202 with the run id and status
 
@@ -36,7 +30,8 @@ the system SHALL return the in-flight run rather than starting a second.
 #### Scenario: Reject an invalid request
 
 - **WHEN** a client requests recommendations with an invalid count, a category
-  other than stock or crypto, or a watchlist target with a non-stock category
+  other than stock or crypto, a watchlist target with a non-stock category, crypto for a stock
+  universe, or stocks for the Crypto universe
 - **THEN** the system SHALL respond 422 and SHALL NOT create a run
 
 #### Scenario: A run is already in progress
@@ -83,8 +78,7 @@ The system SHALL support an offline mode (selectable by configuration) in which 
 
 ### Requirement: Recommendations exclude assets already in the universe
 
-The recommender SHALL be given the set of tickers the target cannot take: its own assets and crypto and,
-because the S&P 500 universe and the watchlist share no stock, the stocks of the other one of these two.
+The recommender SHALL be given the set of tickers the target cannot take: its own assets and, because the S&P 500 universe and the watchlist share no stock, the stocks of the other one of these two.
 It SHALL be instructed not to propose any of them. The system SHALL still de-duplicate server-side as a
 safety net, so a ticker is never added twice to a list and never stored twice, regardless of what the
 agent returns or which target the run has.
@@ -211,10 +205,10 @@ runs SHALL stay possible. A run that started before the target was set SHALL fin
 
 ### Requirement: No stock runs for the universe while a target is set
 
-While a universe has a target number of stocks, the system SHALL reject a request for a run for that
-universe that includes stocks or names no category, with 409 and a message that names the monthly update
-as the reason, and SHALL NOT create a run. Runs for crypto only SHALL stay possible. A run that started
-before the target was set SHALL finish.
+While a stock universe has a target number of stocks, the system SHALL reject a request for a run for that
+universe with 409 and a message that names the monthly update as the reason, and SHALL NOT create a run.
+Runs for the Crypto universe SHALL stay possible. A run that started before the target was set SHALL
+finish.
 
 #### Scenario: Stocks requested
 
@@ -223,7 +217,7 @@ before the target was set SHALL finish.
 
 #### Scenario: Crypto only
 
-- **WHEN** an administrator requests a run for crypto for a universe with the target 130
+- **WHEN** an administrator requests a run for the Crypto universe while both stock universes have a target
 - **THEN** the system SHALL queue the run
 
 #### Scenario: Target turned off
@@ -239,7 +233,10 @@ before the target was set SHALL finish.
 ### Requirement: Universe of a recommendation run
 
 A run for a universe SHALL name it; without one it SHALL be the S&P 500. The run SHALL report its universe,
-its prompt SHALL name the universe and its index, and eligible stocks SHALL join that universe.
+its prompt SHALL name the universe and its index, if it has one, and eligible assets SHALL join that
+universe. A run for the Crypto universe SHALL suggest only crypto and a run for a stock universe only
+stocks, also without a category. The system SHALL reject any other asset the AI proposes. Runs recorded
+before this change SHALL keep their universe and results.
 
 #### Scenario: Run for the second universe
 
@@ -250,3 +247,13 @@ its prompt SHALL name the universe and its index, and eligible stocks SHALL join
 
 - **WHEN** a client requests recommendations without naming a universe or the watchlist
 - **THEN** the run SHALL be for the S&P 500 universe
+
+#### Scenario: Run for crypto
+
+- **WHEN** a client requests recommendations for the Crypto universe without naming a category
+- **THEN** the system SHALL queue a run whose prompt asks only for crypto and names no index and no sector, and eligible crypto SHALL join the Crypto universe
+
+#### Scenario: Crypto proposed for a stock universe
+
+- **WHEN** the AI proposes `ETH-USD` in a run for the S&P 500 universe
+- **THEN** the run SHALL record it as rejected and SHALL NOT store it

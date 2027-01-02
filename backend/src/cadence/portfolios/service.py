@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from cadence.accounts.models import LEGACY_OWNER_ID
 from cadence.paper_trading.constants import SessionStatus
 from cadence.paper_trading.models import PaperTradingSession
-from cadence.portfolios.constants import LEGACY_SOURCES, PortfolioSource, RiskProfile
+from cadence.portfolios.constants import LEGACY_SOURCES, PortfolioSource
 from cadence.portfolios.errors import (
     PortfolioNotArchivableError,
     PortfolioNotFoundError,
@@ -62,7 +62,6 @@ def create_portfolio(
     stocks: list[str],
     source: PortfolioSource = PortfolioSource.MANUAL,
     description: str | None = None,
-    risk_profile: RiskProfile | None = None,
     max_allocation_pct: float = 1.0,
     source_run_id: str | None = None,
     allow_empty: bool = False,
@@ -93,7 +92,6 @@ def create_portfolio(
         stocks=normalized,
         max_allocation_pct=max_allocation_pct,
         source=source.value,
-        risk_profile=risk_profile.value if risk_profile else None,
         source_run_id=source_run_id,
         owner_user_id=owner_user_id,
     )

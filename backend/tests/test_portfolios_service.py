@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from cadence.paper_trading import service as paper_service
 from cadence.paper_trading.constants import Benchmark, SessionStatus
 from cadence.portfolios import service
-from cadence.portfolios.constants import PortfolioSource, RiskProfile
+from cadence.portfolios.constants import PortfolioSource
 from cadence.portfolios.errors import (
     PortfolioNotArchivableError,
     PortfolioNotFoundError,
@@ -24,7 +24,6 @@ def test_create_normalizes_and_dedupes_tickers(db_session: Session) -> None:
         name="  Growth  ",
         stocks=[" aapl ", "MSFT", "aapl", "", "msft"],
         source=PortfolioSource.MANUAL,
-        risk_profile=RiskProfile.BALANCED,
     )
 
     assert portfolio.id is not None
@@ -32,7 +31,6 @@ def test_create_normalizes_and_dedupes_tickers(db_session: Session) -> None:
     # Upper-cased, blanks dropped, de-duplicated, order preserved.
     assert portfolio.stocks == ["AAPL", "MSFT"]
     assert portfolio.source == PortfolioSource.MANUAL.value
-    assert portfolio.risk_profile == RiskProfile.BALANCED.value
     assert portfolio.max_allocation_pct == 1.0
 
 

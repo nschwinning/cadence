@@ -23,9 +23,6 @@ const DEFAULT_MODEL = 'gpt-6-luna';
 /** Enabled opt-in signals at which the build form shows the soft many-signals hint. */
 const MANY_SIGNALS_THRESHOLD = 3;
 
-/** Risk-profile options accepted by the build endpoint. */
-const RISK_PROFILES = ['conservative', 'balanced', 'aggressive'] as const;
-
 /** Asset-scope options (value sent as `asset_types`) with their display labels. */
 const ASSET_SCOPES = [
   { value: 'both', label: 'Both' },
@@ -53,7 +50,6 @@ export function BuildAIPortfolioCard({
   const build = useBuildAIPortfolio();
 
   const [capital, setCapital] = useState('10000');
-  const [riskProfile, setRiskProfile] = useState<string>('balanced');
   const [assetTypes, setAssetTypes] = useState<AssetScope>('both');
   // The enrollment cadence is a required choice with no pre-selected default —
   // the user must consciously pick exactly one before the form can be submitted.
@@ -150,7 +146,6 @@ export function BuildAIPortfolioCard({
     build.mutate(
       {
         allocated_capital: capitalValue,
-        risk_profile: riskProfile,
         asset_types: assetTypes,
         // `cadenceValid` is part of `canSubmit`, so `cadence` is a concrete value here.
         rebalance_cadence: cadence as RebalanceCadence,
@@ -233,26 +228,6 @@ export function BuildAIPortfolioCard({
                   hint="Minimum $1,000."
                   invalid={capitalInvalid}
                 />
-                <div>
-                  <label
-                    htmlFor="ai-risk"
-                    className="block text-sm font-medium text-slate-700"
-                  >
-                    Risk profile
-                  </label>
-                  <select
-                    id="ai-risk"
-                    value={riskProfile}
-                    onChange={(e) => setRiskProfile(e.target.value)}
-                    className={SELECT_CLASS}
-                  >
-                    {RISK_PROFILES.map((rp) => (
-                      <option key={rp} value={rp}>
-                        {rp.charAt(0).toUpperCase() + rp.slice(1)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
                 <div>
                   <label
                     htmlFor="ai-asset-types"

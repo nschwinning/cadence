@@ -33,6 +33,24 @@ export const EMPTY_MIDCAP: StockUniverse = {
   eligible_stocks: 0,
 };
 
+export const SMALLCAP: StockUniverse = {
+  ...MIDCAP,
+  key: 'sp_smallcap_600',
+  name: 'S&P SmallCap 600',
+  index: 'S&P SmallCap 600',
+  benchmark: 'SP_SMALLCAP_600',
+  target_stocks: 150,
+  current_stocks: 149,
+  eligible_stocks: 147,
+};
+
+export const EMPTY_SMALLCAP: StockUniverse = {
+  ...SMALLCAP,
+  target_stocks: null,
+  current_stocks: 0,
+  eligible_stocks: 0,
+};
+
 export const CRYPTO: CryptoUniverse = {
   kind: 'crypto',
   key: 'crypto',

@@ -45,11 +45,3 @@ class PinNotAllowedError(AssetError):
 
 class AssetBeingRemovedError(AssetError):
     """The stock is being removed, so it can no longer be pinned."""
-
-
-class AssetEvaluationUnavailableError(AssetError):
-    """The AI universe evaluation could not be generated.
-
-    Raised when the evaluation agent is unreachable, times out, or returns no
-    usable result. Any existing stored evaluation is left untouched.
-    """

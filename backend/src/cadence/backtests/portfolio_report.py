@@ -88,6 +88,7 @@ _SERIES_NAMES = {
     PortfolioSeries.EQUAL_WEIGHT: "Equal weights",
     PortfolioSeries.SPY: "SPY",
     PortfolioSeries.MDY: "MDY",
+    PortfolioSeries.IJR: "IJR",
     PortfolioSeries.MAIN_10BPS: "Main at 10 bps slippage",
     PortfolioSeries.EQUAL_WEIGHT_10BPS: "Equal weights at 10 bps slippage",
 }

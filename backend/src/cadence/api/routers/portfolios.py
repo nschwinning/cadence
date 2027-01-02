@@ -51,7 +51,6 @@ def create_portfolio(
             stocks=payload.stocks,
             source=payload.source,
             description=payload.description,
-            risk_profile=payload.risk_profile,
             max_allocation_pct=payload.max_allocation_pct,
             source_run_id=payload.source_run_id,
             owner_user_id=account.user_id,
@@ -90,7 +89,6 @@ def build_rules_portfolio(
     params = AIBuildParams(
         strategy_key=RULE_STRATEGY_KEYS[payload.rule_version],
         allocated_capital=payload.allocated_capital,
-        risk_profile=None,
         asset_types=AssetScope.STOCKS.value,
         benchmark=(
             settings.DEFAULT_BENCHMARK if payload.benchmark is None else payload.benchmark.value
